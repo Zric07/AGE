@@ -1,0 +1,206 @@
+# AGEJ - Schwarzer Wald
+# Weite Sicht, aber nichts zum Verstecken.
+
+sky      0.04 0.06 0.09   0.01 0.02 0.04   0.03 0.04 0.03
+sun      -0.45 -0.50 -0.55   0.18
+gravity  -18.0
+cascades 3
+shadows  3
+reflection 0.85
+atmosphere 0.30 3.0
+exposure 2.0
+bloom    0.14
+probebox -32.0 0.0 -32.0   32.0 14.0 32.0
+
+probe    0.0 2.5 0.0
+probe    -12.0 2.5 -12.0
+probe    12.0 2.5 12.0
+player   0.0 0.0 4.0
+
+spawn    0.0 0.0 4.0
+spawn    -4.0 0.0 5.0
+spawn    4.0 0.0 5.0
+spawn    0.0 0.0 8.0
+
+material waldboden 17   0.18 0.20 0.14   0.0   1.00   18.0
+pattern dirt
+specular 0.18
+detail 0.50 7.0
+
+material rinde     37   0.20 0.15 0.11   0.0   1.00   3.0
+pattern wood
+specular 0.20
+detail 0.40 6.0
+
+material laub      61   0.10 0.22 0.13   0.0   1.00   2.0
+pattern foliage
+specular 0.22
+
+material fels      79   0.32 0.32 0.34   0.0   1.00   3.0
+pattern stone
+specular 0.30
+
+material glut      91   1.00 0.45 0.16   0.0   0.55   1.0   8.0 3.0 0.8
+pattern plaster
+specular 0.30
+
+mesh boden   plane   16.0 28
+mesh stamm   rounded 1.0 0.05 3
+mesh krone   sphere  14 18
+mesh brocken sphere  12 14
+
+object boden waldboden 0.0 0.0 0.0 boden
+collider box 32.0 0.5 32.0 0.0 -0.5 0.0
+
+object stamm rinde 5.00 1.60 0.00 baum0
+scale 0.42 3.20 0.42
+collider box 0.34 1.60 0.34
+object krone laub 5.00 4.10 0.00 krone0
+scale 1.90 2.40 1.90
+
+object stamm rinde -5.90 2.05 5.40 baum1
+scale 0.42 4.10 0.42
+collider box 0.34 2.05 0.34
+object krone laub -5.90 5.00 5.40 krone1
+scale 2.20 2.40 2.20
+
+object stamm rinde 0.81 2.50 -9.21 baum2
+scale 0.42 5.00 0.42
+collider box 0.34 2.50 0.34
+object krone laub 0.81 5.90 -9.21 krone2
+scale 2.50 2.40 2.50
+
+object stamm rinde 6.20 2.95 8.09 baum3
+scale 0.42 5.90 0.42
+collider box 0.34 2.95 0.34
+object krone laub 6.20 6.80 8.09 krone3
+scale 1.90 2.40 1.90
+
+object stamm rinde -10.83 1.60 -1.92 baum4
+scale 0.42 3.20 0.42
+collider box 0.34 1.60 0.34
+object krone laub -10.83 4.10 -1.92 krone4
+scale 2.20 2.40 2.20
+
+object stamm rinde 9.88 2.05 -6.28 baum5
+scale 0.42 4.10 0.42
+collider box 0.34 2.05 0.34
+object krone laub 9.88 5.00 -6.28 krone5
+scale 2.50 2.40 2.50
+
+object stamm rinde -3.21 2.50 11.93 baum6
+scale 0.42 5.00 0.42
+collider box 0.34 2.50 0.34
+object krone laub -3.21 5.90 11.93 krone6
+scale 1.90 2.40 1.90
+
+object stamm rinde -5.96 2.95 -11.48 baum7
+scale 0.42 5.90 0.42
+collider box 0.34 2.95 0.34
+object krone laub -5.96 6.80 -11.48 krone7
+scale 2.20 2.40 2.20
+
+object stamm rinde 12.67 1.60 4.63 baum8
+scale 0.42 3.20 0.42
+collider box 0.34 1.60 0.34
+object krone laub 12.67 4.10 4.63 krone8
+scale 2.50 2.40 2.50
+
+object stamm rinde -12.94 2.05 5.34 baum9
+scale 0.42 4.10 0.42
+collider box 0.34 2.05 0.34
+object krone laub -12.94 5.00 5.34 krone9
+scale 1.90 2.40 1.90
+
+object stamm rinde 6.14 2.50 -13.12 baum10
+scale 0.42 5.00 0.42
+collider box 0.34 2.50 0.34
+object krone laub 6.14 5.90 -13.12 krone10
+scale 2.20 2.40 2.20
+
+object stamm rinde 4.47 2.95 14.26 baum11
+scale 0.42 5.90 0.42
+collider box 0.34 2.95 0.34
+object krone laub 4.47 6.80 14.26 krone11
+scale 2.50 2.40 2.50
+
+object stamm rinde -13.32 1.60 -7.72 baum12
+scale 0.42 3.20 0.42
+collider box 0.34 1.60 0.34
+object krone laub -13.32 4.10 -7.72 krone12
+scale 1.90 2.40 1.90
+
+object stamm rinde 15.45 2.05 -3.40 baum13
+scale 0.42 4.10 0.42
+collider box 0.34 2.05 0.34
+object krone laub 15.45 5.00 -3.40 krone13
+scale 2.20 2.40 2.20
+
+object stamm rinde -9.33 2.50 13.27 baum14
+scale 0.42 5.00 0.42
+collider box 0.34 2.50 0.34
+object krone laub -9.33 5.90 13.27 krone14
+scale 2.50 2.40 2.50
+
+object stamm rinde -2.14 2.95 -16.48 baum15
+scale 0.42 5.90 0.42
+collider box 0.34 2.95 0.34
+object krone laub -2.14 6.80 -16.48 krone15
+scale 1.90 2.40 1.90
+
+object stamm rinde 13.00 1.60 10.96 baum16
+scale 0.42 3.20 0.42
+collider box 0.34 1.60 0.34
+object krone laub 13.00 4.10 10.96 krone16
+scale 2.20 2.40 2.20
+
+object stamm rinde -17.35 2.05 0.72 baum17
+scale 0.42 4.10 0.42
+collider box 0.34 2.05 0.34
+object krone laub -17.35 5.00 0.72 krone17
+scale 2.50 2.40 2.50
+
+object stamm rinde 12.57 2.50 -12.50 baum18
+scale 0.42 5.00 0.42
+collider box 0.34 2.50 0.34
+object krone laub 12.57 5.90 -12.50 krone18
+scale 1.90 2.40 1.90
+
+object stamm rinde -0.83 2.95 18.06 baum19
+scale 0.42 5.90 0.42
+collider box 0.34 2.95 0.34
+object krone laub -0.83 6.80 18.06 krone19
+scale 2.20 2.40 2.20
+
+object stamm rinde -11.80 1.60 -14.14 baum20
+scale 0.42 3.20 0.42
+collider box 0.34 1.60 0.34
+object krone laub -11.80 4.10 -14.14 krone20
+scale 2.50 2.40 2.50
+
+object stamm rinde 18.58 2.05 2.50 baum21
+scale 0.42 4.10 0.42
+collider box 0.34 2.05 0.34
+object krone laub 18.58 5.00 2.50 krone21
+scale 1.90 2.40 1.90
+
+object brocken fels -3.0 0.50 -6.0 fels0
+scale 1.30 0.90 1.10
+collider sphere 1.00
+
+object brocken fels 8.0 0.50 3.0 fels1
+scale 1.30 0.90 1.10
+collider sphere 1.00
+
+object brocken fels -9.0 0.50 6.0 fels2
+scale 1.30 0.90 1.10
+collider sphere 1.00
+
+object brocken glut 0.0 0.35 -1.5 feuer
+scale 0.70 0.35 0.70
+light 0.0 0.6 -1.5   7.0 3.0 1.0   11.0
+particles 0.0 0.6 -1.5   0.0 1.0 0.0   0.7   1.0 0.5 0.18   0.07   1.4   22.0
+
+object brocken glut -14.0 0.40 -10.0 glut2
+scale 0.50 0.30 0.50
+light -14.0 0.6 -10.0   5.0 2.0 0.7   9.0
