@@ -1,0 +1,227 @@
+package com.example.engine.render;
+
+import java.nio.ByteBuffer;
+
+import com.example.engine.scene.Scene;
+
+import static org.lwjgl.opengl.GL33.*;
+
+public class PostProcess {
+    private static final int SAMPLES = 4;
+    private static final int BLOOM_LEVELS = 5;
+    private static final float THRESHOLD = 1.0f;
+
+    private int downProgram;
+    private int upProgram;
+    private int compositeProgram;
+
+    private int sceneFbo;
+    private int sceneColor;
+    private int sceneDepth;
+
+    private int resolveFbo;
+    private int resolveColor;
+
+    private int grabFbo;
+    private int grabColor;
+
+    private final int[] bloomFbo = new int[BLOOM_LEVELS];
+    private final int[] bloomColor = new int[BLOOM_LEVELS];
+    private final int[] bloomWidth = new int[BLOOM_LEVELS];
+    private final int[] bloomHeight = new int[BLOOM_LEVELS];
+
+    private int width;
+    private int height;
+    private int frame;
+
+    private final FullScreen quad = new FullScreen();
+
+    public void init(Shader shader) {
+        downProgram = shader.load("post", "bloomDown");
+        upProgram = shader.load("post", "bloomUp");
+        compositeProgram = shader.load("post", "composite");
+    }
+
+    public void resize(int width, int height) {
+        if (width == this.width && height == this.height) {
+            return;
+        }
+
+        destroyTargets();
+
+        this.width = width;
+        this.height = height;
+
+        sceneColor = glGenRenderbuffers();
+        glBindRenderbuffer(GL_RENDERBUFFER, sceneColor);
+        glRenderbufferStorageMultisample(GL_RENDERBUFFER, SAMPLES, GL_RGBA16F, width, height);
+
+        sceneDepth = glGenRenderbuffers();
+        glBindRenderbuffer(GL_RENDERBUFFER, sceneDepth);
+        glRenderbufferStorageMultisample(GL_RENDERBUFFER, SAMPLES, GL_DEPTH_COMPONENT24, width, height);
+
+        sceneFbo = glGenFramebuffers();
+        glBindFramebuffer(GL_FRAMEBUFFER, sceneFbo);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, sceneColor);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, sceneDepth);
+        GlError.requireComplete("HDR-Puffer");
+
+        resolveColor = colorTexture(width, height, GL_RGBA16F, false);
+        resolveFbo = FullScreen.target(resolveColor, "Aufloesungspuffer");
+
+        grabColor = colorTexture(width, height, GL_RGBA16F, true);
+        grabFbo = FullScreen.target(grabColor, "Hintergrundpuffer");
+        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+
+        for (int i = 0; i < BLOOM_LEVELS; i++) {
+            bloomWidth[i] = Math.max(width >> (i + 1), 1);
+            bloomHeight[i] = Math.max(height >> (i + 1), 1);
+            bloomColor[i] = colorTexture(bloomWidth[i], bloomHeight[i], GL_R11F_G11F_B10F, false);
+            bloomFbo[i] = FullScreen.target(bloomColor[i], "Ueberstrahlpuffer");
+        }
+
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glBindRenderbuffer(GL_RENDERBUFFER, 0);
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
+
+    public void begin() {
+        glBindFramebuffer(GL_FRAMEBUFFER, sceneFbo);
+        glViewport(0, 0, width, height);
+        glEnable(GL_MULTISAMPLE);
+    }
+
+    public int sceneFbo() {
+        return sceneFbo;
+    }
+
+    public int grabTexture() {
+        return grabColor;
+    }
+
+    public void grab() {
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, sceneFbo);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, grabFbo);
+        glBlitFramebuffer(0, 0, width, height, 0, 0, width, height,
+                GL_COLOR_BUFFER_BIT, GL_NEAREST);
+
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, grabColor);
+        glGenerateMipmap(GL_TEXTURE_2D);
+        glBindTexture(GL_TEXTURE_2D, 0);
+
+        glBindFramebuffer(GL_FRAMEBUFFER, sceneFbo);
+        GlError.check("Hintergrund einfrieren");
+    }
+
+    public void end(Scene scene) {
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, sceneFbo);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, resolveFbo);
+        glBlitFramebuffer(0, 0, width, height, 0, 0, width, height,
+                GL_COLOR_BUFFER_BIT, GL_NEAREST);
+
+        glDisable(GL_MULTISAMPLE);
+        glDisable(GL_DEPTH_TEST);
+
+        if (scene.bloomStrength > 0.0f) {
+            bloom();
+        }
+
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glViewport(0, 0, width, height);
+
+        glUseProgram(compositeProgram);
+        bind(compositeProgram, 0, "uScene", resolveColor);
+        bind(compositeProgram, 1, "uBloom", bloomColor[0]);
+        glUniform1f(glGetUniformLocation(compositeProgram, "uExposure"), scene.exposure);
+        glUniform1f(glGetUniformLocation(compositeProgram, "uBloomStrength"), scene.bloomStrength);
+        glUniform1f(glGetUniformLocation(compositeProgram, "uFrame"), frame++ % 64);
+        quad.draw();
+
+        glEnable(GL_DEPTH_TEST);
+    }
+
+    private void bloom() {
+        glUseProgram(downProgram);
+
+        for (int i = 0; i < BLOOM_LEVELS; i++) {
+            int source = i == 0 ? resolveColor : bloomColor[i - 1];
+            int sourceWidth = i == 0 ? width : bloomWidth[i - 1];
+            int sourceHeight = i == 0 ? height : bloomHeight[i - 1];
+
+            glBindFramebuffer(GL_FRAMEBUFFER, bloomFbo[i]);
+            glViewport(0, 0, bloomWidth[i], bloomHeight[i]);
+            bind(downProgram, 0, "uSource", source);
+            glUniform2f(glGetUniformLocation(downProgram, "uTexel"), 1.0f / sourceWidth, 1.0f / sourceHeight);
+            glUniform1f(glGetUniformLocation(downProgram, "uThreshold"), i == 0 ? THRESHOLD : 0.0f);
+            quad.draw();
+        }
+
+        glUseProgram(upProgram);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ONE, GL_ONE);
+
+        for (int i = BLOOM_LEVELS - 1; i > 0; i--) {
+            glBindFramebuffer(GL_FRAMEBUFFER, bloomFbo[i - 1]);
+            glViewport(0, 0, bloomWidth[i - 1], bloomHeight[i - 1]);
+            bind(upProgram, 0, "uSource", bloomColor[i]);
+            glUniform2f(glGetUniformLocation(upProgram, "uTexel"), 1.0f / bloomWidth[i], 1.0f / bloomHeight[i]);
+            quad.draw();
+        }
+
+        glDisable(GL_BLEND);
+    }
+
+    public void destroy() {
+        destroyTargets();
+        quad.destroy();
+
+        glDeleteProgram(downProgram);
+        glDeleteProgram(upProgram);
+        glDeleteProgram(compositeProgram);
+    }
+
+    private static int colorTexture(int w, int h, int format, boolean mipmaps) {
+        int texture = glGenTextures();
+
+        glBindTexture(GL_TEXTURE_2D, texture);
+        glTexImage2D(GL_TEXTURE_2D, 0, format, w, h, 0, GL_RGB, GL_FLOAT, (ByteBuffer) null);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
+                mipmaps ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+        if (mipmaps) {
+            glGenerateMipmap(GL_TEXTURE_2D);
+        }
+
+        return texture;
+    }
+
+    private static void bind(int program, int unit, String name, int texture) {
+        glActiveTexture(GL_TEXTURE0 + unit);
+        glBindTexture(GL_TEXTURE_2D, texture);
+        glUniform1i(glGetUniformLocation(program, name), unit);
+    }
+
+    private void destroyTargets() {
+        if (width == 0) {
+            return;
+        }
+
+        glDeleteFramebuffers(sceneFbo);
+        glDeleteFramebuffers(resolveFbo);
+        glDeleteFramebuffers(grabFbo);
+        glDeleteRenderbuffers(sceneColor);
+        glDeleteRenderbuffers(sceneDepth);
+        glDeleteTextures(resolveColor);
+        glDeleteTextures(grabColor);
+
+        for (int i = 0; i < BLOOM_LEVELS; i++) {
+            glDeleteFramebuffers(bloomFbo[i]);
+            glDeleteTextures(bloomColor[i]);
+        }
+    }
+}

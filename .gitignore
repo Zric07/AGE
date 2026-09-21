@@ -1,0 +1,11 @@
+target/
+_to_delete/
+*.class
+*.log
+agej.cfg
+agej*.sav
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,109 @@
+# AGEJ - Standardwelt
+#
+#   sky       horizont r g b   zenit r g b   boden r g b
+#   sun       richtung x y z   staerke    Sonne als Hauptlicht (Tag)
+#   moon      richtung x y z   staerke    Mond als Hauptlicht (Nacht, mit Sternen)
+#   fog       dichte [r g b]             Nebel, ohne Farbe in Horizontfarbe
+#   probe     x y z                  (mehrfach erlaubt, hoechstens 4)
+#   player    x y z
+#   gravity   wert
+#   cascades  <1..3>                 Stufen der Sonnenschatten
+#   shadows   <0..3>                 Punktlichter mit Schatten
+#   probebox  <min x y z> <max x y z>   Kasten fuer die Spiegelung
+#   reflection <wert>                  Staerke der Spiegelung
+#   exposure  <wert>                  Belichtung
+#   bloom     <wert>                  Ueberstrahlen
+#   spawn     x y z                  Startpunkt im Mehrspieler (mehrfach erlaubt)
+#
+#   material  <name> <r g b> <metallisch> <rauheit> [leucht r g b]
+#   mesh      <name> plane   <groesse> <unterteilung>
+#   mesh      <name> cube
+#   mesh      <name> rounded <groesse> <radius> <segmente>
+#   mesh      <name> sphere  <ringe> <segmente>
+#   mesh      <name> obj     <pfad im klassenpfad>
+#
+#   object    <form> <material> <x y z> [name]
+#   rotate    <x y z>
+#   scale     <wert>  oder  <x y z>
+#   collider  box     <hx hy hz> [versatz x y z]
+#   collider  sphere  <radius>   [versatz x y z]
+#
+#   zone      <name> <x y z> <hx hy hz>
+#   light     <x y z> <r g b> <reichweite>
+#   particles <x y z> <richtung x y z> <streuung> <r g b> <groesse> [dauer] [rate]
+#   item      <name> [trefferradius] [reichweite]     Strahl auf das letzte object
+#
+#   specular  <wert>                    auf das letzte material
+#   clearcoat <staerke> <rauheit>       auf das letzte material
+#   glass     <brechung> <dicke> [absorb r g b]   auf das letzte material
+
+sky      0.45 0.62 0.85   0.45 0.62 0.85   0.45 0.62 0.85
+sun      -0.45 -0.75 -0.40   3.0
+probe    0.0 2.4 3.0
+probe    1.7 1.0 -0.6
+probe    -4.5 1.4 -3.0
+player   0.0 0.0 4.5
+gravity  -18.0
+probebox -20.0 0.0 -20.0   20.0 8.0 20.0
+reflection 1.0
+cascades 3
+shadows  2
+
+material boden      0.55 0.54 0.51   0.0   0.82
+specular 0.30
+material kiste      0.82 0.34 0.14   0.0   0.47
+specular 0.45
+clearcoat 0.25 0.10
+material metall     0.95 0.93 0.88   1.0   0.35
+material lampe      1.00 0.55 0.22   0.0   0.49   4.0 2.2 0.9
+material gruen      0.25 0.55 0.35   0.0   0.74
+specular 0.22
+material kristall   0.35 0.62 0.78   0.0   0.10   0.6 1.2 1.8
+glass 1.62 0.55   0.45 0.18 0.08
+material fackel     0.30 0.28 0.26   0.0   0.82
+specular 0.28
+material scheibe    0.92 0.96 1.00   0.0   0.04
+glass 1.52 0.35   0.06 0.03 0.02
+
+mesh grund    plane   20.0 50
+mesh wuerfel  rounded 1.0 0.10 6
+mesh kugel    sphere  24 32
+mesh birne    sphere  16 24
+mesh gegner   rounded 0.8 0.15 4
+mesh edelstein obj    /models/kristall.obj
+mesh saeule   rounded 0.5 0.06 4
+
+object grund boden 0.0 0.0 0.0 boden
+collider box 20.0 0.5 20.0 0.0 -0.5 0.0
+
+object wuerfel kiste 0.0 0.5 0.0 kiste
+collider box 0.5 0.5 0.5
+
+object kugel metall 1.7 0.6 -0.6 kugel
+scale 0.6
+collider sphere 0.6
+
+object birne lampe -1.6 1.1 0.9 lampe
+scale 0.14
+
+object gegner gruen 6.0 0.7 6.0 gegner
+
+object edelstein kristall -3.2 0.6 -2.4 edelstein
+scale 0.9
+rotate 0.0 22.0 0.0
+item Kristall 0.7 4.0
+
+object wuerfel scheibe 2.6 1.0 1.8 scheibe
+scale 1.4 2.0 0.12
+rotate 0.0 -25.0 0.0
+
+object saeule fackel -4.5 0.5 -3.0 saeule
+scale 0.5 2.0 0.5
+collider box 0.15 0.5 0.15
+
+light -1.6 1.1 0.9    6.0 3.0 1.3   5.0
+light -4.5 1.3 -3.0   5.0 2.2 0.8   6.0
+
+particles -4.5 1.35 -3.0   0.0 1.0 0.0   0.45   1.0 0.55 0.20   0.05   0.9   16.0
+
+zone Torbogen 0.6 0.6 2.2   1.2 1.0 0.6

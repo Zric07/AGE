@@ -1,44 +1,595 @@
 # AGEJ - Handbuch
 
-AGEJ ist eine kleine Spiel-Engine in Java mit OpenGL 3.3 (LWJGL).
-Es gibt **keine Engine-Klasse**: `Main.java` baut das Fenster, die
-Schleife und den Ablauf selbst. Alles andere ist eine Bibliothek,
-aus der man sich bedient. Nichts passiert von allein - kein
-Spielstand, keine Datenbank und kein Netzwerk wird angefasst,
-solange du es nicht selbst aufrufst. Auf der Bibliothek liegt ein fertiges Spiel: **Ueberlebe die Nacht**
-(Paket `com.example.night`). `Main.java` startet nur noch dieses Spiel
-und ist drei Zeilen lang.
+AGEJ ist eine kleine 3D-Engine in Java mit OpenGL 3.3 (LWJGL).
+Das Projekt ist in zwei Teile getrennt:
 
-Starten: `mvn -q package` und dann die erzeugte JAR, oder direkt
-`mvn exec:java -Dexec.mainClass=com.example.Main`.
-Pruefen: `mvn test` (das startet `com.example.Tests`, 389 Pruefungen).
+* **Engine** (`com.example.engine`) - die Bibliothek. Fenster, Bild,
+  Physik, Oberflaeche, Ton, Netz, Speichern. Sie weiss nichts von
+  einem bestimmten Spiel und tut nichts von allein.
+* **Spiele** (`com.example.game`) - hier entstehen die Spiele. Jedes
+  Spiel ist ein eigenes Paket und benutzt nur, was es aus der Engine
+  braucht.
+
+Drei Spiele liegen schon bei:
+
+| Spiel | Paket | zeigt |
+|-------|-------|-------|
+| Ueberlebe die Nacht | `game.night` | grosses Spiel: Menues, Mehrspieler, Karten, Musik |
+| Kristalle sammeln | `game.collector` | kleinstes Spiel: Welt, Spieler, Gegenstaende, Anzeige |
+| Arena | `game.arena` | Gegner in Wellen, Leben, Schiessen, Hauptmenue, Pause, Einblendungen |
+
+```
+mvn compile exec:java     starten (com.example.game.Main)
+mvn test                  alle Pruefungen (com.example.Tests)
+mvn package               lauffaehiges Jar in target/
+```
 
 ---
 
 ## 1. Der Aufbau
 
 ```
-com.example            Main - startet das Spiel
-com.example.night      Das Spiel: Match, Participant, Role, GameMap,
-                       Screens (Oberflaeche), NightGame (Ablauf)
-com.example.math       Vertex, Matrix
-com.example.mesh       Mesh (Formen, OBJ laden), Rig (gewichtete Gliedmasse)
-com.example.scene      Scene, Node, Material, Light
-com.example.render     Renderer und alle Durchgaenge
-com.example.anim       Bone, Skeleton, BoneTrack, Clip
-com.example.game       World, Player, Mob, Physics, Collider, PathFinder,
-                       Item, Inventory, Health, Emitter, WorldFile,
-                       WorldLoader, SaveGame, Settings
-com.example.database   Database, Table, Row
-com.example.ui         Gui, Frame, Button, Label, Slider, Dropdown, Bar,
-                       FontAtlas (Arial zur Laufzeit), Text, Theme
-com.example.audio      Audio, Sound, Wav, Music
-com.example.net        Multiplayer, Peer, Server, Client
+AGEJ/
+  pom.xml
+  README.md
+  docs/HANDBUCH.md
+  src/main/java/com/example/
+      engine/               die Engine - hier aendert ein Spiel nichts
+      game/                 die Spiele
+          Main.java         waehlt, welches Spiel startet
+          night/            Ueberlebe die Nacht
+          collector/        Kristalle sammeln
+          arena/            Arena
+  src/main/resources/       shaders/, worlds/, models/, sounds/, music/
+  src/test/java/            Pruefungen
+```
+
+```
+engine                 Game (Grundklasse fuer Spiele), Key (Tastennamen)
+engine.math            Vertex, Matrix
+engine.mesh            Mesh (Formen, OBJ laden), Rig (gewichtete Gliedmasse)
+engine.scene           Scene, Node, Material, Light
+engine.render          Renderer, Camera, Cascades, ShadowMap, PointShadow,
+                       Ssao, Sky, EnvMap, Particles, PostProcess, Frustum,
+                       FullScreen, Shader, GlError, Profiler
+engine.anim            Bone, Skeleton, BoneTrack, Clip
+engine.world           World, WorldFile, WorldLoader, Player, Body, Physics,
+                       Collider, Ray, Hit, Mob, PathFinder, Item, Inventory,
+                       Health, Emitter, Animation, GameState, SaveGame,
+                       Settings
+engine.database        Database, Table, Row
+engine.ui              Window, Input, Gui, Menus, Theme, Frame, Widget, Label,
+                       Button, TextField, Checkbox, Radio, RadioGroup,
+                       Slider, Dropdown, Bar, Text, FontAtlas
+engine.audio           Audio, Sound, Wav, Music
+engine.net             Multiplayer, GameServer, Member, Room, Peer, LanGame,
+                       Lan, Client, Connection, Text
+```
+
+**Die Richtung ist fest:** `game` darf alles aus `engine` benutzen,
+`engine` benutzt nie etwas aus `game`. Braucht ein Spiel etwas, das
+es noch nicht gibt, schreibt man es zuerst im eigenen Spielpaket.
+Erst wenn es mehrere Spiele brauchen koennten und es nichts
+Spielbestimmtes mehr enthaelt, wandert es in die Engine.
+
+**Pruefungen.** `Tests` startet alle Gruppen nacheinander:
+`PhysicsTest`, `UiTest`, `WorldTest`, `GameTest`, `AnimTest`,
+`RenderTest`, `NetTest`, `DatabaseTest`, `AudioTest`, `NightTest`.
+Gemeinsame Hilfen (`check`, `near`, `sleep`) stehen in `Check`.
+
+---
+
+## 2. Ein eigenes Spiel in vier Schritten
+
+### Schritt 1: Paket und Klasse
+
+Neuer Ordner `src/main/java/com/example/game/meinspiel/`, darin
+`MeinSpiel.java`. Die Klasse erbt von `Game`:
+
+```java
+package com.example.game.meinspiel;
+
+import com.example.engine.Game;
+import com.example.engine.Key;
+import com.example.engine.math.Vertex;
+import com.example.engine.world.Player;
+
+public class MeinSpiel extends Game {
+    private Player player;
+
+    public MeinSpiel() {
+        super("Mein Spiel", 1280, 720);
+    }
+
+    @Override
+    protected void start() {
+        Vertex start = load("default");
+        player = world.player(new Player(start.x, start.y, start.z));
+        input.cursorFree(false);
+    }
+
+    @Override
+    protected void update(float dt) {
+        if (pressed(Key.ESCAPE)) {
+            quit();
+        }
+        lookAround(player);
+    }
+
+    @Override
+    protected void fixedUpdate(float dt) {
+        walk(player);
+        simulate(dt);
+    }
+}
+```
+
+Das ist schon ein spielbares Spiel: man laeuft mit W A S D durch die
+Welt `default`, schaut mit der Maus, springt mit der Leertaste.
+
+### Schritt 2: in `Main` eintragen
+
+```java
+public static void main(String[] args) {
+    try {
+        new MeinSpiel().run();
+    } catch (Exception e) {
+        System.err.println("AGEJ konnte nicht laufen: " + e);
+    }
+}
+```
+
+`Main` startet genau ein Spiel. Zum Wechseln nur die Zeile mit `new`
+tauschen: `new NightGame()`, `new Collector()`, `new Arena()`.
+
+### Schritt 3: verstehen, wann was laeuft
+
+`run()` macht immer dasselbe:
+
+```
+Fenster oeffnen, Renderer, Oberflaeche und Ton starten
+start()                  einmal: Welt laden, Dinge aufstellen, Anzeige bauen
+Licht und Schatten backen
+Schleife, solange das Fenster offen ist:
+    update(dt)           einmal je Bild: Tasten, Maus, Kamera, Anzeige
+    fixedUpdate(1/60)    0 bis 5 mal je Bild: Bewegung, Physik, Regeln
+    Bild zeichnen
+stop()                   einmal: speichern, Verbindungen schliessen
+alles freigeben
+```
+
+**Faustregel:** Was vom Tempo abhaengt (laufen, fallen, Gegner, Zeit
+herunterzaehlen) gehoert in `fixedUpdate`. Was nur einmal auf einen
+Tastendruck reagiert oder nur etwas anzeigt, gehoert in `update`.
+So laeuft das Spiel auf jedem Rechner gleich schnell.
+
+### Schritt 4: was `Game` schon mitbringt
+
+Felder, die man einfach benutzt:
+
+| Feld | ist |
+|------|-----|
+| `scene` | alles Sichtbare: Formen, Lichter, Sonne, Himmel |
+| `world` | alles Spielbare: Spieler, Waende, Gegner, Gegenstaende |
+| `camera` | die Kamera |
+| `renderer` | zeichnet die Szene, Teilchen |
+| `menus` | Seiten und Einblendungen mit Navigation (Kapitel 3) |
+| `gui` | Oberflaeche von Hand (Rahmen, Knoepfe, Text) |
+| `audio` | Geraeusche |
+| `input` | Tastatur und Maus |
+| `window` | das Fenster |
+
+Hilfen:
+
+| Aufruf | macht |
+|--------|-------|
+| `load("name")` | liest `worlds/name.world`, gibt den Startpunkt zurueck |
+| `bake()` | Licht und Schatten neu backen (nach Aenderungen an der Welt) |
+| `key(Key.W)` | Taste gerade gedrueckt? |
+| `pressed(Key.E)` | Taste in diesem Bild **neu** gedrueckt? (einmal je Druck) |
+| `clicked()` | linke Maustaste neu gedrueckt (nur bei gefangenem Mauszeiger) |
+| `walk(player)` | W A S D, Umschalt rennen, Strg ducken, Leertaste springen |
+| `lookAround(player)` | Maus dreht die Kamera, Kamera sitzt am Kopf des Spielers |
+| `simulate(dt)` | Physik, Gegner, Gegenstaende und Teilchen einen Schritt weiter |
+| `quit()` | Spiel beenden |
+
+`Key` kennt `A` bis `Z`, `NUM_0` bis `NUM_9`, `SPACE`, `ENTER`,
+`ESCAPE`, `TAB`, `SHIFT`, `CONTROL`, `ALT`, die Pfeile `UP DOWN LEFT
+RIGHT` und `F1` bis `F4`.
+
+`input.cursorFree(false)` faengt den Mauszeiger fuer das Umsehen,
+`input.cursorFree(true)` gibt ihn frei. Mit Seiten aus `menus` passiert
+das von selbst (Kapitel 3). Solange er frei
+ist, tun `walk`, `lookAround` und `clicked` nichts - so laeuft man
+nicht weiter, waehrend man im Menue klickt.
+
+Wer eine Hilfe nicht mag, ruft sie einfach nicht auf und schreibt
+es selbst, z. B. eine eigene Steuerung statt `walk`.
+
+---
+
+## 3. Bausteine: was man wofuer nimmt
+
+Jedes Rezept steht fuer sich und gehoert in `start`, `update` oder
+`fixedUpdate` eines Spiels.
+
+### Welt
+
+Am einfachsten ueber eine Weltdatei (Kapitel 7): Boden, Waende,
+Lichter, Himmel und Startpunkte stehen dort, `load("name")` baut
+alles auf. Von Hand geht es auch:
+
+```java
+world.ground(30.0f);                                   // Boden 60 x 60 m
+scene.add(Mesh.plane(1, 60.0f), Material.matt(0.4f, 0.4f, 0.4f));
+
+world.add(Collider.box(new Vertex(0, 1, 5), new Vertex(3, 1, 0.2f)));
+scene.add(Mesh.cube(), Material.matt(0.7f, 0.7f, 0.7f))
+        .position(0, 1, 5).scale(6.0f, 2.0f, 0.4f);   // Wand: sichtbar + fest
+```
+
+Merke: `scene.add` macht etwas **sichtbar**, `world.add(Collider...)`
+macht es **fest**. Eine Wand braucht beides.
+
+### Licht und Himmel
+
+Jede Welt hat ein Hauptlicht: tagsueber die Sonne, nachts den Mond.
+Beide stehen sichtbar am Himmel und werfen die grossen Schatten.
+
+```java
+scene.sun(-0.4f, -0.8f, -0.3f, 3.0f);     // Tag: Richtung, Staerke
+scene.moon(-0.3f, -0.6f, -0.7f, 0.3f);    // oder Nacht: kuehles Licht, Sterne
+scene.fog = 0.02f;                        // etwas Nebel fuer Tiefe
+scene.sky(new Vertex(0.6f, 0.7f, 0.85f), new Vertex(0.25f, 0.45f, 0.75f),
+          new Vertex(0.35f, 0.33f, 0.30f));
+scene.addLight(0, 2.5f, 0, 3.0f, 2.4f, 1.6f, 8.0f);   // Ort, Farbe, Reichweite
+```
+
+Nach Aenderungen an Licht oder Waenden waehrend des Spiels `bake()`
+aufrufen, in `start()` ist das nicht noetig.
+
+### Spieler
+
+```java
+player = world.player(new Player(start.x, start.y, start.z));
+player.walkSpeed = 3.0f;
+player.sprintSpeed = 6.0f;
+player.jumpHeight = 1.2f;
+```
+
+In `fixedUpdate`: `walk(player)` und `simulate(dt)`,
+in `update`: `lookAround(player)`.
+
+### Gegenstaende zum Aufheben
+
+```java
+world.add(new Item("Schluessel", 3, 0.5f, 2)
+        .show(scene.add(Mesh.sphere(8, 12), Material.matt(1, 0.8f, 0.2f))
+                   .position(3, 0.5f, 2).scale(0.2f)));
+```
+
+Aufheben mit Blick darauf:
+
+```java
+if (pressed(Key.E)) {
+    Item seen = world.look(camera.position, camera.forward());
+    if (seen != null) {
+        player.inventory.take(world, seen);
+    }
+}
+```
+
+Abfragen: `player.inventory.has("Schluessel")`, `size()`, `full()`.
+Ein Gegenstand kann auch etwas tun: `.onUse((item, w) -> ...)`.
+
+### Leben und Schaden
+
+```java
+player.health.max(100).armour(0.2f).regeneration(2.0f);
+player.health.onDeath((health, amount) -> zeigeVerloren());
+player.health.damage(15);
+player.health.heal(10);
+```
+
+`player.health.alive()` und `fraction()` (0 bis 1, fuer Balken).
+
+### Gegner
+
+```java
+world.bakePath(20.0f, 0.5f, 0.5f);         // einmal: Wegenetz fuer Gegner
+
+Mob gegner = new Mob(8, 0, 8).name("Wache");
+gegner.speed = 2.5f;
+gegner.show(scene.add(Mesh.capsule(1.4f, 0.35f, 12, 6), Material.matt(0.8f, 0.1f, 0.1f)));
+gegner.patrol(new Vertex(8, 0, 8), new Vertex(-8, 0, 8));
+gegner.behaviour((mob, w, dt) -> mob.think(w, player.body.position, dt));
+gegner.onAttack((mob, schaden) -> player.health.damage(schaden));
+world.spawn(gegner);
+```
+
+`think` erledigt Streife, Sehen, Verfolgen und Angreifen. Wer anderes
+Verhalten will, schreibt in `behaviour` etwas eigenes, z. B.
+`mob.walkTowards(ziel, dt)`. Treffen: `gegner.hurt(5)`, entfernen:
+`world.remove(gegner)`. Alle Gegner: `world.mobs()`.
+
+### Bereiche (Ziel, Falle, Schalter)
+
+```java
+Collider ziel = world.add(Collider.zone(new Vertex(0, 1, -20), new Vertex(2, 1, 2)));
+ziel.name = "ziel";
+```
+
+In `fixedUpdate` abfragen:
+
+```java
+for (Collider c : world.triggersAt(player.body.position, 0.4f)) {
+    if (c.name.equals("ziel")) {
+        gewonnen = true;
+    }
+}
+```
+
+### Menues, Seiten und Einblendungen
+
+Die Engine kennt zwei Arten von Oberflaeche. Beide baut man ueber das
+Feld `menus`, das jedes Spiel von `Game` bekommt:
+
+| Art | Aufruf | ist | Beispiele |
+|-----|--------|-----|-----------|
+| **Seite** | `menus.page("name")` | fuellt den Bildschirm, immer nur eine zugleich | Hauptmenue, Einstellungen, Pause, Verloren |
+| **Einblendung** (Overlay) | `menus.overlay("name")` | liegt ueber dem Spiel, beliebig viele zugleich | Lebensbalken, Punkte, Fadenkreuz, roter Blitz |
+
+**Seiten bauen.** `page` gibt einen Rahmen zurueck, der schon den
+ganzen Bildschirm fuellt, deckend gefaerbt ist und eine mittige
+Spalte (460 Pixel) hat. Man stapelt nur noch hinein:
+
+```java
+Frame start = menus.page("start");
+start.stack(new Label("MEIN SPIEL").centred(true).size(2.2f));
+start.stack(new Button("Spielen").onPress(menus::close));
+start.stack(new Button("Einstellungen").onPress(() -> menus.show("optionen")));
+start.stack(new Button("Beenden").onPress(this::quit));
+
+Frame optionen = menus.page("optionen");
+optionen.stack(new Slider("Sichtfeld", 40, 110).onChange(v -> camera.fieldOfView = v));
+optionen.stack(new Button("Zurueck").onPress(menus::back));
+```
+
+**Navigieren.** Mehr als diese Aufrufe braucht es nicht:
+
+| Aufruf | macht |
+|--------|-------|
+| `menus.show("name")` | wechselt zu dieser Seite und merkt sich die vorige |
+| `menus.back()` | eine Seite zurueck; gibt es keine, ist das Menue zu und man spielt |
+| `menus.close()` | alle Seiten zu, zurueck ins Spiel |
+| `menus.isOpen()` | ist gerade eine Seite offen? |
+| `menus.current()` | Name der offenen Seite oder `null` |
+
+**Mauszeiger von selbst.** Sobald ein Spiel Seiten hat, kuemmert sich
+`Game` um den Zeiger: ist eine Seite offen, ist er frei zum Klicken;
+ist keine offen, ist er gefangen zum Umsehen. `input.cursorFree(...)`
+braucht man dann nicht mehr.
+
+**Das Spiel anhalten.** Waehrend eine Seite offen ist, soll die Welt
+meist stehen:
+
+```java
+@Override
+protected void fixedUpdate(float dt) {
+    if (menus.isOpen()) {
+        return;
+    }
+    walk(player);
+    simulate(dt);
+}
+```
+
+**Pause mit Esc.** Eine Seite darf auch durchscheinend sein, dann sieht
+man das Spiel dahinter:
+
+```java
+Frame pause = menus.page("pause").column(340).colour(0, 0, 0, 0.6f);
+pause.stack(new Button("Weiter").onPress(menus::close));
+pause.stack(new Button("Hauptmenue").onPress(() -> menus.show("start")));
+```
+
+```java
+if (pressed(Key.ESCAPE)) {
+    if (!menus.isOpen()) {
+        menus.show("pause");
+    } else if (menus.current().equals("pause")) {
+        menus.close();
+    }
+}
+```
+
+**Einblendungen.** Sie bleiben, bis man sie ausschaltet. Solange eine
+Seite offen ist, werden sie von selbst versteckt und danach wieder
+gezeigt.
+
+```java
+Frame hud = menus.overlay("hud");
+hud.at(24, 24);
+hud.size(320, 0);
+Bar leben = hud.stack(new Bar("Leben").fraction(1));
+Label punkte = hud.stack(new Label("Punkte: 0"));
+hud.fitHeight();
+menus.open("hud");
+```
+
+In `update`: `leben.fraction(player.health.fraction());`,
+`punkte.caption = "Punkte: " + zahl;`.
+
+| Aufruf | macht |
+|--------|-------|
+| `menus.open("name")` / `hide("name")` | einschalten / ausschalten |
+| `menus.toggle("name")` | umschalten, z. B. Karte auf Taste M |
+| `menus.showOverlay("name", bedingung)` | an, solange die Bedingung stimmt |
+| `menus.isShown("name")` | ist sie eingeschaltet? |
+
+Ein Fadenkreuz ist eine kleine, mittige Einblendung, ein roter
+Treffer-Blitz eine bildschirmfuellende, durchsichtige:
+
+```java
+Frame kreuz = menus.overlay("kreuz");
+kreuz.size(5, 5);
+kreuz.centred();
+kreuz.colour(1, 1, 1, 0.6f);
+
+Frame blitz = menus.overlay("blitz");
+blitz.fullscreen = true;
+blitz.colour(0.8f, 0.0f, 0.0f, 0.3f);
+```
+
+**Ein Fenster zu einer Seite dazu.** `menus.panel("start", rahmen)`
+haengt einen weiteren Rahmen an eine Seite, z. B. eine Kartenauswahl
+rechts neben dem Hauptmenue. Er erscheint und verschwindet mit ihr;
+derselbe Rahmen darf an mehreren Seiten haengen.
+
+**Gut aufteilen.** Bei vielen Seiten baut man alle in einer eigenen
+Klasse im Spielordner, so wie `game/night/Screens.java`: der
+Konstruktor legt alle Seiten und Einblendungen an, die Spielklasse
+ruft nur noch `menus.show(...)`. `game/arena/Arena.java` zeigt alles
+zusammen in einer Klasse: Hauptmenue, Steuerung mit Zurueck, Pause,
+Verloren-Seite und Lebensanzeige.
+
+Welche Bausteine in einen Rahmen passen (Schieberegler,
+Auswahllisten, Textfelder, Haken) steht in Kapitel 11.
+
+### Ton und Musik
+
+```java
+Sound sprung = audio.load("/sounds/sprung.wav");
+audio.play(sprung, 0.8f);
+audio.playAt(sprung, new Vertex(3, 0, 2), 1.0f);   // kommt von dort
+
+Music musik = new Music("/music/ruhe.wav").volume(0.4f).loop(true);
+musik.start();                                     // in stop(): musik.stop()
+```
+
+### Teilchen
+
+```java
+Emitter feuer = world.add(new Emitter());
+feuer.position = new Vertex(0, 0.2f, 0);
+feuer.color = new Vertex(2.0f, 0.8f, 0.2f);
+feuer.rate = 30;
+```
+
+`simulate(dt)` laesst sie aufsteigen.
+
+### Zeit, Runden, Punkte
+
+Das sind einfache Felder im Spiel selbst:
+
+```java
+private float zeit = 60.0f;
+
+@Override
+protected void fixedUpdate(float dt) {
+    zeit -= dt;
+    if (zeit <= 0) {
+        vorbei = true;
+    }
+}
+```
+
+### Speichern
+
+```java
+Settings settings = new Settings();
+settings.register("sichtfeld", () -> camera.fieldOfView, v -> camera.fieldOfView = v);
+settings.load(Path.of("meinspiel.cfg"));   // in start()
+settings.save(Path.of("meinspiel.cfg"));   // in stop()
+```
+
+Fuer Spielstaende `SaveGame`, fuer Tabellen (Bestenliste, Freischaltungen)
+`Database` - Kapitel 22 und 18.
+
+### Mehrspieler
+
+`Multiplayer` (Kapitel 19) fuer die Spieler, `GameServer` fuer
+eigene Server. LAN mit `host` und `search`, online mit `join` auf
+einen Server, Raeume mit `enter`. In `update` einmal `net.update(dt)`
+aufrufen, in `stop` `net.leave()`.
+
+---
+
+## 4. Verschiedene Spielarten
+
+So setzt man die Bausteine zu Spielen zusammen. Jede Zeile nennt die
+Teile, die man braucht; der Rest bleibt weg.
+
+| Spielart | Bausteine | Vorbild |
+|----------|-----------|---------|
+| Sammeln / Erkunden | Welt, Spieler, Gegenstaende, Einblendung | `game.collector` |
+| Wellen-Kampf | Welt, Spieler, Gegner, Leben, `clicked()`, Menues mit Pause | `game.arena` |
+| Horror / Verstecken | Welt bei Nacht, Gegner mit `think`, Herzschlag ueber `audio`, Punktlichter | `game.night` |
+| Parkour / Hindernislauf | Welt, Spieler, Bereiche (`zone`) fuer Ziel und Fallen, Zeit | Rezept "Bereiche" |
+| Raetsel / Escape-Room | Gegenstaende mit `onUse`, `inventory.has`, Bereiche als Tueren | Rezepte "Gegenstaende", "Bereiche" |
+| Mehrspieler im LAN | `Multiplayer.host` + `search`, Raumleiter entscheidet | `game.night` |
+| Online mit Raeumen | eigener `GameServer` mit `rooms(true)`, Spieler mit `join` + `enter` | `game.night.NightServer` |
+| Online, eine Welt fuer alle | `GameServer` mit `rooms(false)`, Regeln im Server (`onMessage`) | Kapitel 19 |
+
+**Parkour in kurz:**
+
+```java
+@Override
+protected void start() {
+    Vertex start = load("default");
+    player = world.player(new Player(start.x, start.y, start.z));
+    Collider ziel = world.add(Collider.zone(new Vertex(0, 1, -20), new Vertex(2, 1, 2)));
+    ziel.name = "ziel";
+    Collider lava = world.add(Collider.zone(new Vertex(0, -0.5f, -10), new Vertex(4, 0.5f, 2)));
+    lava.name = "lava";
+    input.cursorFree(false);
+}
+
+@Override
+protected void fixedUpdate(float dt) {
+    walk(player);
+    simulate(dt);
+    zeit += dt;
+
+    for (Collider c : world.triggersAt(player.body.position, 0.4f)) {
+        if (c.name.equals("lava")) {
+            player.body.position = new Vertex(start.x, start.y, start.z);
+        }
+        if (c.name.equals("ziel")) {
+            anzeige.caption = "Geschafft in " + (int) zeit + " s";
+        }
+    }
+}
 ```
 
 ---
 
-## 2. Ein Ding in die Szene stellen
+## 5. Regeln fuer sauberen Spielcode
+
+* **Ein Spiel, ein Paket.** Alles, was nur ein Spiel braucht, liegt
+  in `game/<spiel>/`. Nie in `engine/` Spielregeln schreiben.
+* **Nichts in `engine/` aendern, um ein Spiel zu bauen.** Reicht die
+  Engine nicht, erst im Spiel loesen; spaeter verallgemeinern.
+* **Grosse Spiele aufteilen.** Die Spielklasse steuert nur den Ablauf.
+  Regeln (wer gewinnt, Zeit, Punkte) in eine eigene Klasse ohne
+  Grafik - dann laesst sie sich pruefen (`Match` und `NightTest`).
+  Menues in eine eigene Klasse (`Screens`), Geraeusche in eine
+  eigene Klasse (`NightSounds`).
+* **Bewegung in `fixedUpdate`, Tasten und Anzeige in `update`.**
+* **`pressed` fuer einmalige Aktionen**, `key` nur fuer Dinge, die
+  laufen, solange die Taste unten ist.
+* **Aufraeumen:** was man in `start` oeffnet (Musik, Netz, Dateien),
+  in `stop` schliessen. Entfernte Formen mit `mesh.destroy()` freigeben,
+  wenn sie nicht mehr gebraucht werden.
+* **Neue Welten** als Datei unter `resources/worlds/` statt als
+  langer Java-Code - das ist kuerzer und leichter zu aendern.
+* **Keine eigenen Schleifen, kein eigenes Fenster.** `Game.run()`
+  macht beides; ein Spiel fuellt nur `start`, `update`, `fixedUpdate`
+  und `stop`.
+
+---
+
+## 6. Ein Ding in die Szene stellen
 
 Die Schattierung passiert von selbst, man gibt nur Form und Material an.
 
@@ -48,159 +599,213 @@ Node kiste = scene.add(Mesh.roundedCube(1.0f, 0.10f, 6),
 kiste.position(0.0f, 0.5f, 0.0f).scale(1.2f);
 ```
 
-Fertige Formen: `Mesh.plane`, `cube`, `roundedCube`, `sphere`,
-`capsule`, `loadObj("/models/kristall.obj")`.
-Fertige Materialien: `Material.matt`, `glossy`, `metal`, `lamp`, `glass`.
+Fertige Formen: `Mesh.plane(teilung, groesse)`, `cube()`,
+`roundedCube(groesse, radius, teilung)`, `sphere(ringe, segmente)`,
+`capsule(laenge, radius, segmente, ringe)`,
+`loadObj("/models/kristall.obj")`.
+
+**Materialien sind glatte Farben.** Es gibt keine Texturen; ein
+Material besteht aus Werten:
+
+```java
+Material metall = new Material(new Vertex(0.95f, 0.93f, 0.88f), 1.0f, 0.35f);
+                               // Grundfarbe, metallisch, Rauheit
+metall.specular(0.5f);         // wie stark ein Nichtmetall spiegelt
+metall.emissive = new Vertex(0, 0, 0);
+metall.alpha = 1.0f;
+```
+
+Fertig gibt es nur `Material.matt(r, g, b)` (nicht metallisch,
+Rauheit 0.9, `specular` 0.35). Dazu kommen `clearcoat(...)` und
+`glass(...)`, siehe Kapitel 23.
 
 ---
 
-## 3. Die Weltdatei
+## 7. Die Weltdatei
 
 Eine Welt ist eine Textdatei unter `src/main/resources/worlds/`.
 `WorldFile` liest sie, `WorldLoader` liest sie im Hintergrund.
+Zeilen mit `#` sind Kommentare.
 
 ```
 sky       horizont r g b   zenit r g b   boden r g b
-sun       richtung x y z   staerke
-probe     x y z                  mehrfach erlaubt, hoechstens 4
+sun       richtung x y z   staerke     Sonne als Hauptlicht (Tag)
+moon      richtung x y z   staerke     Mond als Hauptlicht (Nacht, kuehles Licht, Sterne)
+fog       dichte [r g b]               Nebel; ohne Farbe nimmt er die Horizontfarbe
+probe     x y z                  mehrfach erlaubt, hoechstens 4 wirken
+probebox  <min x y z> <max x y z>    Kasten fuer die Spiegelung
 player    x y z
+spawn     x y z                      Startpunkt, bis zu vier je Karte
 gravity   wert
-cascades  1..3                   Stufen der Sonnenschatten
-shadows   0..4                   Punktlichter mit Schatten
+cascades  1..3                       Stufen der Sonnenschatten
+shadows   0..3                       Punktlichter mit Schatten
+reflection <wert>                    Staerke der Spiegelung
+exposure  <wert>                     Belichtung
+bloom     <wert>                     Staerke des Ueberstrahlens
 
-material  <name> <seed> <r g b> <metallisch> <rauheit> [kacheln] [leucht r g b]
-pattern   noise|plaster|stone|wood|metal|foliage|dirt|fabric
-specular  <0..1>                     wie stark ein Nichtmetall spiegelt
-detail    <staerke> <kacheln>        Feinnormale gegen Verschmieren
-mesh      <name> plane|cube|rounded|sphere|obj <werte>
+material  <name> <r g b> <metallisch> <rauheit> [leucht r g b]
+specular  <0..1>                     auf das zuletzt genannte material
+clearcoat <staerke> <rauheit>        auf das zuletzt genannte material
+glass     <brechung> <dicke> [absorb r g b]   auf das zuletzt genannte material
+
+mesh      <name> plane <groesse> <teilung>
+mesh      <name> cube
+mesh      <name> rounded <groesse> <radius> <teilung>
+mesh      <name> sphere <ringe> <segmente>
+mesh      <name> obj <pfad>
 object    <form> <material> <x y z> [name]
-rotate    <x y z>
-scale     <wert> oder <x y z>
+rotate    <x y z>                    auf das zuletzt genannte object
+scale     <wert> oder <x y z>        auf das zuletzt genannte object
 collider  box <hx hy hz> [versatz]   oder   sphere <radius> [versatz]
+item      <name> [trefferradius] [reichweite]
 zone      <name> <x y z> <hx hy hz>
 light     <x y z> <r g b> <reichweite>
 particles <x y z> <richtung x y z> <streuung> <r g b> <groesse> [dauer] [rate]
-item      <name> [trefferradius] [reichweite]
-spawn     <x y z>                    Startpunkt, bis zu vier je Karte
-probebox  <min x y z> <max x y z>    Kasten fuer die Spiegelung
-reflection <wert>                    Staerke der Spiegelung
-atmosphere <0..1> [truebung]         Streuung statt Farbverlauf
-ssr       <0..1>                     Spiegelung im Bildraum
-clearcoat <staerke> <rauheit>        auf das zuletzt genannte material
-parallax  <tiefe>                    auf das zuletzt genannte material
-smooth                               auf das zuletzt genannte material
-glass     <brechung> <dicke> [absorb r g b]
 ```
 
+Ein unbekanntes Schluesselwort bricht mit "Weltdatei Zeile n: ..." ab.
 Der Name hinter `object` macht den Knoten auffindbar:
-`scene.find("kiste")` - so muss man nie mit Indizes arbeiten.
+`scene.find("kiste")`.
 
-Es liegen zwei Welten bei: `default.world` und `nacht.world`.
-Die Auswahlliste "Welt" im Einstellungsfenster schaltet zwischen ihnen um.
+Es liegen fuenf Welten bei. `dorf`, `villa` und `wald` sind die Karten
+des Spiels; `default` und `nacht` sind Beispielwelten, die die
+Pruefungen laden.
 
 ---
 
-## 4. Welt im Hintergrund laden
+## 8. Welt im Hintergrund laden
 
 `WorldLoader` liest die Datei auf einem eigenen Faden in eine
-Zwischenszene. Erst `finish(world)` haengt das Ergebnis auf dem
+Zwischenwelt. Erst `finish(world)` haengt das Ergebnis auf dem
 Hauptfaden ein - nur dort darf OpenGL angefasst werden.
 
 ```java
-loader.begin("nacht");          irgendwann spaeter, jeden Frame:
+loader.begin("dorf");
+
+// jeden Frame:
 if (loader.ready()) {
-    loader.finish(world);
-    renderer.shadowLevels(scene.cascades);
-    renderer.bake(scene);
+    if (loader.finish(world)) {
+        Vertex start = loader.playerStart();
+        renderer.shadowLevels(scene.cascades);
+        renderer.refreshPointShadows();
+        renderer.bake(scene);
+    } else {
+        System.err.println(loader.error());
+    }
 }
 ```
 
 ---
 
-## 5. Das Spiel: Ueberlebe die Nacht
+## 9. Das Spiel: Ueberlebe die Nacht
 
-**Fester Zeitschritt.** Physik, Regeln und die Jagd laufen mit
-1/60 s, Eingabe und Bild mit der Bildrate. Damit springt nichts mehr,
-wenn die Bildrate schwankt, und Spruenge sind reproduzierbar.
+**Zwei Schalter zum Ausprobieren.** Man setzt sie in `Main` vor `run()`:
 
-**Der Gastgeber entscheidet.** Ein Monster meldet einen Treffer nur an
-(`x <kennung>`); der Gastgeber prueft Rolle, Leben und Abstand und
-nimmt den Treffer erst dann in den Zustand auf. Ein Gast kann niemanden
-mehr einfach so toeten.
+```java
+NightGame game = new NightGame();
 
-**Mitspieler ruckeln nicht.** Ankommende Positionen werden ueber das
-Sendeintervall interpoliert (`Peer.arrive` / `Peer.advance`), Winkel
-ueber den kuerzeren Weg. Das Bild laeuft ein Intervall hinterher und
-dafuer weich.
+game.monsters = false;   // kein Gegner des Rechners
+game.daylight = true;    // Tag statt Nacht, ueber jeder Karte
 
-**Ausdauer.** Rennen kostet, Stehenbleiben fuellt nach einer kurzen
-Pause wieder auf. `player.stamina`, `staminaDrain`, `staminaRegen`.
+game.run();
+```
 
-**Hoeren.** Schritte der anderen kommen ortsbezogen (`audio.playAt`),
-und wenn das Monster naeher als 14 m ist, setzt ein Herzschlag ein,
-der mit der Naehe schneller und lauter wird.
+Beide stehen in `Main` derzeit so. `monsters = false` laesst das
+Monster des Rechners weg. `daylight` ueberschreibt nach jedem
+Kartenwechsel Mond durch Sonne, Himmel (flach hellblau), Nebel,
+Belichtung und Ueberstrahlen. Ohne die beiden Zeilen gelten
+`monsters = true` und `daylight = false`.
 
 **Ablauf.** Ein bis vier Spieler. Wer allein spielt, wird vom Rechner
-gejagt. Ab zwei Spielern wird **einer zufaellig zum Monster** - und
-beim naechsten Versuch nie derselbe zweimal hintereinander. Die
-anderen muessen **15 Minuten** durchhalten.
+gejagt. Ab zwei Spielern wird **einer zufaellig zum Monster**, beim
+naechsten Versuch nie derselbe zweimal hintereinander; wer Monster
+ist, laeuft um den Faktor 1.22 schneller. Die anderen muessen
+**15 Minuten** durchhalten.
 
 Stirbt ein Spieler, schaut er **durch die Kamera der anderen** zu;
 mit der Leertaste wechselt er den Blickwinkel. Sind alle gefangen,
-beginnt die Nacht von vorn - mit einem neuen Monster. Dafuer gibt es
-**drei Versuche**; danach ist die Runde vorbei.
+beginnt die Nacht nach einer kurzen Pause von vorn - mit einem neuen
+Monster. Es gibt **drei Versuche**.
 
 **Raeume.** Im Startbildschirm gibt man Namen, Raum und Adresse an:
 
 | Knopf | Wirkung |
 |-------|---------|
 | Alleine spielen | sofort los, der Rechner jagt |
-| Raum erstellen | oeffnet Port 7777 und betritt den Raum |
-| Mit Gastgeber verbinden | verbindet zur Adresse |
-| Raum betreten | betritt den Raum beim Gastgeber |
+| Raum erstellen | ohne Verbindung: startet einen eigenen LAN-Server (Port 7777) und oeffnet den Raum; verbunden: oeffnet den Raum auf dem Server |
+| Im Netzwerk suchen | findet Spiele im LAN und traegt die Adresse ein |
+| Verbinden | verbindet zur Adresse, z. B. `192.168.0.12` oder `mein.server.de:7777` |
+| Raum betreten | betritt den Raum auf dem Server |
 
-Im Raum sieht man die vier Plaetze und wer schon da ist. Nur der
-Gastgeber waehlt die Karte und startet.
+Im Raum sieht man die vier Plaetze und wer schon da ist. Wer den Raum
+als Erster betreten hat, leitet ihn: er waehlt die Karte, startet und
+entscheidet ueber Treffer. Geht er, uebernimmt der Naechste.
 
-**Karten.** `Altes Dorf`, `Verlassene Villa`, `Schwarzer Wald` -
-je vier Startpunkte, eigene Materialien, Laternen bzw. Kerzen als
-Punktlichter und passende Teilchen.
+**Eigener Server.** `NightServer` ist ein Server ohne Fenster, z. B.
+fuer einen Rechner, der immer laeuft:
 
-**Wer ist zustaendig.** `Match` kennt die Regeln und haengt an
-nichts: keine Grafik, kein Netz, kein OpenGL. Darum laesst sie sich
-vollstaendig pruefen - 71 der Pruefungen betreffen nur sie. Der
-Gastgeber rechnet die Zeit und schickt viermal je Sekunde eine
-Zustandszeile; die Gaeste lesen sie mit `Match.read`.
+```
+mvn compile exec:java -Dexec.mainClass=com.example.game.night.NightServer
+mvn compile exec:java -Dexec.mainClass=com.example.game.night.NightServer -Dexec.args="7777 einraum"
+```
+
+Ohne Angaben: Port 7777 mit Raeumen. `einraum` stellt alle Spieler in
+denselben Raum.
+
+**Karten.** `Altes Dorf` (`dorf`), `Verlassene Villa` (`villa`),
+`Schwarzer Wald` (`wald`) - je vier Startpunkte, eigene Materialien,
+Punktlichter und Teilchen. Gestartet wird mit `dorf`.
+
+**Wer ist zustaendig.**
+* `Match` kennt die Regeln und haengt an nichts: keine Grafik, kein
+  Netz, kein OpenGL. `NightTest` prueft sie vollstaendig.
+* `Referee` entscheidet beim Raumleiter. Er schickt viermal je Sekunde
+  eine Zustandszeile (`Match.write`), die Gaeste lesen sie mit
+  `Match.read`. Ein Monster meldet einen Treffer nur an
+  (`x <kennung>`); der Raumleiter prueft Rolle, Leben und Abstand und
+  nimmt den Treffer erst dann auf. Den eigenen Tod meldet ein Gast
+  mit `t <kennung>`.
+* `Avatars` stellt die lebenden Mitspieler als Kapseln in die Szene.
+* `NightSounds` spielt Schritte, Treffer, Herzschlag und Musik.
+
+**Mitspieler ruckeln nicht.** `Peer` interpoliert ankommende
+Positionen ueber das Sendeintervall (0,05 s), Winkel ueber den
+kuerzeren Weg. Das Bild laeuft ein Intervall hinterher und dafuer weich.
+
+**Ausdauer.** Rennen kostet, nach `staminaDelay` Sekunden ohne Rennen
+fuellt sie sich wieder auf: `player.stamina`, `staminaMax`,
+`staminaDrain`, `staminaRegen`, `staminaDelay`.
+
+**Hoeren.** Schritte der anderen kommen ortsbezogen (`audio.playAt`,
+bis 22 m). Ist das Monster naeher als 14 m, setzt ein Herzschlag ein,
+der mit der Naehe schneller und lauter wird.
 
 ---
 
-## 6. Tasten und Bedienung
+## 10. Tasten und Bedienung
 
-Die Tastenabfrage steht in `Main.update`, nicht im Renderer.
+Die Tastenabfrage steht in `NightGame` (`keys` und `drive`), nicht im
+Renderer.
 
-| Taste        | Wirkung                         |
-|--------------|---------------------------------|
-| W A S D      | gehen                           |
-| Umschalt     | rennen                          |
-| Strg         | ducken                          |
-| Leertaste    | springen                        |
-| Tab          | Mauszeiger frei / gefangen      |
-| E            | Gegenstand aufheben             |
-| Q            | ausgewaehltes benutzen          |
-| F            | ausgewaehltes fallen lassen     |
-| R            | naechster Platz im Beutel       |
-| I            | Beutel oeffnen und schliessen   |
-| Leertaste    | als Zuschauer: naechste Kamera  |
-| Esc          | Pause                           |
-| F3           | Leistungsanzeige ein und aus    |
+| Taste        | Wirkung                             |
+|--------------|-------------------------------------|
+| Maus         | umsehen                             |
+| W A S D      | gehen                               |
+| Umschalt     | rennen                              |
+| Strg         | ducken                              |
+| Leertaste    | springen                            |
+| Leertaste    | als Zuschauer: naechste Kamera      |
+| Esc          | Pause (nur waehrend der Jagd)       |
+| F3           | Zeiten je Durchgang auf die Konsole |
 
 ---
 
-## 7. Eigene Oberflaeche
+## 11. Eigene Oberflaeche
 
 ```java
 Frame panel = gui.add(new Frame("Einstellungen"));
-panel.at(24, 24).size(280, 420);
+panel.at(24, 24);
+panel.size(280, 420);
 panel.scrollable = true;
 
 panel.stack(new Label("bereit"));
@@ -208,41 +813,51 @@ panel.stack(new Slider("Sichtfeld", 40, 110).step(1)
         .onChange(v -> camera.fieldOfView = v));
 panel.stack(new Dropdown("Schattenstufen").add("eine").add("zwei").add("drei")
         .onChange((index, text) -> renderer.shadowLevels(index + 1)));
-panel.stack(new Button("Beenden").onPress(() -> window.close()));
+panel.stack(new Button("Beenden").onPress(this::quit));
 ```
 
 Es gibt `Label`, `Button`, `TextField`, `Checkbox`, `Radio` mit
 `RadioGroup`, `Slider`, `Dropdown` und `Bar` (Balken, z. B. fuer Leben).
-Rahmen lassen sich ziehen und rollen.
+Rahmen lassen sich ziehen (`draggable`) und rollen (`scrollable`).
+`fitHeight()` passt die Hoehe an den gestapelten Inhalt an.
+
+**Ausrichtung am Fenster.** Einmal je Bild `gui.screen(breite, hoehe)`
+aufrufen; dort werden die folgenden Angaben nachgerechnet, sie stimmen
+also auch, wenn das Fenster seine Groesse aendert.
+
+```java
+Frame menu = gui.add(new Frame("").bare());   // ohne Titelleiste
+
+menu.fullscreen = true;                   // nimmt Fenstergroesse an
+menu.colour(0.0f, 0.0f, 0.0f, 0.0f);      // durchsichtig, nur Inhalt
+menu.column(460.0f, 0.30f);               // Inhaltsspalte, 30% von links
+
+Frame seite = gui.add(new Frame("Karte"));
+seite.anchor(0.80f, 0.5f);                // rechts, senkrecht mittig
+
+Frame start = gui.add(new Frame("Start"));
+start.centred();                          // gleich anchor(0.5f, 0.5f)
+```
+
+`column(breite, lage)` legt eine Spalte fest, in der alles aus `stack`
+liegt, und rueckt den Block senkrecht in die Mitte. `lage` sagt, wo die
+Spalte waagerecht sitzt: 0 links, 0.5 mittig, 1 rechts. `anchor`
+macht dasselbe fuer einen ganzen Rahmen. Fuer Menues mit mehreren
+Seiten nimmt man `menus` (Kapitel 3), das Umschalten und den
+Mauszeiger dann nicht selbst regeln muss.
 
 **Schrift.** `FontAtlas` baut beim Start aus **Arial** eine
 Zeichenkarte (AWT zeichnet die Glyphen, OpenGL bekommt die Textur).
 Ist Arial nicht da, greift Liberation Sans, dann Helvetica, dann die
-Systemschrift. Die Schrift ist proportional - `text.width(...)` fragt
-die echten Breiten ab. `Label.size(1.2f)` macht Ueberschriften.
-
-Zwei Rahmen richten sich selbst aus, sobald `gui.screen(breite, hoehe)`
-einmal je Bild aufgerufen wird:
-
-```java
-Frame hintergrund = gui.add(new Frame("AGEJ"));
-hintergrund.fullscreen = true;      fuellt das ganze Fenster
-hintergrund.draggable = false;
-
-Frame start = gui.add(new Frame("Start"));
-start.centred = true;               bleibt in der Mitte
-start.size(360, 0);
-```
-
-So sieht der Startbildschirm im Beispiel aus: ein Vollbildrahmen als
-Hintergrund und ein mittiger Rahmen mit den Knoepfen.
+Systemschrift. Die Schrift ist proportional - `text.width(text, groesse)`
+fragt die echten Breiten ab. `Label.size(1.2f)` macht Ueberschriften.
 
 ---
 
-## 8. Gegner und Wegfinden
+## 12. Gegner und Wegfinden
 
 ```java
-world.bakePath(20.0f, 0.5f, 0.5f);
+world.bakePath(20.0f, 0.5f, 0.5f);   // halbe Kantenlaenge, Zelle, Hoehe
 
 Mob wache = world.spawn(new Mob(6, 0, 6).name("Waechter").show(knoten));
 wache.patrol(new Vertex(6, 0, 6), new Vertex(-6, 0, 6));
@@ -255,7 +870,7 @@ einen neuen Weg; Ecken werden nicht diagonal geschnitten.
 
 ---
 
-## 9. Skelett und Haut
+## 13. Skelett und Haut
 
 ```java
 Skeleton skelett = new Skeleton();
@@ -264,74 +879,77 @@ skelett.add("knie", 0).position = new Vertex(0, 1, 0);
 skelett.bindPose();
 
 Node bein = scene.add(Rig.limb(2.0f, 0.25f, 12, 6), Material.matt(0.7f, 0.6f, 0.5f));
-bein.skeleton(skelett);
+bein.skeleton = skelett;
 
 Clip gehen = new Clip("gehen");
 gehen.track("knie").key(0, 0, 0, 0).key(0.5f, 0, 0, 40).key(1.0f, 0, 0, 0);
 gehen.update(skelett, dt);
 ```
 
-Je Ecke wirken zwei Knochen, hoechstens 32 Knochen je Skelett.
-Der Vertex-Shader mischt sie ueber `uBones` und `aSkin`.
+Je Ecke wirken zwei Knochen, hoechstens 32 Knochen je Skelett
+(`Skeleton.MAX_BONES`). Der Vertex-Shader mischt sie ueber `uBones`
+und `aSkin`.
 
 ---
 
-## 10. Teilchen
+## 14. Teilchen
 
 Aus der Weltdatei ueber `particles`, oder von Hand:
 
 ```java
 renderer.particles().spawn(ort, new Vertex(0, 1, 0), 0.5f,
                            new Vertex(1.0f, 0.6f, 0.2f), 0.05f, 0.9f, 20);
+// ort, richtung, streuung, farbe, groesse, dauer, anzahl
 ```
 
-`World.emitters()` liefert die Quellen aus der Weltdatei; `Main` fragt
-sie jeden Frame mit `emitter.due(dt)` ab.
+`World.emitters()` liefert die Quellen aus der Weltdatei; `NightGame`
+fragt sie in jedem festen Schritt mit `emitter.due(dt)` ab.
 
 ---
 
-## 11. Ton und Musik
+## 15. Ton und Musik
 
 ```java
 audio.start();
 Sound schritt = audio.load("/sounds/schritt.wav");
 audio.play(schritt, 0.5f);
+audio.playAt(schritt, ort, 0.5f);
 audio.listener(camera.position, camera.forward());
 
 Music musik = new Music("/music/ruhe.wav").volume(0.35f).loop(true);
 musik.start();
 ```
 
-Kurze Geraeusche mischt `Audio` selbst (Abstand und Stereo).
-`Music` streamt auf einem eigenen Faden. Es liegen drei Stuecke bei:
-`/music/lobby.wav` fuer den Startbildschirm, `/music/nacht.wav` fuer
-die Jagd und `/music/ruhe.wav` als ruhige Variante. `NightGame`
-schaltet zwischen Lobby und Nacht um.
+Kurze Geraeusche mischt `Audio` selbst auf einem eigenen Faden
+(Abstand und Stereo). `Sound.noise(...)` und `Sound.tone(...)` erzeugen
+Geraeusche ohne Datei. `Music` streamt auf einem eigenen Faden. Es
+liegen drei Stuecke bei: `lobby.wav` (Startbildschirm), `nacht.wav`
+(Jagd) und `ruhe.wav`. `NightSounds` schaltet zwischen Lobby und Nacht
+um.
 
 ---
 
-## 12. Netzwerk von Hand
+## 16. Netzwerk von Hand
 
-Fuer eigene Protokolle gibt es `Server` und `Client` direkt. Wer nur
-ein Mehrspieler-Spiel bauen will, nimmt `Multiplayer` (Kapitel 14).
+Fuer ganz eigene Protokolle gibt es `Client`: er verbindet sich per
+TCP und reicht reine Textzeilen durch. Fast immer reichen aber
+`Multiplayer` und `GameServer` (Kapitel 19), die das Protokoll schon
+mitbringen.
 
 ```java
-server.start(7777);                     Gastgeber
-client.connect("localhost", 7777);      Mitspieler
-
-client.send("hallo");
-for (String zeile : server.take()) { ... }
-
-server.stop();
+Client client = new Client();
+client.connect("localhost", 7777);
+client.send("hallo abc123 Anna");
+for (String zeile : client.take()) { ... }
 client.close();
 ```
 
-Beide Seiten reichen reine Textzeilen durch, jede Leitung laeuft auf
-einem eigenen Faden. `take()` leert den Posteingang.
+Jede Leitung ist eine `Connection` (paketintern) mit eigenem
+Lesefaden. `take()` leert den Posteingang.
 
 ---
 
-## 13. Gegenstaende und Strahl
+## 17. Gegenstaende und Strahl
 
 Ein `Item` ist ein Punkt in der Welt mit einer Trefferkugel
 (`radius`) und einer Reichweite (`range`), in der der Strahl
@@ -348,20 +966,20 @@ Item stein = world.add(new Item("Kristall", -3.2f, 0.6f, -2.4f)
         }));
 
 Item vorAugen = world.look(camera.position, camera.forward());
-if (vorAugen != null && taste(GLFW_KEY_E)) {
+if (vorAugen != null && input.key(GLFW_KEY_E)) {
     vorAugen.use(world);
 }
 ```
 
 `world.look(...)` gibt den naechsten getroffenen Gegenstand zurueck,
 oder `null`. `world.itemsAround(punkt, abstand)` sucht ohne Strahl.
-Bewegt man `item.position`, zieht der angehaengte Knoten nach.
-In der Weltdatei: `item <name> [radius] [reichweite]` hinter einem
-`object`.
+Bewegt man `item.position`, zieht `world.update` den angehaengten
+Knoten nach. In der Weltdatei: `item <name> [radius] [reichweite]`
+hinter einem `object`.
 
 ---
 
-## 14. Datenbank
+## 18. Datenbank
 
 Eine kleine Tabellen-Datenbank ohne Fremdbibliothek. Die Tabellen
 und Spalten legt der Nutzer selbst fest.
@@ -389,45 +1007,184 @@ erhalten. Gespeichert wird nur, wenn du `save` aufrufst.
 
 ---
 
-## 15. Mehrspieler
+## 19. Mehrspieler
 
-`Multiplayer` ist der einfache Weg - man muss `Server` und `Client`
-nicht selbst anfassen.
+Es gibt immer einen **Server** und beliebig viele **Spieler**. Der
+Server verteilt, was die Spieler schicken, und sortiert sie in Raeume.
+Wo der Server laeuft, entscheidest du:
+
+| Art | Server laeuft | Spieler finden ihn |
+|-----|---------------|--------------------|
+| **LAN** | im Spiel eines Spielers (`host`) | `search()` findet ihn im Netzwerk |
+| **Online mit Raeumen** | eigenes Programm (`GameServer`), z. B. auf einem Server im Internet | Adresse eingeben, `join` |
+| **Online, ein Raum** | eigenes Programm mit `rooms(false)` | Adresse eingeben, `join` |
+
+Die Spieler-Seite ist in allen drei Faellen dieselbe Klasse:
+`Multiplayer`. Ein Spiel kann also alle drei Arten zugleich anbieten.
+
+### Spieler-Seite: `Multiplayer`
 
 ```java
-Multiplayer mp = new Multiplayer().name("Anna").room("Halle");
+Multiplayer net = new Multiplayer().name("Anna");
 
-mp.host(7777);                    Gastgeber
-mp.join("192.168.0.12", 7777);    Mitspieler
+net.host(7777);                    // LAN: eigenen Server starten und beitreten
+net.join("192.168.0.12", 7777);    // oder: zu einem Server verbinden
 
-mp.onMessage((von, text) -> System.out.println(von.name + ": " + text));
-
-jeden Frame:
-mp.position(spieler.body.position);
-mp.update(dt);
-
-for (Peer mit : mp.peers()) {
-    knotenFuer(mit.id).position(mit.position.x, mit.position.y, mit.position.z);
-}
-
-mp.send("Kristall ist weg");
-mp.leave();
+net.enter("Halle");                // Raum betreten, gibt es ihn nicht, entsteht er
 ```
 
-Jeder bekommt eine eigene Kennung. Der Gastgeber reicht alle Zeilen
-weiter, eigene Zeilen werden erkannt und uebersprungen. Wer 5 s
-schweigt, faellt aus `peers()` heraus. `send` ist frei - schick dort
-alles, was dein Spiel braucht.
+In `update` des Spiels:
 
-**Raeume**: `mp.room("Halle")` betritt einen Raum; gibt es ihn noch
-nicht, entsteht er in dem Moment. `peers()` und `onMessage` sehen nur
-den eigenen Raum, `everyone()` und `total()` sehen alle.
-`rooms()` listet alle Raeume, die gerade jemand benutzt - so kann man
-im Startbildschirm anzeigen, wo etwas los ist.
+```java
+net.position(player.body.position);
+net.look(camera.yaw());
+net.update(dt);
+
+for (Peer mit : net.peers()) {
+    figurVon(mit.id).position(mit.position.x, mit.position.y, mit.position.z);
+}
+```
+
+`peers()` sind die anderen Spieler im eigenen Raum. Ihre Bewegung wird
+weich gezeichnet (`Peer` rechnet zwischen zwei Meldungen). Wer den Raum
+verlaesst, verschwindet sofort aus der Liste.
+
+| Aufruf | macht |
+|--------|-------|
+| `host(port)` | eigener LAN-Server im Spiel, man ist selbst gleich verbunden |
+| `join(adresse, port)` | zu einem Server verbinden |
+| `leave()` | trennen; wer hostet, beendet damit auch seinen Server |
+| `running()` / `hosting()` | verbunden? / eigener Server laeuft? |
+| `enter("raum")` / `exit()` | Raum betreten / verlassen |
+| `room()` / `inRoom()` | aktueller Raum oder `null` |
+| `leader()` | bin ich der Raumleiter (wer zuerst im Raum war)? |
+| `refreshRooms()` / `rooms()` | Raumliste anfragen / lesen (`Room`: `name`, `players`, `max`, `full()`) |
+| `singleRoom()` | hat der Server nur einen Raum? Dann ist man sofort drin |
+| `send(text)` / `onMessage(...)` | eigene Nachrichten an den Raum / empfangen |
+| `takeNotice()` | letzte Absage des Servers, z. B. "Raum Halle ist voll" |
+| `search()` / `found()` / `stopSearch()` | Spiele im LAN suchen (`LanGame`: `name`, `address`, `port`, `players`) |
+| `server()` | der eingebaute Server, zum Einstellen vor `host` |
+
+**Nachrichten sind frei.** Was ein Spiel braucht, schickt es als Text:
+
+```java
+net.send("tor rot");
+net.onMessage((von, text) -> {
+    if (text.startsWith("tor ")) {
+        punkte(text.substring(4));
+    }
+});
+```
+
+Der Absender (`von.id`, `von.name`) wird vom Server eingetragen und
+kann nicht gefaelscht werden. Nachrichten des Servers kommen mit
+`von.id` gleich `"server"`.
+
+**Wer entscheidet?** Damit nicht jeder Spieler etwas anderes glaubt,
+entscheidet einer: der Raumleiter (`net.leader()`). Er zaehlt Punkte,
+prueft Treffer und schickt den Stand an alle. Die anderen melden nur
+und lesen den Stand. So macht es `game/night/Referee.java`.
+
+### LAN-Spiel in kurz
+
+```java
+start.stack(new Button("Spiel eroeffnen").onPress(() -> {
+    net.host(7777);
+    net.enter("Spiel");
+}));
+start.stack(new Button("Spiel suchen").onPress(net::search));
+```
+
+```java
+if (!net.running() && !net.found().isEmpty()) {
+    LanGame spiel = net.found().get(0);
+    net.join(spiel.address, spiel.port);
+    net.stopSearch();
+    net.enter("Spiel");
+}
+```
+
+Die Suche nutzt UDP-Port 7778, das Spiel TCP-Port 7777. Beide muss die
+Firewall im Heimnetz durchlassen.
+
+### Eigener Server: `GameServer`
+
+Ein Server ist ein eigenes kleines Programm im Spielordner, ohne
+Fenster und ohne Grafik:
+
+```java
+package com.example.game.meinspiel;
+
+import com.example.engine.net.GameServer;
+
+public class MeinServer {
+    public static void main(String[] args) {
+        GameServer server = new GameServer("Mein Server")
+                .rooms(true)          // Raeume erlaubt; false = alle in einem Raum
+                .maxPlayers(8)        // je Raum
+                .lan(true);           // zusaetzlich im LAN auffindbar
+
+        server.start(7777);
+        server.run();                 // laeuft, bis das Programm beendet wird
+    }
+}
+```
+
+Starten mit
+`mvn compile exec:java -Dexec.mainClass=com.example.game.meinspiel.MeinServer`
+oder aus dem Jar mit
+`java -cp target/agej-1.0-SNAPSHOT.jar com.example.game.meinspiel.MeinServer`.
+
+**Online spielen.** Laeuft der Server zu Hause, muss der Router
+Port 7777 (TCP) an diesen Rechner weiterleiten; die Spieler verbinden
+sich dann mit der oeffentlichen Adresse. Einfacher ist ein kleiner
+Mietserver im Internet, auf dem nur `MeinServer` laeuft.
+
+**Regeln im Server.** Ein Server kann selbst entscheiden, statt das dem
+Raumleiter zu ueberlassen - z. B. fuer eine grosse gemeinsame Welt oder
+gegen Schummeln:
+
+```java
+server.onJoin(spieler -> spieler.send("willkommen " + spieler.name))
+      .onLeave(spieler -> System.out.println(spieler.name + " ist weg"))
+      .onMessage((spieler, text) -> {
+          if (text.equals("muenze")) {
+              punkte.merge(spieler.id, 1, Integer::sum);
+              server.send(spieler.room, "stand " + spieler.name + " " + punkte.get(spieler.id));
+          }
+      });
+```
+
+| Aufruf | macht |
+|--------|-------|
+| `start(port)` / `stop()` | oeffnen / schliessen |
+| `run()` | Dauerschleife fuer ein eigenes Server-Programm |
+| `update()` | einmal verteilen (wenn der Server in einem Spiel mitlaeuft) |
+| `rooms(bool)` | Raumverwaltung an oder ein einziger Raum (`GameServer.ONLY_ROOM`) |
+| `maxPlayers(n)` | Plaetze je Raum; ist ein Raum voll, bekommt der Spieler eine Absage |
+| `lan(bool)` | im LAN ankuendigen |
+| `onJoin` / `onLeave` / `onMessage` | auf Spieler reagieren (`Member`: `id`, `name`, `room`, `send`) |
+| `send(raum, text)` | Nachricht an alle in einem Raum |
+| `members()` / `rooms()` / `players()` | wer ist da, welche Raeume gibt es |
+
+Alle Rueckrufe laufen in `update()` bzw. `run()` - nie gleichzeitig,
+man braucht also keine Sperren.
+
+### Was ueber die Leitung geht
+
+Reine Textzeilen, zum Nachlesen und Pruefen:
+
+| Richtung | Zeile |
+|----------|-------|
+| Spieler an Server | `hallo <id> <name>`, `rooms`, `enter <raum>`, `exit`, `name <name>`, `s x y z winkel`, `m <text>` |
+| Server an Spieler | `welcome <server> <1/0>`, `rooms raum:spieler:max ...`, `joined <raum> <leiter>`, `leader <id>`, `denied <grund>`, `s <id> <name> x y z winkel`, `m <id> <text>`, `gone <id>` |
+
+Der Server gibt Ort und Nachrichten nur an Spieler im selben Raum
+weiter, setzt den echten Absender ein und wirft kaputte Zeilen weg.
 
 ---
 
-## 16. Leben und Schaden
+## 20. Leben und Schaden
 
 ```java
 player.health.max(100).regeneration(5).armour(0.25f)
@@ -453,7 +1210,7 @@ mob.hurt(25.0f);
 
 ---
 
-## 17. Beutel
+## 21. Beutel
 
 ```java
 player.inventory.capacity = 6;
@@ -467,178 +1224,157 @@ player.inventory.next();
 `take` nimmt den Gegenstand aus der Welt (und seinen Knoten aus der
 Szene), `drop` setzt beides wieder ein. Ein `Item` mit
 `consumable(true)` verschwindet nach `use` aus dem Beutel.
-`inventory.line()` gibt eine fertige Zeile fuer die Anzeige.
-
-Im Beispiel gibt es dazu ein eigenes Fenster: **I** oeffnet den Beutel,
-jeder Platz ist ein Knopf zum Auswaehlen, darunter "Benutzen" und
-"Ablegen". Waehrend der Beutel offen ist, ist der Mauszeiger frei.
+`inventory.line()` gibt eine fertige Zeile fuer die Anzeige. Das Spiel
+selbst benutzt den Beutel nicht; er ist nur Bibliothek.
 
 ---
 
-## 18. Spielstaende und Einstellungen
+## 22. Einstellungen und Spielstaende
 
-`agej.cfg` haelt die Einstellungen, `agej-<welt>.sav` den Spielstand -
-je Welt eine eigene Datei ueber `SaveGame.fileFor(welt)`.
-Beides passiert **nur auf Zuruf**: im Beispiel haengt es am
-Haken "Beim Beenden sichern" und an den Knoepfen im Fenster.
+`Settings` verwaltet benannte Zahlenwerte: `register(name, wert)`,
+`get`, `set`, `reset`, `save(Path)`, `load(Path)`. `NightGame` meldet
+`sichtfeld`, `empfindlichkeit`, `spiegelung` und `spiegelraum` an,
+liest `agej.cfg` beim Start und schreibt die Datei beim Beenden.
+
+`SaveGame` haelt Welt, Position, Blickwinkel und Spielzeit und
+schreibt sie mit `save(Path)` bzw. liest sie mit `load(Path)` - nur
+auf Zuruf; das Spiel benutzt es nicht.
 
 ---
 
-## 19. Aussehen: Spiegelung, Glas, Luft
+## 23. Aussehen: Licht, Schatten, Spiegelung, Glas, Nebel
 
-**Spiegelung.** Sie kommt aus den Sonden. Ohne Kasten liegt sie
-unendlich weit weg und wandert mit; mit Kasten wird der Strahl auf den
-Raum gebrochen und bleibt an seinem Platz.
+**Sonne und Mond sind immer da.** Das Hauptlicht einer Welt ist
+entweder die Sonne (`sun`) oder der Mond (`moon`). Beide werfen die
+grossen Schatten, und beide stehen als Scheibe am Himmel: die Sonne
+hell mit Schein, der Mond blass mit Flecken und Sternen darum. Das
+Mondlicht ist kuehl blau, das Sonnenlicht warm.
+
+```java
+scene.sun(-0.4f, -0.8f, -0.3f, 3.0f);    // Richtung, Staerke
+scene.moon(-0.3f, -0.6f, -0.7f, 0.3f);   // Nacht
+```
+
+Die Richtung zeigt, wohin das Licht faellt (y negativ = von oben).
+
+**Schatten der Sonne.** Drei Stufen (`cascades`) liegen als Kugeln um
+die Kamera: 8, 24 und 75 Meter, je eine 2048er Karte. Die Kanten
+werden weich, je weiter der Schatten vom Werfer entfernt ist, und
+bleiben am Fuss eines Objekts scharf (kontaktabhaengig). Die
+Weichheit rechnet in Metern, deshalb sieht ein Schatten in jeder Stufe
+gleich aus; an der Grenze zweier Stufen wird ueberblendet. Die
+Stufen haengen nur an der Kameraposition, nicht an der Blickrichtung -
+Drehen aendert keinen Schatten.
+
+**Schatten der Lampen.** Die bis zu drei naechsten Lampen (`shadows`)
+werfen Schatten in Wuerfelkarten. Jedes Bild wird eine davon
+erneuert, so folgen die Schatten bewegten Figuren. Genutzt werden
+immer die vier Lampen, die der Kamera am naechsten sind. Jede Lampe
+behaelt ihre Karte, auch wenn sich die Reihenfolge beim Gehen aendert -
+so wird nichts unnoetig neu gezeichnet.
+
+**Spiegelung.** Sie kommt aus den Sonden (`probe`, hoechstens 4; ohne
+Angabe eine bei 0 1 0). Jedes Ding nimmt die naechste Sonde. Mit
+Kasten (`probebox`) wird der Strahl auf den Raum gebrochen und bleibt
+an seinem Platz. Gebacken wird nur in `renderer.bake(scene)`.
+Die Sonnen- und Mondscheibe kommt dabei nicht mit in die Sonden: ihr
+Glanzpunkt entsteht schon direkt, sonst gaebe es ihn doppelt.
 
 ```java
 scene.probeBox(new Vertex(-20, 0, -20), new Vertex(20, 8, 20));
 scene.reflection = 1.0f;
 ```
 
-Dazu Horizontabschattung (nichts spiegelt durch die Flaeche hindurch),
-eine eigene Verdeckung fuer den Glanz und **Mehrfachstreuung**: das
-Split-Sum-Modell verliert Licht, rauhe Metalle sehen sonst stumpf aus.
-Der Faktor gibt das fehlende Licht zurueck.
+**Nicht alles glaenzt.** `specular` steuert, wie stark ein Nichtmetall
+ueberhaupt spiegelt: 0.5 ergibt die ueblichen vier Prozent, Putz und
+Stoff liegen bei 0.15 bis 0.25, Lack und Marmor bei 0.55 bis 0.65.
 
-Die Umgebungskarten sind jetzt 512er Wuerfel, die Spiegelkarte 256 mit
-sechs Stufen und 192 Abtastungen - das ist der Unterschied zwischen
-"ungefaehr hell" und einem erkennbaren Spiegelbild. Gebacken wird nur
-beim Laden.
-
-**Klarlack.** Eine zweite, glatte Schicht ueber dem Material - Autolack,
-lackiertes Holz, glasierte Keramik.
+**Klarlack.** Eine zweite, glatte Schicht ueber dem Material.
 
 ```java
-material.clearcoat(0.7f, 0.06f);
+material.clearcoat(0.7f, 0.06f);   // Staerke, Rauheit
 ```
 
-**Relief.** Der Blickstrahl laeuft durch die Hoehenkarte, bis er unter
-die Oberflaeche taucht. Fugen und Rillen bekommen dadurch echte Tiefe
-statt nur Schattierung.
-
-```java
-material.parallax(0.045f);
-```
-
-**Glas.** Vor dem Zeichnen der durchsichtigen Dinge friert der Renderer
-das fertige Bild ein. Das Glas liest daraus, verschoben um den
-gebrochenen Strahl und je nach Rauheit unscharf; die Dicke faerbt
-nach Beerschem Gesetz ein.
+**Glas.** Glas hat keine eigene matte Farbe mehr, es zeigt nur, was
+dahinter liegt, und spiegelt am Rand staerker (Fresnel). Das Bild
+dahinter wird entlang des gebrochenen Strahls um die Dicke versetzt,
+Grundfarbe und Absorption faerben es ein. Nur die Vorderseite wird
+gezeichnet, so gibt es keine doppelten Kanten. Normales
+Durchsichtiges (nur `alpha`) zeichnet erst die Rueck-, dann die
+Vorderseite.
 
 ```java
 material.glass(1.52f, 0.35f, new Vertex(0.06f, 0.03f, 0.02f));
 ```
 
-**Luft.** Der Himmel rechnet Rayleigh- und Mie-Streuung statt eines
-geratenen Farbverlaufs: blau ueber Kopf, warm und hell am Horizont,
-rot bei tief stehender Sonne. Weil die Sonden den Himmel einfangen,
-faerbt das gleich die ganze Szene.
+**Nebel.** `fog` macht ferne Dinge blasser, bis sie in der
+Horizontfarbe verschwinden. Das gibt Tiefe und spart nichts ab, kostet
+aber auch fast nichts. Die Nachtkarten nutzen 0.015 bis 0.035.
 
 ```java
-scene.atmosphere = 1.0f;   0 = alter Farbverlauf
-scene.turbidity = 2.2f;    1 klar, 8 diesig
+scene.fog = 0.025f;
+scene.fogColor = new Vertex(0.05f, 0.05f, 0.06f);   // null = Horizontfarbe
 ```
 
-**Spiegelung im Bildraum.** Eine Sonde kann nicht zeigen, was direkt
-neben einem Objekt steht - sie sieht die Welt nur von ihrem einen Punkt
-aus. Dafuer laeuft der Spiegelstrahl jetzt zusaetzlich in Schritten
-durch das Bild: an jedem Schritt wird gefragt, ob im Tiefenbild an
-dieser Stelle etwas naeher liegt. Wenn ja, wurde etwas getroffen, und
-seine Farbe steht im Bild des vorigen Durchgangs. So spiegelt die Kugel
-den Wuerfel neben ihr.
+**Himmel.** Die drei Farben aus `sky` (Horizont, Zenit, Boden); sind
+alle gleich, ist der Himmel eine einzige Flaeche.
 
-```java
-scene.ssr = 0.8f;    0 schaltet es ab
-```
+**Teilchen** verblassen weich, wo sie Boden oder Wand beruehren (keine
+harten Schnittkanten), und verschwinden im Nebel wie alles andere.
 
-Was der Strahl nicht findet - alles ausserhalb des Bildes oder hinter
-etwas anderem - faellt weich auf die Sonde zurueck. Das Bild ist einen
-Durchgang alt; bei sehr schnellen Drehungen sieht man das leicht
-nachziehen. Dasselbe Bild benutzt auch das Glas als Hintergrund.
-
-**Jedes Material hat sein eigenes Muster.** Frueher kam jede
-Oberflaeche aus demselben Rauschen, nur anders eingefaerbt - darum sah
-alles gleich aus. `Texture.Pattern` kennt jetzt acht Sorten mit je
-eigener Hoehenfunktion, Farbmodulation und Rauheitsspanne:
-
-| Muster | Aussehen | Rauheit |
-|--------|----------|---------|
-| `stone` | Kopfsteine mit Fugen | 0.70 - 0.95 |
-| `plaster` | feiner Putz | 0.82 - 0.97 |
-| `wood` | Jahresringe und Maserung | 0.38 - 0.66 |
-| `metal` | gebuerstete Striche | 0.22 - 0.48 |
-| `foliage` | Blattbueschel | 0.60 - 0.88 |
-| `dirt` | Kies und Erde | 0.78 - 1.00 |
-| `fabric` | Gewebe | 0.72 - 0.92 |
-| `noise` | das alte Rauschen | 0.65 - 1.00 |
-
-Das Muster setzt die Rauheitsspanne selbst; der Wert in der
-`material`-Zeile ist nur noch ein Faktor darauf (meist 1.0).
-
-**Nicht alles glaenzt.** `specular` steuert, wie stark ein Nichtmetall
-ueberhaupt spiegelt: 0.5 ergibt die ueblichen vier Prozent, Putz und
-Stoff liegen bei 0.15 bis 0.25, Lack und Marmor bei 0.55 bis 0.65. Das
-ist der Hebel gegen "alles sieht aus wie poliert".
-
-**Feinnormale.** `detail` liest die Normalkarte ein zweites Mal, viel
-enger gekachelt. Aus der Naehe bleibt die Oberflaeche dadurch rau,
-statt zu einer glatten Flaeche zu verschmieren.
-
-**Glatte Sachen sind glatt.** Die Materialien bekommen ihre Textur aus
-Rauschen - fuer Stein und Putz richtig, fuer Glas und polierte Flaechen
-falsch. `material.smooth()` (oder `smooth` in der Weltdatei) nimmt
-Beulen, Farbstreuung, Hohlraeume und Relief heraus. Glas macht das von
-selbst.
-
-Alle Werte lassen sich zur Laufzeit ueber die Regler im
-Einstellungsfenster ziehen; auf 0 gestellt kostet keiner davon etwas.
-
-Was Bilder spart:
-
-* `scene.pointShadowsMoving = false` (Standard) - die Punktschatten
-  werden einmal gezeichnet und danach nur noch bei
-  `renderer.refreshPointShadows()`. Das sind 6 Seiten je Licht, die
-  sonst jedes Bild neu entstehen wuerden.
-* Der Schattenpass ueberspringt je Stufe alles, was weit weg steht.
-* Der Renderer merkt sich die Uniform-Orte statt sie jedes Mal beim
-  Treiber zu erfragen.
+**Verdeckung (SSAO)** dunkelt Ecken und Fugen im Umgebungslicht ab.
+Sie wird beim Glaetten nur mit Nachbarn gleicher Tiefe gemischt, so
+gibt es keine dunklen Saeume um Figuren vor dem Himmel.
 
 ---
 
-## 20. Bilddurchgaenge in einem Frame
+## 24. Bilddurchgaenge in einem Frame
 
-1. Sonnenschatten, 1 bis 3 Stufen (`Cascades`, PCSS)
-2. Punktschatten, bis zu 3 Wuerfelkarten
-3. Tiefenpass und Verdeckung (SSAO)
-4. Himmel
-5. Szene (PBR, IBL aus bis zu 4 Sonden)
-6. Teilchen
-7. Nachbearbeitung: MSAA aufloesen, Ueberstrahlen, ACES, Unschaerfe
+1. Sonnenschatten: die naechste Stufe jedes Bild, die mittlere jedes
+   zweite, die ferne jedes vierte (dreht sich die Sonne, alle sofort)
+2. Punktschatten: eine Lampe je Bild, eine neue Lampe sofort
+3. Tiefe vorab: nur Tiefe, ohne Farbe
+4. Verdeckung (SSAO) aus genau dieser Tiefe
+5. Szene: jedes Pixel wird nur einmal voll beleuchtet, weil die Tiefe
+   schon feststeht
+6. Himmel nur dort, wo nichts steht
+7. Teilchen (weich an Kanten, im Nebel)
+8. Bildkopie fuer Glas (nur wenn Glas sichtbar ist)
+9. Durchsichtiges, von hinten nach vorn
+10. Nachbearbeitung: MSAA (4-fach) aufloesen, Ueberstrahlen ueber
+    fuenf Stufen, ACES, Gamma, feines Rauschen gegen Farbstufen in
+    dunklen Flaechen
 
-Nach jedem Durchgang prueft `GlError` auf Fehler; die Meldung nennt
-den Durchgang. `F3` zeigt die Zeiten je Durchgang.
+**Was Leistung spart:** Tiefe vorab, von vorn nach hinten sortiert
+(keine teure Beleuchtung fuer verdeckte Pixel), 2048er statt 4096er Schattenkarten, gestaffelte
+Schattenstufen, Schattenwerfer nur im Lichtfeld, Punktschatten nur fuer
+Dinge in Reichweite, zwischengespeicherte Matrizen je Knoten,
+Hardware-Filter fuer Schatten, keine Rueckfrage an die Grafikkarte
+waehrend des Bildes. `GlError` prueft nur alle 240 Bilder.
+
+**Entfernt**, weil es Fehler machte oder nichts brachte: Spiegelung im
+Bildraum (`ssr`, machte schwarze Flecken), Streuungshimmel
+(`atmosphere`), Tiefenunschaerfe, Belichtungsautomatik (hielt die
+Grafikkarte an).
+
+`F3` startet die Zeitmessung je Durchgang; beim naechsten `F3`
+stehen die Zeiten auf der Konsole.
 
 ---
 
-## 21. Wenn etwas nicht geht
+## 25. Wenn etwas nicht geht
 
-* **Schwarzes Bild**: `scene.autoExposure = false` (Standard) lassen und
-  `scene.exposure` pruefen.
-* **Schatten flimmern**: `scene.cascades = 1` schaltet auf den einfachen,
-  lange erprobten Weg zurueck.
+* **Zu dunkel oder zu hell**: `exposure` in der Weltdatei.
+* **Schatten zu grob**: `cascades 3` verwenden; mit `cascades 1`
+  deckt eine Karte alles und wird grob.
+* **Schwarze Flecken**: kaputte Werte (NaN) werden jetzt vor dem
+  Ueberstrahlen auf Schwarz gesetzt und koennen sich nicht mehr
+  ausbreiten. Bleiben Sprenkel neben Lampen, `shadows 0` probieren.
 * **Meldung "OpenGL-Fehler in ..."**: der genannte Durchgang ist schuld.
-* **Alles wirkt falsch beleuchtet**: `scene.atmosphere = 0` schaltet
-  zurueck auf den Farbverlauf aus der Weltdatei.
-* **Glas bleibt schwarz oder flackert**: das Material auf
-  `refracting = false` setzen.
-* **Spiegelbilder ziehen nach oder flimmern**: `scene.ssr = 0` nimmt die
-  Spiegelung im Bildraum heraus, die Sonden bleiben.
+* **Glas bleibt schwarz**: das Material auf `refracting = false` setzen;
+  es wird dann nur ueber `alpha` gemischt.
 * **Eine Sonde darf nicht in einem Objekt stecken.** Sie fotografiert
   von ihrem Punkt aus in alle sechs Richtungen - steht sie in der Kiste,
   spiegelt die ganze Szene das Innere der Kiste.
-* **Der Shader laesst sich nicht binden**: der Fragment-Shader nutzt
-  genau 16 Textureinheiten - das ist das Minimum, das OpenGL 3.3
-  zusichert. Sehr alte Treiber koennen daran scheitern; dann faellt
-  `uBackground` (das Glas) als erstes weg.
 * **Kein Ton**: `audio.load` gibt `null` zurueck, wenn die Datei fehlt;
-  `Main` weicht dann auf ein erzeugtes Geraeusch aus.
+  `NightSounds` weicht beim Schritt auf ein erzeugtes Geraeusch aus.

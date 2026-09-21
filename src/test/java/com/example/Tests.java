@@ -1,0 +1,32 @@
+package com.example;
+
+public class Tests {
+    public static void main(String[] args) throws Exception {
+        section("Physik und Strahl", PhysicsTest::run);
+        section("Bedienoberflaeche", UiTest::run);
+        section("Welt und Weltdateien", WorldTest::run);
+        section("Spielfiguren, Leben, Beutel, Einstellungen", GameTest::run);
+        section("Skelett und Haut", AnimTest::run);
+        section("Schattenstufen", RenderTest::run);
+        section("Netz und Mehrspieler", NetTest::run);
+        section("Datenbank", DatabaseTest::run);
+        section("Ton", AudioTest::run);
+        section("Die Nacht: Runde, Monster, Versuche, Karten", NightTest::run);
+
+        System.out.printf("%n%d bestanden, %d fehlgeschlagen%n", Check.passed, Check.failed);
+        System.out.println(Check.failed == 0 ? "Alles bestanden." : Check.failed + " Pruefungen fehlgeschlagen.");
+
+        if (Check.failed > 0) {
+            throw new AssertionError(Check.failed + " Pruefungen fehlgeschlagen");
+        }
+    }
+
+    interface Suite {
+        void run() throws Exception;
+    }
+
+    private static void section(String title, Suite suite) throws Exception {
+        System.out.println("\n--- " + title + " ---");
+        suite.run();
+    }
+}
