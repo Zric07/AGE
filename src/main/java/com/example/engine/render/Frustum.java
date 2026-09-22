@@ -4,9 +4,18 @@ import com.example.engine.math.Matrix;
 import com.example.engine.math.Vertex;
 
 public class Frustum {
+    public static final int OUTSIDE = 0;
+    public static final int PARTLY = 1;
+    public static final int INSIDE = 2;
+
     private final float[][] planes = new float[6][4];
+    private int used = 6;
 
     public void update(Matrix viewProjection) {
+        update(viewProjection, true);
+    }
+
+    public void update(Matrix viewProjection, boolean depth) {
         float[] m = viewProjection.m;
 
         for (int i = 0; i < 4; i++) {
@@ -33,10 +42,13 @@ public class Frustum {
                 }
             }
         }
+
+        used = depth ? 6 : 4;
     }
 
     public boolean contains(Vertex center, float radius) {
-        for (float[] plane : planes) {
+        for (int p = 0; p < used; p++) {
+            float[] plane = planes[p];
             float distance = plane[0] * center.x + plane[1] * center.y
                     + plane[2] * center.z + plane[3];
 
@@ -45,5 +57,30 @@ public class Frustum {
             }
         }
         return true;
+    }
+
+    public int test(float[] box) {
+        int result = INSIDE;
+
+        for (int p = 0; p < used; p++) {
+            float[] plane = planes[p];
+            float far = plane[3];
+            float near = plane[3];
+
+            for (int i = 0; i < 3; i++) {
+                float low = plane[i] * box[i];
+                float high = plane[i] * box[i + 3];
+                far += Math.max(low, high);
+                near += Math.min(low, high);
+            }
+
+            if (far < 0.0f) {
+                return OUTSIDE;
+            }
+            if (near < 0.0f) {
+                result = PARTLY;
+            }
+        }
+        return result;
     }
 }

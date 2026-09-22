@@ -10,6 +10,7 @@ public class Scene {
     private final List<Node> nodes = new ArrayList<>();
     private final List<Light> lights = new ArrayList<>();
     private final List<Animated> animated = new ArrayList<>();
+    private final List<Decal> decals = new ArrayList<>();
 
     public Vertex sun = new Vertex(-0.45f, -0.75f, -0.40f);
     public Vertex sunColor = new Vertex(3.00f, 2.85f, 2.60f);
@@ -23,7 +24,11 @@ public class Scene {
     public float exposure = 1.0f;
     public float bloomStrength = 0.08f;
     public int cascades = 3;
-    public int pointShadows = 1;
+    public int pointShadows = 4;
+    public float volumetric = 1.0f;
+    public float view = 100.0f;
+    public float dof;
+    public float focus;
 
     public boolean probeBox;
     public Vertex probeMin = new Vertex(-20.0f, 0.0f, -20.0f);
@@ -52,6 +57,7 @@ public class Scene {
 
         nodes.clear();
         lights.clear();
+        decals.clear();
         animated.clear();
         probes.clear();
     }
@@ -98,6 +104,31 @@ public class Scene {
         return light;
     }
 
+    public Light addSpot(float x, float y, float z, float dx, float dy, float dz,
+                         float r, float g, float b, float range, float angle) {
+        Light light = addLight(x, y, z, r, g, b, range);
+        light.spot(dx, dy, dz, angle);
+        return light;
+    }
+
+    public Decal addDecal(String image) {
+        Decal decal = new Decal(image);
+        decals.add(decal);
+        return decal;
+    }
+
+    public void removeDecal(Decal decal) {
+        decals.remove(decal);
+    }
+
+    public List<Decal> decals() {
+        return decals;
+    }
+
+    public void removeLight(Light light) {
+        lights.remove(light);
+    }
+
     public List<Light> lights() {
         return lights;
     }
@@ -131,6 +162,10 @@ public class Scene {
         bloomStrength = from.bloomStrength;
         cascades = from.cascades;
         pointShadows = from.pointShadows;
+        volumetric = from.volumetric;
+        view = from.view;
+        dof = from.dof;
+        focus = from.focus;
         reflection = from.reflection;
         fog = from.fog;
         fogColor = from.fogColor;

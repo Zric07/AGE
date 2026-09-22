@@ -1,13 +1,13 @@
 package com.example.engine.render;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 import com.example.engine.math.Matrix;
 import com.example.engine.math.Vertex;
+import com.example.engine.mesh.Mesh;
 import com.example.engine.scene.Light;
 import com.example.engine.scene.Material;
 import com.example.engine.scene.Node;
@@ -21,41 +21,61 @@ public class Renderer {
     static final float FAR_PLANE = 100.0f;
 
     private static final float SHADOW_RANGE = 8.0f;
-    private static final int MAX_POINT_LIGHTS = 4;
+    private static final float TINY_PIXELS = 0.5f;
+    private static final float OCCLUDER_SHARE = 0.08f;
+    private static final int OCCLUDER_TRIANGLES = 6000;
+    private static final int OCCLUSION_FROM = 64;
 
     private static final int COLOR_UNIT = 0;
     private static final int NORMAL_UNIT = 1;
     private static final int SURFACE_UNIT = 2;
     private static final int SHADOW_UNIT = 3;
     private static final int SSAO_UNIT = 4;
-    private static final int IRRADIANCE_UNIT = 5;
+    private static final int VOLUME_UNIT = 5;
     private static final int PREFILTER_UNIT = 6;
     private static final int BRDF_UNIT = 7;
-    private static final int POINT_UNIT = 8;
+    private static final int LIGHTS_UNIT = 8;
+    private static final int CLUSTERS_UNIT = 9;
+    private static final int LOCAL_SHADOW_UNIT = 10;
     private static final int SCENE_UNIT = 11;
     private static final int RAW_SHADOW_UNIT = 12;
     private static final int EMISSIVE_UNIT = 13;
     private static final int BONE_UNIT = 14;
+    private static final int DECAL_UNIT = 15;
+    private static final int DECAL_NORMAL_UNIT = 16;
+    private static final float CUT_DISTANCE = 3.0f;
+    private static final float SHARPEN = 0.2f;
 
     private static final String[] CASCADE_MATRIX = names("uCascadeMatrix[", 3);
     private static final String[] CASCADE_CENTRE = names("uCascadeCentre[", 3);
     private static final String[] CASCADE_END = names("uCascadeEnd[", 3);
     private static final String[] CASCADE_TEXEL = names("uCascadeTexel[", 3);
     private static final String[] CASCADE_DEPTH = names("uCascadeDepth[", 3);
-    private static final String[] POINT_POS = names("uPointPos[", MAX_POINT_LIGHTS);
-    private static final String[] POINT_COLOR = names("uPointColor[", MAX_POINT_LIGHTS);
-    private static final String[] POINT_RANGE = names("uPointRange[", MAX_POINT_LIGHTS);
-    private static final String[] POINT_SHADOW_POS = names("uPointShadowPos[", PointShadow.MAX_LIGHTS);
+
+    static final class LightInputs {
+        int sunShadows;
+        int lights;
+        int clusters;
+        int localShadows;
+        int shadowBase;
+        Cascades cascades;
+        final float[] cluster = new float[4];
+    }
 
     private int program;
     private int depthProgram;
     private int shadowProgram;
-    private int pointDepthProgram;
+    private int velocityProgram;
     private int rawSampler;
 
     private final Shader shader = new Shader();
     private final Cascades cascades = new Cascades();
-    private final PointShadow[] pointShadows = new PointShadow[PointShadow.MAX_LIGHTS];
+    private final ShadowAtlas atlas = new ShadowAtlas();
+    private final LightGrid grid = new LightGrid();
+    private final IrradianceVolume volume = new IrradianceVolume();
+    private final Volumetric shafts = new Volumetric();
+    private final LightInputs inputs = new LightInputs();
+    private LightBuffers lightBuffers;
     private final Particles particles = new Particles();
     private final Sky sky = new Sky();
     private final Ssao ssao = new Ssao();
@@ -65,16 +85,47 @@ public class Renderer {
     private final Textures textures = new Textures();
     private final BoneBuffers boneBuffers = new BoneBuffers();
     private final Profiler profiler = new Profiler();
-    private final List<Node> solid = new ArrayList<>();
-    private final List<Node> transparent = new ArrayList<>();
-    private final List<Light> lights = new ArrayList<>();
+    private final Cells cells = new Cells();
+    private final Occlusion occlusion = new Occlusion();
+    private final Frustum lightFrustum = new Frustum();
+    private final Batches solid = new Batches();
+    private final Batches transparent = new Batches();
+    private final Batches shadows = new Batches();
+    private final Batches captured = new Batches();
+    private final Batches moving = new Batches();
+    private final List<Node> movers = new ArrayList<>();
+    private final Temporal temporal = new Temporal();
+    private final DepthOfField dof = new DepthOfField();
+    private final DecalAtlas decals = new DecalAtlas();
+    private Matrix previousViewProjection;
+    private Vertex lastEye;
+    private boolean smooth = true;
+    private final List<Node> found = new ArrayList<>();
+    private final List<Node> nearby = new ArrayList<>();
+    private final List<Node> glassy = new ArrayList<>();
+    private final List<Node> occluders = new ArrayList<>();
+    private final List<Light> ranked = new ArrayList<>();
+    private final float[] sphere = new float[6];
     private final Map<Integer, Map<String, Integer>> locations = new HashMap<>();
 
     private Scene scene;
     private Vertex shadowSun;
+    private Vertex eye = new Vertex();
+    private float pixelsPerUnit = 1000.0f;
+    private float detail = 1.0f;
+    private float far = FAR_PLANE;
+    private boolean culling = true;
+    private boolean occluding;
     private long frame;
     private int width = 1;
     private int height = 1;
+
+    private int drawCalls;
+    private long triangles;
+    private int hidden;
+    private int tiny;
+    private int visible;
+    private float cullTime;
 
     public void init(Scene scene) {
         glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
@@ -82,7 +133,7 @@ public class Renderer {
         program = shader.load("default");
         depthProgram = shader.load("default", "depth");
         shadowProgram = shader.load("shad");
-        pointDepthProgram = shader.load("pointDepth");
+        velocityProgram = shader.load("velocity");
 
         rawSampler = glGenSamplers();
         glSamplerParameteri(rawSampler, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -98,13 +149,14 @@ public class Renderer {
         post.init(shader);
         env.init(shader);
         particles.init(shader);
+        volume.init(shader);
+        shafts.init(shader);
+        temporal.init(shader);
+        dof.init(shader);
 
         cascades.create(scene.cascades, FAR_PLANE, SHADOW_RANGE);
-
-        for (int i = 0; i < PointShadow.MAX_LIGHTS; i++) {
-            pointShadows[i] = new PointShadow();
-            pointShadows[i].create();
-        }
+        atlas.create();
+        lightBuffers = new LightBuffers();
 
         bake(scene);
     }
@@ -115,19 +167,36 @@ public class Renderer {
         resetState();
         textures.keepOnly(scene);
         boneBuffers.keepOnly(scene);
-        chooseLights(scene.probes().get(0));
+
+        for (Node node : scene.nodes()) {
+            if (node.mesh != null) {
+                node.mesh.levels();
+            }
+        }
+
+        Vertex centre = scene.probes().get(0);
+        eye = centre;
+        pixelsPerUnit = 1000.0f;
+        cells.update(scene.nodes());
 
         for (int level = 0; level < cascades.count(); level++) {
-            cascades.aim(level, scene.sun, new Vertex(0, 0, 0));
+            cascades.aim(level, scene.sun, centre);
             drawCascade(level);
         }
-        for (int slot = 0; slot < shadowedLights(); slot++) {
-            drawPointShadow(slot);
-        }
 
+        rank(centre, null);
+        atlas.forget();
+        atlas.assign(ranked, scene.pointShadows);
+        drawLocalShadows(atlas.all());
+
+        grid.build(scene.lights(), centre, null, Matrix.identity(), Matrix.identity(), NEAR_PLANE, FAR_PLANE, atlas, true);
+        lightBuffers.upload(grid, atlas);
+
+        volume.bake(this, scene);
         env.capture(this, scene.probes());
 
         shadowSun = null;
+        temporal.reset();
         resetState();
         backToScreen();
         GlError.check("Umgebung backen");
@@ -137,14 +206,24 @@ public class Renderer {
         sky.draw(scene, inverseViewProjection, eye, false);
     }
 
-    void drawScene(Matrix view, Matrix projection, Vertex eye) {
-        setFrameUniforms(eye, projection, view, false);
+    void captureScene(Matrix view, Matrix projection, Vertex eye, int size) {
+        setFrameUniforms(eye, projection, view, false, size, size);
+        setInt("uCapture", 1);
+        lightFrustum.update(projection.multiply(view));
 
-        for (Node node : scene.nodes()) {
+        found.clear();
+        cells.inFrustum(lightFrustum, found);
+        captured.clear();
+
+        for (Node node : found) {
             if (!node.material.transparent()) {
-                drawNode(node);
+                captured.add(node, level(node, eye, size * projection.m[5] * 0.5f, detail), probeOf(node));
             }
         }
+
+        captured.build(true, false);
+        drawBatches(captured);
+        setInt("uCapture", 0);
     }
 
     public Particles particles() {
@@ -157,14 +236,28 @@ public class Renderer {
 
     public String report() {
         return profiler.report() + "\n"
-                + String.format("%-14s %6d%n", "sichtbar", solid.size() + transparent.size())
-                + String.format("%-14s %6d", "Texturen", textures.count());
+                + String.format("%-14s %6.2f ms%n", "Sichtpruefung", cullTime)
+                + String.format("%-14s %6d%n", "sichtbar", visible)
+                + String.format("%-14s %6d%n", "verdeckt", hidden)
+                + String.format("%-14s %6d%n", "zu klein", tiny)
+                + String.format("%-14s %6d%n", "Zeichnungen", drawCalls)
+                + String.format("%-14s %6d%n", "Dreiecke", triangles)
+                + String.format("%-14s %6d%n", "Texturen", textures.count())
+                + String.format("%-14s %6d%n", "Lichter", grid.lightCount())
+                + String.format("%-14s %6d%n", "Aufkleber", grid.decalCount())
+                + String.format("%-14s %6d", "Lichtproben", volume.probes());
+    }
+
+    public void detail(float pixels) {
+        detail = Math.max(pixels, 0.0f);
+    }
+
+    public void occlusionCulling(boolean on) {
+        culling = on;
     }
 
     public void refreshPointShadows() {
-        for (PointShadow shadow : pointShadows) {
-            shadow.holds = null;
-        }
+        atlas.forget();
     }
 
     public void draw(Scene scene, Camera camera, int width, int height, float dt) {
@@ -173,23 +266,44 @@ public class Renderer {
         this.height = height;
         frame++;
 
+        post.resize(width, height, smooth ? 0 : PostProcess.MSAA);
         ssao.resize(width, height);
-        post.resize(width, height);
+        shafts.resize(width, height);
+        temporal.resize(width, height, ssao.depthTexture());
+        dof.resize(width, height);
 
+        far = Math.max(scene.view, 10.0f);
         Matrix projection = Matrix.perspective(
-                camera.fieldOfView, (float) width / height, NEAR_PLANE, FAR_PLANE);
+                camera.fieldOfView, (float) width / height, NEAR_PLANE, far);
         Matrix view = camera.viewMatrix();
         Matrix viewProjection = projection.multiply(view);
+        Matrix lens = smooth ? Temporal.jittered(projection, frame, width, height) : projection;
+        Matrix lensViewProjection = lens.multiply(view);
 
         if (frame % 600 == 0) {
             boneBuffers.keepOnly(scene);
         }
 
+        if (lastEye == null || camera.position.subtract(lastEye).length() > CUT_DISTANCE) {
+            temporal.reset();
+        }
+        lastEye = new Vertex(camera.position.x, camera.position.y, camera.position.z);
+
         particles.update(dt);
+        drawCalls = 0;
+        triangles = 0;
+
+        long start = System.nanoTime();
+        eye = camera.position;
+        pixelsPerUnit = height * projection.m[5] * 0.5f;
+        cells.update(scene.nodes());
         frustum.update(viewProjection);
-        selectVisible(camera.position);
-        chooseLights(camera.position);
-        keepShadowSlots();
+        selectVisible(viewProjection);
+        rank(camera.position, frustum);
+        cullTime = (System.nanoTime() - start) / 1e6f;
+
+        atlas.assign(ranked, scene.pointShadows);
+        decals.prepare(scene.decals());
 
         profiler.collect();
         resetState();
@@ -198,50 +312,115 @@ public class Renderer {
         drawSunShadows(camera.position);
         done("Schatten");
 
-        profiler.begin("Punktschatten");
-        drawPointShadows();
-        done("Punktschatten");
+        profiler.begin("Lampenschatten");
+        drawLocalShadows(atlas.due(frame));
+        grid.build(ranked, scene.decals(), decals::layer, camera.position, frustum, view, lens,
+                NEAR_PLANE, far, atlas, false);
+        lightBuffers.upload(grid, atlas);
+        done("Lampenschatten");
 
         post.begin();
         glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
         profiler.begin("Tiefe");
-        drawDepth(view, projection);
+        drawDepth(view, lens);
         done("Tiefe");
 
         profiler.begin("Verdeckung");
         ssao.copyDepth(post.sceneFbo());
-        ssao.drawOcclusion(projection);
-        post.begin();
+        ssao.drawOcclusion(lens);
         done("Verdeckung");
+
+        if (smooth && !movers.isEmpty()) {
+            profiler.begin("Bewegung");
+            drawVelocity(view, lens, projection.multiply(view));
+            done("Bewegung");
+        }
+
+        boolean volumetric = Volumetric.wanted(scene);
+
+        if (volumetric) {
+            profiler.begin("Lichtstrahlen");
+            shafts.march(scene, view, lens, camera.position, ssao.depthTexture(), lightInputs(width, height));
+            done("Lichtstrahlen");
+        }
+
+        post.begin();
 
         profiler.begin("Szene");
         glDepthFunc(GL_LEQUAL);
         glDepthMask(false);
-        setFrameUniforms(camera.position, projection, view, true);
-
-        for (Node node : solid) {
-            drawNode(node);
-        }
+        setFrameUniforms(camera.position, lens, view, true, width, height);
+        drawBatches(solid);
         done("Szene");
 
         profiler.begin("Himmel");
-        sky.draw(scene, Matrix.inverse(viewProjection), camera.position, true);
+        sky.draw(scene, Matrix.inverse(lensViewProjection), camera.position, true);
         done("Himmel");
 
         profiler.begin("Teilchen");
-        particles.draw(view, projection, ssao.depthTexture(), width, height, scene.fog);
+        particles.draw(view, lens, ssao.depthTexture(), width, height, scene.fog);
         done("Teilchen");
 
         profiler.begin("Durchsichtiges");
-        drawTransparent(camera.position, projection, view);
+        drawTransparent(camera.position, lens, view);
         done("Durchsichtiges");
 
         profiler.begin("Post");
-        post.end(scene);
+        int color = post.resolve(volumetric ? shafts : null);
+
+        if (smooth) {
+            Matrix reproject = (previousViewProjection == null ? viewProjection : previousViewProjection)
+                    .multiply(Matrix.inverse(lensViewProjection));
+            color = temporal.resolve(color, reproject, !movers.isEmpty());
+        }
+        previousViewProjection = viewProjection;
+
+        if (DepthOfField.wanted(scene)) {
+            color = dof.apply(scene, color, ssao.depthTexture(), lens, dt);
+        }
+
+        post.finish(scene, color, smooth ? SHARPEN : 0.0f);
         resetState();
         done("Post");
+    }
+
+    public void temporalAntialiasing(boolean on) {
+        if (on != smooth) {
+            smooth = on;
+            temporal.reset();
+        }
+    }
+
+    private void drawVelocity(Matrix view, Matrix lens, Matrix current) {
+        temporal.beginVelocity();
+        glUseProgram(velocityProgram);
+        setMatrix(velocityProgram, "uView", view);
+        setMatrix(velocityProgram, "uProj", lens);
+        setMatrix(velocityProgram, "uCurrent", current);
+        setMatrix(velocityProgram, "uPrevious", previousViewProjection == null ? current : previousViewProjection);
+        glDisable(GL_CULL_FACE);
+
+        moving.clear();
+        moving.motion(frame);
+
+        for (Node node : movers) {
+            moving.add(node, level(node, eye, pixelsPerUnit, detail), 0);
+        }
+
+        moving.build(true, true);
+        moving.upload();
+
+        for (Batches.Batch batch : moving.list()) {
+            bindBones(velocityProgram, batch.node);
+            submit(moving, batch);
+        }
+
+        glBindVertexArray(0);
+        glEnable(GL_CULL_FACE);
+        temporal.endVelocity();
+        post.begin();
     }
 
     public void shadowLevels(int count) {
@@ -263,13 +442,21 @@ public class Renderer {
 
     public void destroy() {
         env.destroy();
+        volume.destroy();
+        shafts.destroy();
+        atlas.destroy();
+        lightBuffers.destroy();
         textures.destroy();
         boneBuffers.destroy();
         cascades.destroy();
-
-        for (PointShadow shadow : pointShadows) {
-            shadow.destroy();
-        }
+        solid.destroy();
+        transparent.destroy();
+        shadows.destroy();
+        captured.destroy();
+        moving.destroy();
+        temporal.destroy();
+        dof.destroy();
+        decals.destroy();
 
         particles.destroy();
         profiler.destroy();
@@ -281,7 +468,7 @@ public class Renderer {
         glDeleteProgram(program);
         glDeleteProgram(depthProgram);
         glDeleteProgram(shadowProgram);
-        glDeleteProgram(pointDepthProgram);
+        glDeleteProgram(velocityProgram);
     }
 
     private static String[] names(String prefix, int count) {
@@ -306,17 +493,18 @@ public class Renderer {
         setInt("uEmissiveMap", EMISSIVE_UNIT);
         setInt("uBones", BONE_UNIT);
 
-        for (int i = 0; i < PointShadow.MAX_LIGHTS; i++) {
-            setInt("uPointShadow" + i, POINT_UNIT + i);
-        }
-
+        setInt("uLights", LIGHTS_UNIT);
+        setInt("uClusters", CLUSTERS_UNIT);
+        setInt("uLocalShadow", LOCAL_SHADOW_UNIT);
         setInt("uSSAO", SSAO_UNIT);
-        setInt("uIrradiance", IRRADIANCE_UNIT);
+        setInt("uVolume", VOLUME_UNIT);
         setInt("uPrefilter", PREFILTER_UNIT);
         setInt("uBrdfLut", BRDF_UNIT);
         setInt("uSceneColor", SCENE_UNIT);
+        setInt("uDecalMaps", DECAL_UNIT);
+        setInt("uDecalNormals", DECAL_NORMAL_UNIT);
 
-        for (int depth : new int[] { depthProgram, shadowProgram, pointDepthProgram }) {
+        for (int depth : new int[] { depthProgram, shadowProgram, velocityProgram }) {
             glUseProgram(depth);
             glUniform1i(location(depth, "uColorMap"), COLOR_UNIT);
             glUniform1i(location(depth, "uBones"), BONE_UNIT);
@@ -347,56 +535,158 @@ public class Renderer {
         glViewport(0, 0, width, height);
     }
 
-    private void selectVisible(Vertex eye) {
-        solid.clear();
-        transparent.clear();
+    private void selectVisible(Matrix viewProjection) {
+        found.clear();
+        cells.inFrustum(frustum, found);
 
-        for (Node node : scene.nodes()) {
-            if (!frustum.contains(node.center(), node.boundingRadius())) {
-                continue;
-            }
+        nearby.clear();
+        tiny = 0;
 
-            if (node.material.transparent()) {
-                transparent.add(node);
+        for (Node node : found) {
+            float distance = distance(node, eye);
+            float radius = node.boundingRadius();
+
+            if (distance > radius && radius * pixelsPerUnit < TINY_PIXELS * distance) {
+                tiny++;
             } else {
-                solid.add(node);
+                nearby.add(node);
             }
         }
 
-        solid.sort((a, b) -> Float.compare(
-                a.center().subtract(eye).length(), b.center().subtract(eye).length()));
-        transparent.sort((a, b) -> Float.compare(
-                b.center().subtract(eye).length(), a.center().subtract(eye).length()));
-    }
+        occluding = culling && nearby.size() >= OCCLUSION_FROM;
 
-    private void chooseLights(Vertex eye) {
-        lights.clear();
-        lights.addAll(scene.lights());
-        lights.sort((a, b) -> Float.compare(
-                a.position.subtract(eye).length() - a.range,
-                b.position.subtract(eye).length() - b.range));
-
-        while (lights.size() > MAX_POINT_LIGHTS) {
-            lights.remove(lights.size() - 1);
+        if (occluding) {
+            fillOcclusion(viewProjection);
         }
-    }
 
-    private void keepShadowSlots() {
-        int count = shadowedLights();
+        solid.clear();
+        glassy.clear();
+        movers.clear();
+        hidden = 0;
 
-        for (int round = 0; round < 2; round++) {
-            for (int slot = 0; slot < count; slot++) {
-                int at = lights.indexOf(pointShadows[slot].holds);
+        for (Node node : nearby) {
+            if (occluding && !occlusion.visible(node.box())) {
+                hidden++;
+            } else if (node.material.transparent()) {
+                glassy.add(node);
+            } else {
+                solid.add(node, level(node, eye, pixelsPerUnit, detail), probeOf(node));
 
-                if (at >= 0 && at < count && at != slot) {
-                    Collections.swap(lights, slot, at);
+                if (smooth && node.moving(frame)) {
+                    movers.add(node);
                 }
             }
         }
+
+        visible = nearby.size() - hidden;
+        glassy.sort((a, b) -> Float.compare(distance(b, eye), distance(a, eye)));
+        transparent.clear();
+
+        for (Node node : glassy) {
+            transparent.add(node, level(node, eye, pixelsPerUnit, detail), probeOf(node));
+        }
+
+        solid.build(true, false);
+        transparent.build(false, false);
     }
 
-    private int shadowedLights() {
-        return Math.min(Math.min(lights.size(), PointShadow.MAX_LIGHTS), Math.max(scene.pointShadows, 0));
+    private void fillOcclusion(Matrix viewProjection) {
+        occlusion.begin(viewProjection, (float) width / height);
+        occluders.clear();
+
+        for (Node node : nearby) {
+            Material material = node.material;
+
+            if (!material.transparent() && material.cutout <= 0.0f && !node.skinned()
+                    && screenSize(node) >= OCCLUDER_SHARE * height) {
+                occluders.add(node);
+            }
+        }
+
+        occluders.sort((a, b) -> Float.compare(screenSize(b), screenSize(a)));
+
+        float occlusionUnit = occlusion.height() * pixelsPerUnit / height;
+        int budget = OCCLUDER_TRIANGLES;
+
+        for (Node node : occluders) {
+            int level = level(node, eye, occlusionUnit, 0.5f);
+            int count = node.mesh.triangles(level);
+
+            if (count <= budget) {
+                occlusion.draw(node.mesh, level, node.model(), node.material.doubleSided);
+                budget -= count;
+            }
+        }
+
+        occlusion.finish();
+    }
+
+    private float screenSize(Node node) {
+        float distance = distance(node, eye);
+        float radius = node.boundingRadius();
+        return distance <= radius ? Float.MAX_VALUE : radius * pixelsPerUnit / distance;
+    }
+
+    private static float distance(Node node, Vertex from) {
+        Vertex c = node.center();
+        float dx = c.x - from.x, dy = c.y - from.y, dz = c.z - from.z;
+        return (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    private static int level(Node node, Vertex from, float unit, float pixels) {
+        Mesh mesh = node.mesh;
+
+        if (pixels <= 0.0f || mesh.levels() == 1 || mesh.radius() <= 0.0f) {
+            return 0;
+        }
+
+        float radius = node.boundingRadius();
+        float distance = distance(node, from) - radius;
+
+        if (distance <= 0.0f) {
+            return 0;
+        }
+
+        float scale = radius / mesh.radius();
+        return mesh.level(pixels * distance / (unit * scale));
+    }
+
+    private int probeOf(Node node) {
+        return env.probeCount() > 1 ? env.nearest(node.center()) : 0;
+    }
+
+    private void rank(Vertex eye, Frustum visible) {
+        ranked.clear();
+
+        for (Light light : scene.lights()) {
+            if (light.enabled && light.intensity > 0.0f && light.range > 0.0f
+                    && (visible == null || seen(light, eye, visible))) {
+                ranked.add(light);
+            }
+        }
+
+        ranked.sort((a, b) -> Float.compare(a.position.subtract(eye).length() - a.range,
+                b.position.subtract(eye).length() - b.range));
+    }
+
+    private boolean seen(Light light, Vertex eye, Frustum visible) {
+        Vertex centre = LightGrid.center(light);
+        float radius = LightGrid.radius(light);
+
+        if (!visible.contains(centre, radius)) {
+            return false;
+        }
+        if (!occluding || centre.subtract(eye).length() <= radius) {
+            return true;
+        }
+
+        sphere[0] = centre.x - radius;
+        sphere[1] = centre.y - radius;
+        sphere[2] = centre.z - radius;
+        sphere[3] = centre.x + radius;
+        sphere[4] = centre.y + radius;
+        sphere[5] = centre.z + radius;
+        return occlusion.visible(sphere);
     }
 
     private void drawSunShadows(Vertex eye) {
@@ -414,81 +704,106 @@ public class Renderer {
 
     private void drawCascade(int level) {
         Matrix light = cascades.matrix(level);
-        float radius = cascades.radius(level);
+        float texel = cascades.span(level) / ShadowMap.SIZE;
+
+        lightFrustum.update(light, false);
+        found.clear();
+        cells.inFrustum(lightFrustum, found);
+        shadows.clear();
+
+        for (Node node : found) {
+            if (!node.material.transparent() && node.boundingRadius() * 2.0f >= texel) {
+                shadows.add(node, level(node, eye, pixelsPerUnit, detail * 2.0f), 0);
+            }
+        }
 
         glUseProgram(shadowProgram);
         beginShadowState();
         cascades.map().begin(level);
         setMatrix(shadowProgram, "uLightSpaceMatrix", light);
-
-        for (Node node : scene.nodes()) {
-            if (node.material.transparent() || !insideLight(light, node, radius)) {
-                continue;
-            }
-            drawDepthNode(shadowProgram, node);
-        }
-
+        shadows.build(true, true);
+        drawDepthBatches(shadowProgram, shadows);
         endShadowState();
         backToScreen();
     }
 
-    private static boolean insideLight(Matrix light, Node node, float radius) {
-        float[] m = light.m;
-        Vertex p = node.center();
-        float x = m[0] * p.x + m[4] * p.y + m[8] * p.z + m[12];
-        float y = m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13];
-        float margin = 1.0f + node.boundingRadius() / radius;
-
-        return Math.abs(x) <= margin && Math.abs(y) <= margin;
-    }
-
-    private void drawPointShadows() {
-        int count = shadowedLights();
-
-        if (count == 0) {
+    private void drawLocalShadows(List<ShadowAtlas.Slot> slots) {
+        if (slots.isEmpty()) {
             return;
         }
 
-        int refresh = (int) (frame % count);
-
-        for (int slot = 0; slot < count; slot++) {
-            if (pointShadows[slot].holds != lights.get(slot) || slot == refresh) {
-                drawPointShadow(slot);
-            }
-        }
-    }
-
-    private void drawPointShadow(int slot) {
-        PointShadow target = pointShadows[slot];
-        Light light = lights.get(slot);
-        Vertex position = new Vertex(light.position.x, light.position.y, light.position.z);
-        float reach = Math.min(light.range, PointShadow.FAR_PLANE);
-
-        target.holds = light;
-        target.at = position;
-
-        glUseProgram(pointDepthProgram);
+        glUseProgram(shadowProgram);
         beginShadowState();
-        setFloat(pointDepthProgram, "uFarPlane", PointShadow.FAR_PLANE);
-        setVertex(pointDepthProgram, "uLightPos", position);
 
-        for (int face = 0; face < 6; face++) {
-            target.beginFace(face);
-            setMatrix(pointDepthProgram, "uLightSpaceMatrix", PointShadow.faceMatrix(face, position));
+        for (ShadowAtlas.Slot slot : slots) {
+            atlas.prepare(slot);
 
-            for (Node node : scene.nodes()) {
-                float distance = node.center().subtract(position).length();
+            Light light = slot.light;
+            Vertex at = slot.at;
 
-                if (!node.material.transparent()
-                        && distance < reach + node.boundingRadius()
-                        && distance > node.boundingRadius()) {
-                    drawDepthNode(pointDepthProgram, node);
+            found.clear();
+            cells.inSphere(at, light.range, found);
+            nearby.clear();
+
+            for (Node node : found) {
+                if (casts(node, light, slot)) {
+                    nearby.add(node);
                 }
             }
+
+            for (int face = 0; face < atlas.faces(slot); face++) {
+                atlas.begin(slot, face);
+                setMatrix(shadowProgram, "uLightSpaceMatrix", slot.matrices[face]);
+                lightFrustum.update(slot.matrices[face]);
+                shadows.clear();
+
+                for (Node node : nearby) {
+                    if (lightFrustum.contains(node.center(), node.boundingRadius())) {
+                        shadows.add(node, level(node, eye, pixelsPerUnit, detail * 2.0f), 0);
+                    }
+                }
+
+                shadows.build(true, true);
+                drawDepthBatches(shadowProgram, shadows);
+            }
+            atlas.end();
         }
 
         endShadowState();
         backToScreen();
+    }
+
+    private static boolean casts(Node node, Light light, ShadowAtlas.Slot slot) {
+        if (node.material.transparent()) {
+            return false;
+        }
+
+        Vertex offset = node.center().subtract(slot.at);
+        float radius = node.boundingRadius();
+        float distance = offset.length();
+
+        if (distance <= radius * 0.5f) {
+            return false;
+        }
+
+        return !light.spot() || distance <= radius || offset.mul(1.0f / distance).dot(slot.facing)
+                >= (float) Math.cos(Math.toRadians(Math.min(light.angle + 5.0f, 89.0f))) - radius / distance;
+    }
+
+    private LightInputs lightInputs(int viewWidth, int viewHeight) {
+        float slices = LightGrid.Z / (float) Math.log(far / NEAR_PLANE);
+
+        inputs.sunShadows = cascades.map().texture();
+        inputs.lights = lightBuffers.lights();
+        inputs.clusters = lightBuffers.clusters();
+        inputs.localShadows = atlas.texture();
+        inputs.shadowBase = grid.shadowBase();
+        inputs.cascades = cascades;
+        inputs.cluster[0] = (float) LightGrid.X / viewWidth;
+        inputs.cluster[1] = (float) LightGrid.Y / viewHeight;
+        inputs.cluster[2] = slices;
+        inputs.cluster[3] = (float) Math.log(NEAR_PLANE) * slices;
+        return inputs;
     }
 
     private void beginShadowState() {
@@ -509,63 +824,75 @@ public class Renderer {
         glColorMask(false, false, false, false);
         setMatrix(depthProgram, "uView", view);
         setMatrix(depthProgram, "uProj", projection);
-
-        for (Node node : solid) {
-            drawDepthNode(depthProgram, node);
-        }
-
+        drawDepthBatches(depthProgram, solid);
         glColorMask(true, true, true, true);
     }
 
-    private void drawDepthNode(int target, Node node) {
-        Material material = node.material;
-
-        if (material.cutout > 0.0f) {
-            bind(COLOR_UNIT, GL_TEXTURE_2D, textures.color(material));
-            glUniform2f(location(target, "uTiling"), material.tilingU, material.tilingV);
-        }
-        glUniform1f(location(target, "uCutout"), material.cutout);
-        cullFor(material, target == depthProgram);
-
-        setMatrix(target, "uModel", node.model());
-        bindBones(target, node);
-
-        node.mesh.draw();
-    }
-
-    private void drawTransparent(Vertex eye, Matrix projection, Matrix view) {
-        if (transparent.isEmpty()) {
+    private void drawDepthBatches(int target, Batches batches) {
+        if (batches.instances() == 0) {
             return;
         }
 
-        for (Node node : transparent) {
+        batches.upload();
+
+        for (Batches.Batch batch : batches.list()) {
+            Material material = batch.material;
+
+            if (material.cutout > 0.0f) {
+                bind(COLOR_UNIT, GL_TEXTURE_2D, textures.color(material));
+                glUniform2f(location(target, "uTiling"), material.tilingU, material.tilingV);
+            }
+            glUniform1f(location(target, "uCutout"), material.cutout);
+            cullFor(material, target == depthProgram);
+            bindBones(target, batch.node);
+            submit(batches, batch);
+        }
+        glBindVertexArray(0);
+    }
+
+    private void submit(Batches batches, Batches.Batch batch) {
+        batch.mesh.draw(batch.level, batch.count, batches.buffer(), batch.first);
+        drawCalls++;
+        triangles += (long) batch.mesh.triangles(batch.level) * batch.count;
+    }
+
+    private void drawTransparent(Vertex eye, Matrix projection, Matrix view) {
+        if (transparent.instances() == 0) {
+            return;
+        }
+
+        for (Node node : glassy) {
             if (node.material.refracting) {
                 post.grab();
                 break;
             }
         }
 
-        setFrameUniforms(eye, projection, view, true);
+        setFrameUniforms(eye, projection, view, true, width, height);
 
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         glDepthMask(false);
         glDepthFunc(GL_LESS);
 
-        for (Node node : transparent) {
-            if (!node.material.refracting) {
+        transparent.upload();
+
+        for (Batches.Batch batch : transparent.list()) {
+            if (!batch.material.refracting) {
                 glCullFace(GL_FRONT);
-                drawNode(node);
+                drawBatch(transparent, batch);
             }
 
             glCullFace(GL_BACK);
-            drawNode(node);
+            drawBatch(transparent, batch);
         }
 
+        glBindVertexArray(0);
         resetState();
     }
 
-    private void setFrameUniforms(Vertex eye, Matrix projection, Matrix view, boolean useSsao) {
+    private void setFrameUniforms(Vertex eye, Matrix projection, Matrix view, boolean useSsao,
+                                  int viewWidth, int viewHeight) {
         glUseProgram(program);
         bindTextures();
 
@@ -587,20 +914,15 @@ public class Renderer {
             setFloat(CASCADE_DEPTH[i], cascades.depthRange(i));
         }
 
-        setInt("uPointCount", lights.size());
-        setInt("uPointShadowCount", shadowedLights());
-        setFloat("uPointShadowFar", PointShadow.FAR_PLANE);
+        LightInputs light = lightInputs(viewWidth, viewHeight);
+        setInt("uShadowBase", light.shadowBase);
+        setInt("uDecalBase", grid.decalBase());
+        glUniform4f(location(program, "uClusterParams"), light.cluster[0], light.cluster[1],
+                light.cluster[2], light.cluster[3]);
 
-        for (int i = 0; i < lights.size(); i++) {
-            Light light = lights.get(i);
-
-            setVertex(POINT_POS[i], light.position);
-            setVertex(POINT_COLOR[i], light.color);
-            setFloat(POINT_RANGE[i], light.range);
-        }
-        for (int i = 0; i < shadowedLights(); i++) {
-            setVertex(POINT_SHADOW_POS[i], pointShadows[i].at);
-        }
+        setVertex("uVolumeMin", volume.min());
+        setVertex("uVolumeStep", volume.step());
+        setVertex("uVolumeCount", volume.count());
 
         setFloat("uPrefilterMaxLod", env.maxLod());
         setFloat("uReflection", scene.reflection);
@@ -613,7 +935,7 @@ public class Renderer {
         setVertex("uFogColor", scene.fogColor());
 
         setInt("uUseSSAO", useSsao ? 1 : 0);
-        glUniform2f(location(program, "uScreenSize"), width, height);
+        glUniform2f(location(program, "uScreenSize"), viewWidth, viewHeight);
     }
 
     private void bindTextures() {
@@ -621,32 +943,41 @@ public class Renderer {
         bind(RAW_SHADOW_UNIT, GL_TEXTURE_2D_ARRAY, cascades.map().texture());
 
         bind(SSAO_UNIT, GL_TEXTURE_2D, ssao.texture());
-        bind(IRRADIANCE_UNIT, GL_TEXTURE_CUBE_MAP, env.irradianceMap(0));
+        bind(VOLUME_UNIT, GL_TEXTURE_3D, volume.texture());
         bind(PREFILTER_UNIT, GL_TEXTURE_CUBE_MAP, env.prefilterMap(0));
         bind(BRDF_UNIT, GL_TEXTURE_2D, env.brdfLut());
-
-        for (int i = 0; i < PointShadow.MAX_LIGHTS; i++) {
-            bind(POINT_UNIT + i, GL_TEXTURE_CUBE_MAP, pointShadows[i].texture());
-        }
+        bind(LIGHTS_UNIT, GL_TEXTURE_BUFFER, lightBuffers.lights());
+        bind(CLUSTERS_UNIT, GL_TEXTURE_BUFFER, lightBuffers.clusters());
+        bind(LOCAL_SHADOW_UNIT, GL_TEXTURE_2D, atlas.texture());
 
         bind(SCENE_UNIT, GL_TEXTURE_2D, post.grabTexture());
+        bind(DECAL_UNIT, GL_TEXTURE_2D_ARRAY, decals.colors());
+        bind(DECAL_NORMAL_UNIT, GL_TEXTURE_2D_ARRAY, decals.normals());
     }
 
-    private void drawNode(Node node) {
-        if (env.probeCount() > 1) {
-            int probe = env.nearest(node.center());
-
-            bind(IRRADIANCE_UNIT, GL_TEXTURE_CUBE_MAP, env.irradianceMap(probe));
-            bind(PREFILTER_UNIT, GL_TEXTURE_CUBE_MAP, env.prefilterMap(probe));
-            setVertex("uProbePos", scene.probes().get(probe));
+    private void drawBatches(Batches batches) {
+        if (batches.instances() == 0) {
+            return;
         }
 
-        Material material = node.material;
+        batches.upload();
+
+        for (Batches.Batch batch : batches.list()) {
+            drawBatch(batches, batch);
+        }
+        glBindVertexArray(0);
+    }
+
+    private void drawBatch(Batches batches, Batches.Batch batch) {
+        if (env.probeCount() > 1) {
+            bind(PREFILTER_UNIT, GL_TEXTURE_CUBE_MAP, env.prefilterMap(batch.probe));
+            setVertex("uProbePos", scene.probes().get(batch.probe));
+        }
+
+        Material material = batch.material;
 
         bindMaps(material);
         cullFor(material, !material.transparent());
-        setMatrix(program, "uModel", node.model());
-        setMatrix(program, "uNormalMat", node.normalMatrix());
 
         setVertex("uAlbedo", material.albedo);
         setFloat("uMetallic", material.metallic);
@@ -660,9 +991,11 @@ public class Renderer {
         setFloat("uIor", material.ior);
         setFloat("uThickness", material.thickness);
         setVertex("uAbsorption", material.absorption);
-        bindBones(program, node);
+        setInt("uDecals", material.decals && !material.transparent() && !batch.node.skinned()
+                && grid.decalCount() > 0 ? 1 : 0);
+        bindBones(program, batch.node);
 
-        node.mesh.draw();
+        submit(batches, batch);
     }
 
     private void bindBones(int target, Node node) {

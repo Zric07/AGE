@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import com.example.engine.math.Vertex;
 
@@ -16,8 +17,13 @@ import static org.lwjgl.opengl.GL33.*;
 
 public class Mesh {
     public static final int STRIDE = 12;
+    public static final int INSTANCE_FLOATS = 28;
+    public static final int MAX_LEVELS = 5;
     private static final int PLAIN = 8;
+    private static final int LOD_TRIANGLES = 96;
+    private static final AtomicInteger NEXT = new AtomicInteger();
 
+    public final int id = NEXT.incrementAndGet();
     public final float[] verts;
     public final int[] indices;
 
@@ -30,6 +36,13 @@ public class Mesh {
     private int skinBuffer;
     private float radius = -1.0f;
     private Vertex center;
+    private Vertex low;
+    private Vertex high;
+
+    private int[] all;
+    private int[] levelStart;
+    private int[] levelCount;
+    private float[] levelError;
 
     public Mesh(float[] verts, int[] indices) {
         this.verts = verts;
@@ -63,6 +76,106 @@ public class Mesh {
         return radius;
     }
 
+    public Vertex low() {
+        bounds();
+        return low;
+    }
+
+    public Vertex high() {
+        bounds();
+        return high;
+    }
+
+    public int levels() {
+        detail();
+        return levelStart.length;
+    }
+
+    public float error(int level) {
+        detail();
+        return levelError[level];
+    }
+
+    public int triangles(int level) {
+        detail();
+        return levelCount[level] / 3;
+    }
+
+    public int level(float allowed) {
+        detail();
+
+        for (int level = levelStart.length - 1; level > 0; level--) {
+            if (levelError[level] <= allowed) {
+                return level;
+            }
+        }
+        return 0;
+    }
+
+    public int[] allIndices() {
+        detail();
+        return all;
+    }
+
+    public int firstIndex(int level) {
+        detail();
+        return levelStart[level];
+    }
+
+    private void detail() {
+        if (all != null) {
+            return;
+        }
+
+        List<int[]> chain = new ArrayList<>();
+        List<Float> errors = new ArrayList<>();
+        int[] current = indices;
+        float error = 0.0f;
+
+        chain.add(indices);
+        errors.add(0.0f);
+
+        while (chain.size() < MAX_LEVELS && current.length / 3 >= LOD_TRIANGLES) {
+            float[] step = new float[1];
+            int wanted = current.length / 6 * 3;
+            int[] next = Simplify.run(verts, current, wanted, radius() * 0.5f, step);
+
+            if (next.length > current.length * 0.8f) {
+                break;
+            }
+
+            error += step[0];
+            chain.add(next);
+            errors.add(error);
+            current = next;
+        }
+
+        int total = 0;
+
+        for (int[] level : chain) {
+            total += level.length;
+        }
+
+        int[] joined = new int[total];
+        int[] starts = new int[chain.size()];
+        int[] counts = new int[chain.size()];
+        float[] limits = new float[chain.size()];
+        int at = 0;
+
+        for (int i = 0; i < chain.size(); i++) {
+            starts[i] = at;
+            counts[i] = chain.get(i).length;
+            limits[i] = errors.get(i);
+            System.arraycopy(chain.get(i), 0, joined, at, counts[i]);
+            at += counts[i];
+        }
+
+        levelStart = starts;
+        levelCount = counts;
+        levelError = limits;
+        all = joined;
+    }
+
     private void bounds() {
         if (center != null) {
             return;
@@ -80,10 +193,14 @@ public class Mesh {
 
         if (verts.length == 0) {
             center = new Vertex();
+            this.low = new Vertex();
+            this.high = new Vertex();
             radius = 0.0f;
             return;
         }
 
+        this.low = new Vertex(low[0], low[1], low[2]);
+        this.high = new Vertex(high[0], high[1], high[2]);
         center = new Vertex((low[0] + high[0]) * 0.5f, (low[1] + high[1]) * 0.5f, (low[2] + high[2]) * 0.5f);
         float longest = 0.0f;
 
@@ -94,13 +211,23 @@ public class Mesh {
         radius = (float) Math.sqrt(longest);
     }
 
-    public void draw() {
+    public void draw(int level, int instances, int buffer, int first) {
         if (vao == 0) {
             upload();
         }
+
         glBindVertexArray(vao);
-        glDrawElements(GL_TRIANGLES, indices.length, GL_UNSIGNED_INT, 0L);
-        glBindVertexArray(0);
+        glBindBuffer(GL_ARRAY_BUFFER, buffer);
+
+        long base = (long) first * INSTANCE_FLOATS * Float.BYTES;
+
+        for (int i = 0; i < 7; i++) {
+            glVertexAttribPointer(6 + i, 4, GL_FLOAT, false, INSTANCE_FLOATS * Float.BYTES,
+                    base + i * 4L * Float.BYTES);
+        }
+
+        glDrawElementsInstanced(GL_TRIANGLES, levelCount[level], GL_UNSIGNED_INT,
+                (long) levelStart[level] * Integer.BYTES, instances);
     }
 
     public boolean skinned() {
@@ -162,7 +289,7 @@ public class Mesh {
         glBufferData(GL_ARRAY_BUFFER, verts, GL_STATIC_DRAW);
 
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo);
-        glBufferData(GL_ELEMENT_ARRAY_BUFFER, indices, GL_STATIC_DRAW);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, allIndices(), GL_STATIC_DRAW);
 
         int stride = STRIDE * Float.BYTES;
 
@@ -173,6 +300,11 @@ public class Mesh {
 
         for (int i = 0; i < 4; i++) {
             glEnableVertexAttribArray(i);
+        }
+
+        for (int i = 6; i < 13; i++) {
+            glEnableVertexAttribArray(i);
+            glVertexAttribDivisor(i, 1);
         }
 
         if (skinned()) {

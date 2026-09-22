@@ -7,7 +7,7 @@ import com.example.engine.scene.Scene;
 import static org.lwjgl.opengl.GL33.*;
 
 public class PostProcess {
-    private static final int SAMPLES = 4;
+    static final int MSAA = 4;
     private static final int BLOOM_LEVELS = 5;
     private static final float THRESHOLD = 1.0f;
 
@@ -32,6 +32,7 @@ public class PostProcess {
 
     private int width;
     private int height;
+    private int samples;
     private int frame;
 
     private final FullScreen quad = new FullScreen();
@@ -42,8 +43,8 @@ public class PostProcess {
         compositeProgram = shader.load("post", "composite");
     }
 
-    public void resize(int width, int height) {
-        if (width == this.width && height == this.height) {
+    void resize(int width, int height, int samples) {
+        if (width == this.width && height == this.height && samples == this.samples) {
             return;
         }
 
@@ -51,14 +52,15 @@ public class PostProcess {
 
         this.width = width;
         this.height = height;
+        this.samples = samples;
 
         sceneColor = glGenRenderbuffers();
         glBindRenderbuffer(GL_RENDERBUFFER, sceneColor);
-        glRenderbufferStorageMultisample(GL_RENDERBUFFER, SAMPLES, GL_RGBA16F, width, height);
+        glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA16F, width, height);
 
         sceneDepth = glGenRenderbuffers();
         glBindRenderbuffer(GL_RENDERBUFFER, sceneDepth);
-        glRenderbufferStorageMultisample(GL_RENDERBUFFER, SAMPLES, GL_DEPTH_COMPONENT24, width, height);
+        glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_DEPTH_COMPONENT24, width, height);
 
         sceneFbo = glGenFramebuffers();
         glBindFramebuffer(GL_FRAMEBUFFER, sceneFbo);
@@ -89,7 +91,12 @@ public class PostProcess {
     public void begin() {
         glBindFramebuffer(GL_FRAMEBUFFER, sceneFbo);
         glViewport(0, 0, width, height);
-        glEnable(GL_MULTISAMPLE);
+
+        if (samples > 1) {
+            glEnable(GL_MULTISAMPLE);
+        } else {
+            glDisable(GL_MULTISAMPLE);
+        }
     }
 
     public int sceneFbo() {
@@ -115,38 +122,50 @@ public class PostProcess {
         GlError.check("Hintergrund einfrieren");
     }
 
-    public void end(Scene scene) {
+    int resolve(Volumetric shafts) {
         glBindFramebuffer(GL_READ_FRAMEBUFFER, sceneFbo);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, resolveFbo);
         glBlitFramebuffer(0, 0, width, height, 0, 0, width, height,
                 GL_COLOR_BUFFER_BIT, GL_NEAREST);
 
+        if (shafts != null) {
+            shafts.addTo(resolveFbo);
+        }
+
         glDisable(GL_MULTISAMPLE);
         glDisable(GL_DEPTH_TEST);
+        return resolveColor;
+    }
+
+    void finish(Scene scene, int source, float sharpen) {
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_BLEND);
 
         if (scene.bloomStrength > 0.0f) {
-            bloom();
+            bloom(source);
         }
 
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glViewport(0, 0, width, height);
 
         glUseProgram(compositeProgram);
-        bind(compositeProgram, 0, "uScene", resolveColor);
+        bind(compositeProgram, 0, "uScene", source);
         bind(compositeProgram, 1, "uBloom", bloomColor[0]);
         glUniform1f(glGetUniformLocation(compositeProgram, "uExposure"), scene.exposure);
         glUniform1f(glGetUniformLocation(compositeProgram, "uBloomStrength"), scene.bloomStrength);
         glUniform1f(glGetUniformLocation(compositeProgram, "uFrame"), frame++ % 64);
+        glUniform1f(glGetUniformLocation(compositeProgram, "uSharpen"), sharpen);
+        glUniform2f(glGetUniformLocation(compositeProgram, "uTexel"), 1.0f / width, 1.0f / height);
         quad.draw();
 
         glEnable(GL_DEPTH_TEST);
     }
 
-    private void bloom() {
+    private void bloom(int first) {
         glUseProgram(downProgram);
 
         for (int i = 0; i < BLOOM_LEVELS; i++) {
-            int source = i == 0 ? resolveColor : bloomColor[i - 1];
+            int source = i == 0 ? first : bloomColor[i - 1];
             int sourceWidth = i == 0 ? width : bloomWidth[i - 1];
             int sourceHeight = i == 0 ? height : bloomHeight[i - 1];
 

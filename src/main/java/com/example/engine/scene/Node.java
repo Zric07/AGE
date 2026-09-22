@@ -1,5 +1,7 @@
 package com.example.engine.scene;
 
+import java.util.Arrays;
+
 import com.example.engine.math.Matrix;
 import com.example.engine.math.Vertex;
 import com.example.engine.mesh.Mesh;
@@ -23,6 +25,11 @@ public class Node {
     private Matrix normal;
     private Vertex center = new Vertex();
     private float reach;
+    private final float[] box = new float[6];
+    private int changes;
+    private final float[] before = new float[16];
+    private final float[] last = new float[16];
+    private long step = Long.MIN_VALUE;
 
     public Node(Mesh mesh, Material material) {
         this.mesh = mesh;
@@ -79,6 +86,31 @@ public class Node {
         return reach;
     }
 
+    public float[] box() {
+        model();
+        return box;
+    }
+
+    public float[] previous(long frame) {
+        float[] now = model().m;
+
+        if (frame != step) {
+            System.arraycopy(frame == step + 1 ? last : now, 0, before, 0, 16);
+            System.arraycopy(now, 0, last, 0, 16);
+            step = frame;
+        }
+        return before;
+    }
+
+    public boolean moving(long frame) {
+        return !Arrays.equals(previous(frame), model().m);
+    }
+
+    public int changes() {
+        model();
+        return changes;
+    }
+
     public boolean skinned() {
         return skeleton != null && mesh != null && mesh.skinned();
     }
@@ -92,27 +124,31 @@ public class Node {
             model = parent == null ? own : parent.multiply(own);
             normal = model.normalMatrix();
             parentChanged = false;
+            changes++;
             bounds();
         }
         return model;
     }
 
     private boolean moved() {
-        float[] now = { position.x, position.y, position.z, rotation.x, rotation.y, rotation.z,
-                        size.x, size.y, size.z };
-        boolean changed = false;
+        return keep(0, position.x) | keep(1, position.y) | keep(2, position.z)
+                | keep(3, rotation.x) | keep(4, rotation.y) | keep(5, rotation.z)
+                | keep(6, size.x) | keep(7, size.y) | keep(8, size.z);
+    }
 
-        for (int i = 0; i < 9; i++) {
-            changed |= now[i] != built[i];
-            built[i] = now[i];
+    private boolean keep(int at, float value) {
+        if (built[at] == value) {
+            return false;
         }
-        return changed;
+        built[at] = value;
+        return true;
     }
 
     private void bounds() {
         if (mesh == null) {
             center = new Vertex(position.x, position.y, position.z);
             reach = 0.0f;
+            sphereBox();
             return;
         }
 
@@ -129,6 +165,39 @@ public class Node {
         float grow = mesh.skinned() ? 1.5f : 1.0f;
 
         reach = mesh.radius() * (float) Math.sqrt(Math.max(sx, Math.max(sy, sz))) * grow;
+
+        if (mesh.skinned()) {
+            sphereBox();
+            return;
+        }
+
+        Vertex low = mesh.low();
+        Vertex high = mesh.high();
+        float[] a = { low.x, low.y, low.z };
+        float[] b = { high.x, high.y, high.z };
+
+        for (int i = 0; i < 3; i++) {
+            float min = m[12 + i];
+            float max = m[12 + i];
+
+            for (int j = 0; j < 3; j++) {
+                float e = m[j * 4 + i] * a[j];
+                float f = m[j * 4 + i] * b[j];
+                min += Math.min(e, f);
+                max += Math.max(e, f);
+            }
+            box[i] = min;
+            box[i + 3] = max;
+        }
+    }
+
+    private void sphereBox() {
+        box[0] = center.x - reach;
+        box[1] = center.y - reach;
+        box[2] = center.z - reach;
+        box[3] = center.x + reach;
+        box[4] = center.y + reach;
+        box[5] = center.z + reach;
     }
 
     public Matrix normalMatrix() {

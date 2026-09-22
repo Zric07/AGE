@@ -10,12 +10,10 @@ import static org.lwjgl.opengl.GL33.*;
 
 public class EnvMap {
     private static final int ENV_SIZE = 512;
-    private static final int IRRADIANCE_SIZE = 48;
     private static final int PREFILTER_SIZE = 256;
     private static final int PREFILTER_MIPS = 6;
     private static final int BRDF_SIZE = 256;
     private static final int MAX_PROBES = 4;
-    private static final int BOUNCES = 2;
 
     private static final Vertex[] FORWARD = {
         new Vertex(1, 0, 0), new Vertex(-1, 0, 0), new Vertex(0, 1, 0),
@@ -35,13 +33,11 @@ public class EnvMap {
     private int environment;
     private int brdf;
 
-    private final int[] irradiance = new int[MAX_PROBES];
     private final int[] prefiltered = new int[MAX_PROBES];
     private final Vertex[] probes = new Vertex[MAX_PROBES];
 
     private int probeCount;
 
-    private int irradianceProgram;
     private int prefilterProgram;
     private int brdfProgram;
 
@@ -56,14 +52,12 @@ public class EnvMap {
     }
 
     public void init(Shader shader) {
-        irradianceProgram = shader.load("sky", "irradiance");
         prefilterProgram = shader.load("sky", "prefilter");
         brdfProgram = shader.load("post", "brdf");
 
         environment = cube(ENV_SIZE, true);
 
         for (int i = 0; i < MAX_PROBES; i++) {
-            irradiance[i] = cube(IRRADIANCE_SIZE, false);
             prefiltered[i] = cube(PREFILTER_SIZE, true);
         }
 
@@ -92,10 +86,8 @@ public class EnvMap {
         for (int i = 0; i < wanted; i++) {
             probes[i] = positions.get(i);
 
-            for (int round = 0; round < BOUNCES; round++) {
-                captureFaces(renderer, probes[i], round > 0);
-                convolve(i);
-            }
+            captureFaces(renderer, probes[i]);
+            convolve(i);
 
             probeCount++;
         }
@@ -121,11 +113,10 @@ public class EnvMap {
         return best;
     }
 
-    private void captureFaces(Renderer renderer, Vertex probe, boolean withScene) {
+    private void captureFaces(Renderer renderer, Vertex probe) {
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
         glViewport(0, 0, ENV_SIZE, ENV_SIZE);
-        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
-                GL_RENDERBUFFER, withScene ? depthBuffer : 0);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depthBuffer);
 
         for (int face = 0; face < 6; face++) {
             glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
@@ -134,11 +125,10 @@ public class EnvMap {
             glDisable(GL_DEPTH_TEST);
             renderer.drawSky(faceInverse(face, probe), probe);
 
-            if (withScene) {
-                glEnable(GL_DEPTH_TEST);
-                glClear(GL_DEPTH_BUFFER_BIT);
-                renderer.drawScene(faceView(face, probe), FACE_PROJECTION, probe);
-            }
+            glEnable(GL_DEPTH_TEST);
+            glDepthMask(true);
+            glClear(GL_DEPTH_BUFFER_BIT);
+            renderer.captureScene(faceView(face, probe), FACE_PROJECTION, probe, ENV_SIZE);
         }
 
         glDisable(GL_DEPTH_TEST);
@@ -153,11 +143,6 @@ public class EnvMap {
 
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_CUBE_MAP, environment);
-
-        glUseProgram(irradianceProgram);
-        glUniform1i(glGetUniformLocation(irradianceProgram, "uEnvMap"), 0);
-        glViewport(0, 0, IRRADIANCE_SIZE, IRRADIANCE_SIZE);
-        drawFaces(irradianceProgram, irradiance[probe], 0);
 
         glUseProgram(prefilterProgram);
         glUniform1i(glGetUniformLocation(prefilterProgram, "uEnvMap"), 0);
@@ -207,10 +192,6 @@ public class EnvMap {
         glBindTexture(GL_TEXTURE_2D, 0);
     }
 
-    public int irradianceMap(int probe) {
-        return irradiance[probe];
-    }
-
     public int prefilterMap(int probe) {
         return prefiltered[probe];
     }
@@ -232,11 +213,9 @@ public class EnvMap {
         glDeleteTextures(brdf);
 
         for (int i = 0; i < MAX_PROBES; i++) {
-            glDeleteTextures(irradiance[i]);
             glDeleteTextures(prefiltered[i]);
         }
 
-        glDeleteProgram(irradianceProgram);
         glDeleteProgram(prefilterProgram);
         glDeleteProgram(brdfProgram);
     }

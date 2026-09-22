@@ -1,8 +1,13 @@
 package com.example.engine.scene;
 
+import java.util.concurrent.atomic.AtomicInteger;
+
 import com.example.engine.math.Vertex;
 
 public class Material {
+    private static final AtomicInteger NEXT = new AtomicInteger();
+
+    public final int id = NEXT.incrementAndGet();
     public Vertex albedo;
     public float metallic;
     public float roughness;
@@ -33,6 +38,7 @@ public class Material {
     public float triplanar;
     public float cutout;
     public boolean doubleSided;
+    public boolean decals = true;
 
     public Material(Vertex albedo, float metallic, float roughness) {
         this.albedo = albedo;

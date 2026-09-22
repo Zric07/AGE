@@ -3,3 +3,6 @@ scale 1.5
 rotate 0 180 0
 play Winken
 collider auto
+spot 0 3 0   0 -1 0   20 18 15   12 30
+light 2 2 2   5 4 3   6 schattenlos
+volumetric 0.5

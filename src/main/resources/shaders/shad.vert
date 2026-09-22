@@ -3,8 +3,8 @@ layout(location = 0) in vec3 aPos;
 layout(location = 2) in vec2 aUV;
 layout(location = 4) in vec4 aJoints;
 layout(location = 5) in vec4 aWeights;
+layout(location = 6) in mat4 aModel;
 
-uniform mat4 uModel;
 uniform mat4 uLightSpaceMatrix;
 uniform int  uSkinned;
 uniform samplerBuffer uBones;
@@ -30,5 +30,5 @@ void main() {
     }
 
     vUV = aUV;
-    gl_Position = uLightSpaceMatrix * uModel * local;
+    gl_Position = uLightSpaceMatrix * aModel * local;
 }

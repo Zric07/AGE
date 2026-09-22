@@ -9,6 +9,9 @@ public class Tests {
         section("Skelett und Haut", AnimTest::run);
         section("Modelle (glTF)", ModelTest::run);
         section("Schattenstufen und Texturen", RenderTest::run);
+        section("Licht: Lampen, Gitter, Schattenatlas, Lichtproben", LightTest::run);
+        section("Grosse Welten: Detailstufen, Buendeln, Verdeckung, Zellen", SpeedTest::run);
+        section("Bildqualitaet: TAA, Tiefenunschaerfe, Aufkleber", ImageTest::run);
         section("Netz und Mehrspieler", NetTest::run);
         section("Datenbank", DatabaseTest::run);
         section("Ton", AudioTest::run);

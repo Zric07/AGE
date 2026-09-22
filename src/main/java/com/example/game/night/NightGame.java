@@ -12,6 +12,7 @@ import com.example.engine.mesh.Mesh;
 import com.example.engine.net.LanGame;
 import com.example.engine.net.Multiplayer;
 import com.example.engine.net.Peer;
+import com.example.engine.scene.Light;
 import com.example.engine.scene.Material;
 import com.example.engine.world.Mob;
 import com.example.engine.world.Player;
@@ -44,6 +45,7 @@ public class NightGame extends Game implements Screens.Actions {
     private String loadedMap = "";
     private String wantedMap = "";
     private boolean searching;
+    private Light flashlight;
     private boolean paused;
     private boolean pendingNight;
     private boolean wasAlive = true;
@@ -136,6 +138,9 @@ public class NightGame extends Game implements Screens.Actions {
         }
         if (pressed(Key.SPACE) && spectating()) {
             watching++;
+        }
+        if (pressed(Key.F) && flashlight != null && match.phase() == Match.Phase.HUNT && !spectating()) {
+            flashlight.enabled = !flashlight.enabled;
         }
         if (pressed(Key.F3)) {
             System.out.println(renderer.report());
@@ -274,6 +279,15 @@ public class NightGame extends Game implements Screens.Actions {
         } else {
             player.apply(camera);
         }
+
+        if (flashlight != null) {
+            Vertex from = camera.position.add(camera.right().mul(0.18f)).add(new Vertex(0, -0.15f, 0));
+            flashlight.aim(from, camera.forward());
+
+            if (seen != null || match.phase() != Match.Phase.HUNT) {
+                flashlight.enabled = false;
+            }
+        }
     }
 
     private void show() {
@@ -387,6 +401,10 @@ public class NightGame extends Game implements Screens.Actions {
 
         world.bakePath(30.0f, 0.6f, 0.5f);
         camera.position(start.x, start.y + 1.62f, start.z);
+
+        flashlight = scene.addSpot(start.x, start.y + 1.5f, start.z, 0, 0, -1, 14.0f, 13.0f, 11.0f, 18.0f, 24.0f);
+        flashlight.softness = 0.45f;
+        flashlight.enabled = false;
     }
 
     private void applyDaylight() {

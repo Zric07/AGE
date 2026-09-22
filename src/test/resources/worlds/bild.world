@@ -1,0 +1,8 @@
+# Bildqualitaet: Tiefenunschaerfe und Aufkleber
+dof      0.6 4.0
+material boden 0.50 0.50 0.50   0.0   0.80
+mesh     boden plane 10.0 1
+object   boden boden 0.0 0.0 0.0
+decal    /textures/decals/schmutz.png    1.0 0.0 2.0    2.0 0.4 2.0
+decal    /textures/decals/einschlag.png  0.0 1.5 -3.0   0.8 0.4 0.8   90 0 0   0.7
+decalnormal /textures/decals/einschlag_normal.png

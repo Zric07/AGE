@@ -169,6 +169,10 @@ public class ModelTest {
         check("Weltdatei: scale und rotate auf die Figur", actor != null && near(actor.size.x, 1.5f)
               && near(actor.rotation.y, 180.0f), "");
         check("Weltdatei: play startet die Animation", actor != null && "Winken".equals(actor.playing()), "");
+        check("Weltdatei: spot legt einen Lichtkegel an", scene.lights().size() == 2 && scene.lights().get(0).spot()
+              && near(scene.lights().get(0).angle, 30.0f) && near(scene.lights().get(0).direction.y, -1.0f), "");
+        check("Weltdatei: schattenlos wirkt", !scene.lights().get(1).shadows && scene.lights().get(0).shadows, "");
+        check("Weltdatei: volumetric gelesen", near(scene.volumetric, 0.5f), scene.volumetric + "");
         check("Weltdatei: collider auto passt zur Figur", world.colliders().size() == 1
               && near(world.colliders().get(0).halfSize.y, 1.5f), world.colliders().size() + "");
     }

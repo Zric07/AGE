@@ -4,6 +4,7 @@
 sky      0.05 0.05 0.06   0.05 0.05 0.06   0.05 0.05 0.06
 moon     -0.45 -0.50 -0.55   0.18
 fog      0.035
+volumetric 0.3
 gravity  -18.0
 cascades 3
 shadows  3

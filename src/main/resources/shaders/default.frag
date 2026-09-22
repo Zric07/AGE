@@ -37,19 +37,22 @@ uniform vec3  uLightColor;
 uniform float uSunAngularRadius;
 uniform vec3  uViewPos;
 
-#define MAX_POINT_LIGHTS 4
-uniform int   uPointCount;
-uniform vec3  uPointPos[MAX_POINT_LIGHTS];
-uniform vec3  uPointColor[MAX_POINT_LIGHTS];
-uniform float uPointRange[MAX_POINT_LIGHTS];
-uniform samplerCubeShadow uPointShadow0;
-uniform samplerCubeShadow uPointShadow1;
-uniform samplerCubeShadow uPointShadow2;
-uniform vec3  uPointShadowPos[3];
-uniform float uPointShadowFar;
-uniform int   uPointShadowCount;
+uniform samplerBuffer  uLights;
+uniform usamplerBuffer uClusters;
+uniform sampler2DShadow uLocalShadow;
+uniform int   uShadowBase;
+uniform vec4  uClusterParams;
 
-uniform samplerCube uIrradiance;
+uniform sampler2DArray uDecalMaps;
+uniform sampler2DArray uDecalNormals;
+uniform int   uDecals;
+uniform int   uDecalBase;
+
+uniform sampler3D uVolume;
+uniform vec3  uVolumeMin;
+uniform vec3  uVolumeStep;
+uniform vec3  uVolumeCount;
+uniform int   uCapture;
 uniform samplerCube uPrefilter;
 uniform sampler2D   uBrdfLut;
 uniform float uPrefilterMaxLod;
@@ -96,11 +99,11 @@ float visibilitySmith(float ndotv, float ndotl, float roughness) {
 }
 
 vec3 fresnelSchlick(float cosTheta, vec3 F0) {
-    return F0 + (1.0 - F0) * pow(1.0 - cosTheta, 5.0);
+    return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
 }
 
 vec3 fresnelRoughness(float cosTheta, vec3 F0, float roughness) {
-    return F0 + (max(vec3(1.0 - roughness), F0) - F0) * pow(1.0 - cosTheta, 5.0);
+    return F0 + (max(vec3(1.0 - roughness), F0) - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
 }
 
 vec3 shade(vec3 N, vec3 V, vec3 L, vec3 diffuse, vec3 F0, float roughness, vec3 energy) {
@@ -277,32 +280,179 @@ float sunShadow(vec3 N, vec3 L, float ndotl) {
     return 1.0;
 }
 
-float pointShadowTest(int which, vec4 lookup) {
-    if (which == 0) return texture(uPointShadow0, lookup);
-    if (which == 1) return texture(uPointShadow1, lookup);
-    return texture(uPointShadow2, lookup);
-}
+const float ATLAS_ASPECT = 2.0;
 
-float pointShadow(int which, vec3 N, vec3 L) {
-    vec3 lookup = vWorldPos + N * 0.02 + L * 0.02 - uPointShadowPos[which];
-    float dist = length(lookup);
+float localShadow(int entry, vec3 N, vec3 toLight, float dist) {
+    int base = uShadowBase + entry * 5;
+    mat4 m = mat4(texelFetch(uLights, base), texelFetch(uLights, base + 1),
+                  texelFetch(uLights, base + 2), texelFetch(uLights, base + 3));
+    vec4 rect = texelFetch(uLights, base + 4);
 
-    if (dist >= uPointShadowFar) {
+    vec3 pos = vWorldPos + N * rect.w * dist * 1.5 + toLight * rect.w * dist * 0.5;
+    vec4 clip = m * vec4(pos, 1.0);
+
+    if (clip.w <= 0.0) {
         return 1.0;
     }
 
-    float ref = dist / uPointShadowFar - 0.0015;
-    vec3 side = normalize(cross(lookup, abs(lookup.y) < 0.9 * dist ? vec3(0, 1, 0) : vec3(1, 0, 0)));
-    vec3 up = cross(side, lookup / dist);
-    float radius = 0.004 * dist + 0.01;
-    float lit = pointShadowTest(which, vec4(lookup, ref));
+    vec3 ndc = clip.xyz / clip.w;
 
-    lit += pointShadowTest(which, vec4(lookup + side * radius, ref));
-    lit += pointShadowTest(which, vec4(lookup - side * radius, ref));
-    lit += pointShadowTest(which, vec4(lookup + up * radius, ref));
-    lit += pointShadowTest(which, vec4(lookup - up * radius, ref));
+    if (any(greaterThan(abs(ndc.xy), vec2(1.0))) || ndc.z >= 1.0) {
+        return 1.0;
+    }
 
-    return lit * 0.2;
+    vec2 size = vec2(rect.z, rect.z * ATLAS_ASPECT);
+    vec2 texel = 1.0 / vec2(textureSize(uLocalShadow, 0));
+    vec2 low = rect.xy + texel * 1.5;
+    vec2 high = rect.xy + size - texel * 1.5;
+    vec2 uv = rect.xy + (ndc.xy * 0.5 + 0.5) * size;
+    float depth = ndc.z * 0.5 + 0.5 - 0.00015;
+    float lit = 0.0;
+
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            lit += texture(uLocalShadow, vec3(clamp(uv + vec2(x, y) * texel, low, high), depth));
+        }
+    }
+    return lit / 9.0;
+}
+
+int pointFace(vec3 v) {
+    vec3 a = abs(v);
+
+    if (a.x >= a.y && a.x >= a.z) {
+        return v.x > 0.0 ? 0 : 1;
+    }
+    if (a.y >= a.z) {
+        return v.y > 0.0 ? 2 : 3;
+    }
+    return v.z > 0.0 ? 4 : 5;
+}
+
+int clusterIndex() {
+    float depth = max(-(uView * vec4(vWorldPos, 1.0)).z, 0.0001);
+    int x = clamp(int(gl_FragCoord.x * uClusterParams.x), 0, 15);
+    int y = clamp(int(gl_FragCoord.y * uClusterParams.y), 0, 8);
+    int z = clamp(int(log(depth) * uClusterParams.z - uClusterParams.w), 0, 23);
+
+    return (z * 9 + y) * 16 + x;
+}
+
+uvec2 cluster() {
+    int index = clusterIndex() * 4;
+    return uvec2(texelFetch(uClusters, index).r, texelFetch(uClusters, index + 1).r);
+}
+
+void applyDecals(inout vec3 albedo, inout vec3 N, inout float metallic, inout float roughness, vec3 geometric) {
+    int index = clusterIndex() * 4;
+    uint first = texelFetch(uClusters, index + 2).r;
+    uint count = texelFetch(uClusters, index + 3).r;
+    vec3 dx = dFdx(vWorldPos);
+    vec3 dy = dFdy(vWorldPos);
+    vec4 p = vec4(vWorldPos, 1.0);
+
+    for (uint i = 0u; i < count; i++) {
+        int at = uDecalBase + int(texelFetch(uClusters, int(first + i)).r) * 5;
+        vec4 r0 = texelFetch(uLights, at);
+        vec4 r1 = texelFetch(uLights, at + 1);
+        vec4 r2 = texelFetch(uLights, at + 2);
+        vec3 local = vec3(dot(r0, p), dot(r1, p), dot(r2, p));
+
+        if (any(greaterThan(abs(local), vec3(0.5)))) {
+            continue;
+        }
+
+        vec3 up = normalize(r1.xyz);
+        float facing = smoothstep(0.2, 0.5, dot(geometric, up));
+        float edge = 1.0 - smoothstep(0.3, 0.5, abs(local.y));
+
+        if (facing * edge <= 0.0) {
+            continue;
+        }
+
+        vec4 tint = texelFetch(uLights, at + 3);
+        vec4 info = texelFetch(uLights, at + 4);
+        vec2 uv = vec2(local.x + 0.5, 0.5 - local.z);
+        vec2 gx = vec2(dot(r0.xyz, dx), -dot(r2.xyz, dx));
+        vec2 gy = vec2(dot(r0.xyz, dy), -dot(r2.xyz, dy));
+
+        vec4 decal = textureGrad(uDecalMaps, vec3(uv, info.x), gx, gy);
+        float amount = decal.a * tint.a * facing * edge;
+
+        if (amount <= 0.002) {
+            continue;
+        }
+
+        albedo = mix(albedo, decal.rgb * tint.rgb, amount);
+        metallic *= 1.0 - amount;
+
+        if (info.z >= 0.0) {
+            roughness = mix(roughness, info.z, amount);
+        }
+
+        if (info.y >= 0.0) {
+            vec3 n = textureGrad(uDecalNormals, vec3(uv, info.y), gx, gy).xyz * 2.0 - 1.0;
+            vec3 bent = normalize(normalize(r0.xyz) * n.x - normalize(r2.xyz) * n.y + N * n.z);
+            N = normalize(mix(N, bent, amount));
+        }
+    }
+}
+
+vec3 localLights(vec3 N, vec3 geometric, vec3 V, vec3 diffuse, vec3 F0, float roughness, vec3 scatter) {
+    uvec2 range = cluster();
+    vec3 sum = vec3(0.0);
+
+    for (uint i = 0u; i < range.y; i++) {
+        int index = int(texelFetch(uClusters, int(range.x + i)).r) * 4;
+        vec4 a = texelFetch(uLights, index);
+        vec4 b = texelFetch(uLights, index + 1);
+        vec4 c = texelFetch(uLights, index + 2);
+        vec4 d = texelFetch(uLights, index + 3);
+
+        vec3 toLight = a.xyz - vWorldPos;
+        float dist = max(length(toLight), 0.0001);
+
+        if (dist >= a.w) {
+            continue;
+        }
+
+        vec3 L = toLight / dist;
+        float fade = clamp(1.0 - pow(dist / a.w, 4.0), 0.0, 1.0);
+        float attenuation = fade * fade / (dist * dist + 1.0);
+
+        if (b.w > 0.5) {
+            float cone = dot(-L, c.xyz);
+            attenuation *= smoothstep(c.w, d.x, cone);
+        }
+
+        if (attenuation <= 0.00001 || dot(N, L) <= 0.0) {
+            continue;
+        }
+
+        float shadow = 1.0;
+
+        if (d.y >= 0.0) {
+            int entry = int(d.y) + (b.w > 0.5 ? 0 : pointFace(-toLight));
+            shadow = localShadow(entry, geometric, L, dist);
+        }
+
+        sum += shade(N, V, L, diffuse, F0, roughness, scatter) * b.rgb * attenuation * shadow;
+    }
+    return sum;
+}
+
+vec3 volumeIrradiance(vec3 N, vec3 position) {
+    vec3 grid = clamp((position + N * uVolumeStep * 0.35 - uVolumeMin) / uVolumeStep, vec3(0.0), uVolumeCount - 1.0);
+    vec3 size = vec3(textureSize(uVolume, 0));
+    vec3 base = (grid + 0.5) / size;
+    float block = uVolumeCount.x / size.x;
+
+    vec3 e0 = texture(uVolume, base).rgb;
+    vec3 ex = texture(uVolume, base + vec3(block, 0.0, 0.0)).rgb;
+    vec3 ey = texture(uVolume, base + vec3(block * 2.0, 0.0, 0.0)).rgb;
+    vec3 ez = texture(uVolume, base + vec3(block * 3.0, 0.0, 0.0)).rgb;
+
+    return max(e0 + ex * N.x + ey * N.y + ez * N.z, vec3(0.0));
 }
 
 vec3 multiScatter(vec3 F0, vec2 ab) {
@@ -340,6 +490,11 @@ void main() {
 
     float metallic = uMetallic * surface.orm.b;
     float mapOcclusion = surface.orm.r;
+    float surfaceRoughness = uRoughness * surface.orm.g;
+
+    if (uDecals == 1) {
+        applyDecals(albedo, N, metallic, surfaceRoughness, geometric);
+    }
 
     vec3 V = normalize(uViewPos - vWorldPos);
     vec3 L = normalize(uLightDir);
@@ -348,7 +503,7 @@ void main() {
     vec3 dNdx = dFdx(N);
     vec3 dNdy = dFdy(N);
     float variance = 0.25 * (dot(dNdx, dNdx) + dot(dNdy, dNdy));
-    float roughness = clamp(uRoughness * surface.orm.g + min(2.0 * variance, 0.18), 0.045, 1.0);
+    float roughness = clamp(surfaceRoughness + min(2.0 * variance, 0.18), 0.045, 1.0);
 
     float ndotv = max(dot(N, V), 0.0001);
     float transmission = float(uRefract);
@@ -375,19 +530,7 @@ void main() {
 
     vec3 direct = shade(N, V, Lsun, diffuse, F0, roughness, scatter * normalisation) * uLightColor * sun;
 
-    for (int i = 0; i < uPointCount && i < MAX_POINT_LIGHTS; i++) {
-        vec3 toLight = uPointPos[i] - vWorldPos;
-        float dist = max(length(toLight), 0.0001);
-        float cutoff = clamp(1.0 - pow(dist / max(uPointRange[i], 0.001), 4.0), 0.0, 1.0);
-        float attenuation = cutoff * cutoff / (dist * dist + 1.0);
-
-        if (attenuation > 0.0001) {
-            vec3 Lp = toLight / dist;
-            float blocked = i < uPointShadowCount && dot(N, Lp) > 0.0 ? pointShadow(i, geometric, Lp) : 1.0;
-
-            direct += shade(N, V, Lp, diffuse, F0, roughness, scatter) * uPointColor[i] * attenuation * blocked;
-        }
-    }
+    direct += localLights(N, geometric, V, diffuse, F0, roughness, scatter);
 
     vec3 Fa = fresnelRoughness(ndotv, F0, roughness);
 
@@ -398,7 +541,7 @@ void main() {
     vec3 reflection = textureLod(uPrefilter, probeDirection(R), roughness * (2.0 - roughness) * uPrefilterMaxLod).rgb
                     * uReflection * horizon * horizon;
 
-    vec3 ambient = (vec3(1.0) - Fa) * diffuse * texture(uIrradiance, N).rgb * occlusion
+    vec3 ambient = (vec3(1.0) - Fa) * diffuse * volumeIrradiance(N, vWorldPos) * occlusion
                  + reflection * (F0 * ab.x + ab.y) * scatter * specOcclusion;
 
     vec3 color = ambient + direct + uEmissive * surface.glow;
@@ -407,7 +550,7 @@ void main() {
         float ccRough = clamp(uClearcoatRoughness, 0.03, 1.0);
         vec3 ccDirect = shade(N, V, Lsun, vec3(0.0), vec3(0.04), ccRough, vec3(1.0)) * uLightColor * sun;
         vec3 ccReflection = textureLod(uPrefilter, probeDirection(R), ccRough * uPrefilterMaxLod).rgb * uReflection;
-        float ccFresnel = 0.04 + 0.96 * pow(1.0 - ndotv, 5.0);
+        float ccFresnel = 0.04 + 0.96 * pow(clamp(1.0 - ndotv, 0.0, 1.0), 5.0);
 
         color = color * (1.0 - ccFresnel * uClearcoat) + (ccDirect + ccReflection * ccFresnel) * uClearcoat;
     }
@@ -433,6 +576,10 @@ void main() {
 
     if (any(isnan(color)) || any(isinf(color))) {
         color = vec3(0.0);
+    }
+
+    if (uCapture == 1) {
+        alpha = gl_FrontFacing ? 1.0 : 0.0;
     }
 
     FragColor = vec4(color, alpha);

@@ -6,6 +6,8 @@ uniform sampler2D uBloom;
 uniform float uExposure;
 uniform float uBloomStrength;
 uniform float uFrame;
+uniform float uSharpen;
+uniform vec2  uTexel;
 
 out vec4 FragColor;
 
@@ -17,12 +19,30 @@ float noise(vec2 p) {
     return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
 }
 
-void main() {
-    vec3 color = texture(uScene, vUV).rgb;
+vec3 clean(vec3 c) {
+    return (any(isnan(c)) || any(isinf(c))) ? vec3(0.0) : max(c, vec3(0.0));
+}
 
-    if (any(isnan(color)) || any(isinf(color))) {
-        color = vec3(0.0);
+vec3 sharpened() {
+    vec3 centre = clean(texture(uScene, vUV).rgb);
+
+    if (uSharpen <= 0.0) {
+        return centre;
     }
+
+    vec3 around = clean(texture(uScene, vUV + vec2(uTexel.x, 0.0)).rgb)
+                + clean(texture(uScene, vUV - vec2(uTexel.x, 0.0)).rgb)
+                + clean(texture(uScene, vUV + vec2(0.0, uTexel.y)).rgb)
+                + clean(texture(uScene, vUV - vec2(0.0, uTexel.y)).rgb);
+
+    vec3 tamedCentre = centre / (1.0 + centre);
+    vec3 tamedAround = around * 0.25 / (1.0 + around * 0.25);
+    vec3 tamed = clamp(tamedCentre + (tamedCentre - tamedAround) * uSharpen, vec3(0.0), vec3(0.999));
+    return tamed / (1.0 - tamed);
+}
+
+void main() {
+    vec3 color = sharpened();
 
     color += texture(uBloom, vUV).rgb * uBloomStrength;
     color = pow(tonemap(max(color, 0.0) * uExposure), vec3(1.0 / 2.2));

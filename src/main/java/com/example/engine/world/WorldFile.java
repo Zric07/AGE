@@ -7,11 +7,14 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Random;
 
 import com.example.engine.math.Vertex;
 import com.example.engine.mesh.Mesh;
 import com.example.engine.model.Actor;
 import com.example.engine.model.Model;
+import com.example.engine.scene.Decal;
+import com.example.engine.scene.Light;
 import com.example.engine.scene.Material;
 import com.example.engine.scene.Node;
 import com.example.engine.scene.Scene;
@@ -24,6 +27,7 @@ public class WorldFile {
     private Node current;
     private Material lastMaterial;
     private Actor actor;
+    private Decal decal;
     private Vertex start = new Vertex(0.0f, 0.0f, 3.0f);
     private int line;
 
@@ -37,6 +41,7 @@ public class WorldFile {
         this.current = null;
         this.lastMaterial = null;
         this.actor = null;
+        this.decal = null;
         this.start = new Vertex(0.0f, 0.0f, 3.0f);
 
         meshes.clear();
@@ -78,6 +83,11 @@ public class WorldFile {
             case "sun": sun(word, false); break;
             case "moon": sun(word, true); break;
             case "fog": fog(word); break;
+            case "volumetric": world.scene.volumetric = number(word, 1); break;
+            case "view": world.scene.view = number(word, 1); break;
+            case "dof": dof(word); break;
+            case "decal": decal(word); break;
+            case "decalnormal": decalNormal(word); break;
             case "probe": probe(word); break;
             case "player": start = vertex(word, 1); break;
             case "cascades": world.scene.cascades = (int) number(word, 1); break;
@@ -97,6 +107,7 @@ public class WorldFile {
             case "material": material(word); break;
             case "mesh": mesh(word); break;
             case "object": object(word); break;
+            case "scatter": scatter(word); break;
             case "model": model(word); break;
             case "play": play(word); break;
             case "rotate": rotate(word); break;
@@ -104,6 +115,7 @@ public class WorldFile {
             case "collider": collider(word); break;
             case "zone": zone(word); break;
             case "light": light(word); break;
+            case "spot": spot(word); break;
             case "particles": particles(word); break;
             case "item": item(word); break;
             case "spawn": world.addSpawn(vertex(word, 1)); break;
@@ -222,6 +234,67 @@ public class WorldFile {
         if (word.length > 6) {
             current.name(word[6]);
         }
+    }
+
+    private void dof(String[] word) {
+        need(word, 2);
+        world.scene.dof = number(word, 1);
+        world.scene.focus = word.length > 2 ? number(word, 2) : 0.0f;
+    }
+
+    private void decal(String[] word) {
+        need(word, 8);
+        decal = world.scene.addDecal(word[1]);
+        decal.position(number(word, 2), number(word, 3), number(word, 4));
+        decal.size(number(word, 5), number(word, 6), number(word, 7));
+
+        if (word.length > 10) {
+            decal.rotation(number(word, 8), number(word, 9), number(word, 10));
+        }
+        if (word.length > 11) {
+            decal.opacity(number(word, 11));
+        }
+        if (word.length > 12) {
+            decal.roughness(number(word, 12));
+        }
+    }
+
+    private void decalNormal(String[] word) {
+        need(word, 2);
+
+        if (decal == null) {
+            throw fail("kein decal davor");
+        }
+        decal.normal(word[1]);
+    }
+
+    private void scatter(String[] word) {
+        need(word, 8);
+
+        Mesh mesh = meshes.get(word[1]);
+        Material material = materials.get(word[2]);
+
+        if (mesh == null) throw fail("Form '" + word[1] + "' gibt es nicht");
+        if (material == null) throw fail("Material '" + word[2] + "' gibt es nicht");
+
+        int count = count(word, 3);
+        float x1 = number(word, 4), z1 = number(word, 5), x2 = number(word, 6), z2 = number(word, 7);
+        float y = word.length > 8 ? number(word, 8) : 0.0f;
+        float small = word.length > 10 ? number(word, 9) : 1.0f;
+        float big = word.length > 10 ? number(word, 10) : small;
+        Random random = new Random(line * 7919L + count);
+
+        for (int i = 0; i < count; i++) {
+            float x = x1 + (x2 - x1) * random.nextFloat();
+            float z = z1 + (z2 - z1) * random.nextFloat();
+            float size = small + (big - small) * random.nextFloat();
+
+            world.scene.add(mesh, material).position(x, y, z)
+                    .rotation(0.0f, random.nextFloat() * 360.0f, 0.0f).scale(size);
+        }
+
+        current = null;
+        actor = null;
     }
 
     private void item(String[] word) {
@@ -346,8 +419,23 @@ public class WorldFile {
 
     private void light(String[] word) {
         need(word, 8);
-        world.scene.addLight(number(word, 1), number(word, 2), number(word, 3),
+        Light light = world.scene.addLight(number(word, 1), number(word, 2), number(word, 3),
                 number(word, 4), number(word, 5), number(word, 6), number(word, 7));
+
+        if (word.length > 8 && word[8].equals("schattenlos")) {
+            light.shadows(false);
+        }
+    }
+
+    private void spot(String[] word) {
+        need(word, 12);
+        Light light = world.scene.addSpot(number(word, 1), number(word, 2), number(word, 3),
+                number(word, 4), number(word, 5), number(word, 6),
+                number(word, 7), number(word, 8), number(word, 9), number(word, 10), number(word, 11));
+
+        if (word.length > 12 && word[12].equals("schattenlos")) {
+            light.shadows(false);
+        }
     }
 
     private void particles(String[] word) {

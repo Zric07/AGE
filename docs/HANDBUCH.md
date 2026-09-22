@@ -243,11 +243,30 @@ scene.moon(-0.3f, -0.6f, -0.7f, 0.3f);    // oder Nacht: kuehles Licht, Sterne
 scene.fog = 0.02f;                        // etwas Nebel fuer Tiefe
 scene.sky(new Vertex(0.6f, 0.7f, 0.85f), new Vertex(0.25f, 0.45f, 0.75f),
           new Vertex(0.35f, 0.33f, 0.30f));
-scene.addLight(0, 2.5f, 0, 3.0f, 2.4f, 1.6f, 8.0f);   // Ort, Farbe, Reichweite
+scene.addLight(0, 2.5f, 0, 25, 13, 5.5f, 9);        // Lampe: Ort, Farbe (hell), Reichweite
 ```
 
-Nach Aenderungen an Licht oder Waenden waehrend des Spiels `bake()`
-aufrufen, in `start()` ist das nicht noetig.
+**Taschenlampe (Lichtkegel):**
+
+```java
+Light lampe = scene.addSpot(0, 0, 0,  0, 0, -1,  14, 13, 11,  18, 24);
+                                // Ort, Richtung, Farbe, Reichweite, Oeffnungswinkel
+lampe.softness = 0.45f;         // weicher Rand
+```
+
+In `update`:
+
+```java
+lampe.aim(camera.position.add(camera.right().mul(0.2f)), camera.forward());
+if (pressed(Key.F)) {
+    lampe.enabled = !lampe.enabled;
+}
+```
+
+Lampen kann man beliebig viele aufstellen; Einzelheiten in Kapitel 23.
+Bewegt man Lampen oder Taschenlampen, braucht man nichts neu zu backen.
+Nach grossen Aenderungen an Waenden `bake()` aufrufen, damit das
+indirekte Licht stimmt - in `start()` ist das nicht noetig.
 
 ### Spieler
 
@@ -534,7 +553,7 @@ Teile, die man braucht; der Rest bleibt weg.
 |----------|-----------|---------|
 | Sammeln / Erkunden | Welt, Spieler, Gegenstaende, Einblendung | `game.collector` |
 | Wellen-Kampf | Welt, Spieler, Gegner, Leben, `clicked()`, Menues mit Pause | `game.arena` |
-| Horror / Verstecken | Welt bei Nacht, Gegner mit `think`, Herzschlag ueber `audio`, Punktlichter | `game.night` |
+| Horror / Verstecken | Welt bei Nacht mit Nebel, Taschenlampe (`addSpot`), Gegner mit `think`, Herzschlag ueber `audio` | `game.night` |
 | Parkour / Hindernislauf | Welt, Spieler, Bereiche (`zone`) fuer Ziel und Fallen, Zeit | Rezept "Bereiche" |
 | Raetsel / Escape-Room | Gegenstaende mit `onUse`, `inventory.has`, Bereiche als Tueren | Rezepte "Gegenstaende", "Bereiche" |
 | Mehrspieler im LAN | `Multiplayer.host` + `search`, Raumleiter entscheidet | `game.night` |
@@ -613,6 +632,20 @@ Fertige Formen: `Mesh.plane(teilung, groesse)`, `cube()`,
 `roundedCube(groesse, radius, teilung)`, `sphere(ringe, segmente)`,
 `capsule(laenge, radius, segmente, ringe)`,
 `loadObj("/models/kristall.obj")`.
+
+**Viele gleiche Dinge: Form und Material teilen.** Dinge mit derselben
+Form *und* demselben Material zeichnet die Engine in einem einzigen
+Aufruf (Kapitel 24). Deshalb die Form einmal bauen und wiederverwenden,
+nicht fuer jedes Ding neu:
+
+```java
+Mesh stein = Mesh.sphere(12, 16);
+Material grau = Material.matt(0.4f, 0.4f, 0.42f);
+
+for (int i = 0; i < 2000; i++) {
+    scene.add(stein, grau).position(x[i], 0.1f, z[i]).scale(0.3f);   // ein Aufruf fuer alle
+}
+```
 
 **Materialien aus Werten.** Ohne Texturen besteht ein Material aus
 Werten:
@@ -733,7 +766,10 @@ player    x y z
 spawn     x y z                      Startpunkt, bis zu vier je Karte
 gravity   wert
 cascades  1..3                       Stufen der Sonnenschatten
-shadows   0..3                       Punktlichter mit Schatten
+shadows   0..4                       wie viele Lampen Schatten werfen (die naechsten)
+volumetric <wert>                    Lichtstrahlen im Nebel, 0 = aus (braucht fog)
+view      <meter>                    Sichtweite, Standard 100 (grosse Welten: 300 bis 1000)
+dof       <staerke 0..1> [fokus]     Tiefenunschaerfe; ohne Fokus stellt sie selbst scharf
 reflection <wert>                    Staerke der Spiegelung
 exposure  <wert>                     Belichtung
 bloom     <wert>                     Staerke des Ueberstrahlens
@@ -755,12 +791,18 @@ mesh      <name> obj <pfad>
 model     <pfad.glb> <x y z> [name]  glTF-Modell (Kapitel 13); rotate/scale/play/collider wirken darauf
 play      <animation> [einmal]       Animation des letzten model abspielen
 object    <form> <material> <x y z> [name]
+scatter   <form> <material> <anzahl> <x1 z1> <x2 z2> [hoehe] [groesse_min groesse_max]
+                                     viele Dinge zufaellig im Rechteck, gedreht; jedes Laden gleich
 rotate    <x y z>                    auf das zuletzt genannte object
 scale     <wert> oder <x y z>        auf das zuletzt genannte object
 collider  box <hx hy hz> [versatz]   oder   sphere <radius> [versatz]   oder   auto (nach model)
 item      <name> [trefferradius] [reichweite]
 zone      <name> <x y z> <hx hy hz>
-light     <x y z> <r g b> <reichweite>    Laterne in 3 m Hoehe: etwa 25 13 5.5
+decal     <bild> <x y z> <breite tiefe laenge> [drehung x y z] [deckkraft] [rauheit]   Aufkleber
+                                     Boden: Drehung 0 0 0; Wand nach +z: 90 0 0, nach +x: 90 90 0
+decalnormal <bild>                   Normalenbild fuer den letzten decal
+light     <x y z> <r g b> <reichweite> [schattenlos]      Laterne: etwa 25 13 5.5
+spot      <x y z> <richtung x y z> <r g b> <reichweite> <winkel> [schattenlos]
 particles <x y z> <richtung x y z> <streuung> <r g b> <groesse> [dauer] [rate]
 ```
 
@@ -770,6 +812,14 @@ Ein Material mit Texturen in der Weltdatei:
 material  boden   1 1 1   0.0 1.0
 texture   holzboden
 triplanar 2.0
+```
+
+Viele Steine, Buesche oder Pilze auf einmal:
+
+```
+mesh      stein  sphere 12 16
+material  fels   0.40 0.40 0.42   0.0   0.85
+scatter   stein fels 3000   -150 -150   150 150   0.1   0.2 0.7
 ```
 
 Ein unbekanntes Schluesselwort bricht mit "Weltdatei Zeile n: ..." ab.
@@ -905,6 +955,7 @@ Renderer.
 | Leertaste    | springen                            |
 | Leertaste    | als Zuschauer: naechste Kamera      |
 | Esc          | Pause (nur waehrend der Jagd)       |
+| F            | Taschenlampe an/aus (waehrend der Jagd) |
 | F3           | Zeiten je Durchgang auf die Konsole |
 
 ---
@@ -1512,12 +1563,152 @@ Drehen aendert keinen Schatten.
 Laternenkugel), wirft dieses Ding keinen Schatten fuer seine eigene
 Lampe - sonst bliebe das Licht darin gefangen.
 
-**Schatten der Lampen.** Die bis zu drei naechsten Lampen (`shadows`)
-werfen Schatten in Wuerfelkarten. Jedes Bild wird eine davon
-erneuert, so folgen die Schatten bewegten Figuren. Genutzt werden
-immer die vier Lampen, die der Kamera am naechsten sind. Jede Lampe
-behaelt ihre Karte, auch wenn sich die Reihenfolge beim Gehen aendert -
-so wird nichts unnoetig neu gezeichnet.
+### Kantenglaettung (TAA)
+
+Treppen an Kanten, flimmernde Zaeune und funkelnde Glanzpunkte
+verschwinden, ohne dass jedes Pixel mehrfach gerechnet wird: Die
+Kamera wird jedes Bild um einen Bruchteil eines Pixels verschoben
+(acht Stellungen), und das neue Bild wird mit den vorigen verrechnet.
+Damit nichts nachzieht, wird das alte Bild dorthin geschoben, wo die
+Dinge jetzt sind - aus Tiefe und Kamera, und fuer bewegte Dinge aus
+ihrer eigenen Bewegung. Was nicht mehr passt (etwas taucht hinter einer
+Wand auf), wird an die Farben der Nachbarpixel angeglichen. Springt die
+Kamera um mehr als 3 m, beginnt die Glaettung neu.
+
+TAA ist Standard. Es ersetzt das alte vierfache MSAA und ist schneller,
+weil nur ein Bild statt vier Proben je Pixel gespeichert wird. Wer lieber
+MSAA will (etwa fuer Pixelkunst):
+
+```java
+renderer.temporalAntialiasing(false);   // 4-faches MSAA wie frueher
+```
+
+### Tiefenunschaerfe
+
+Wie bei einer Kamera: scharf ist nur, was in der Fokusentfernung
+liegt; davor und dahinter wird es weich, mit runder Blende. Vorn
+Unscharfes legt sich weich ueber scharfe Kanten dahinter, wie im Film.
+Ohne feste Entfernung stellt die Engine selbst auf das scharf, was in
+der Bildmitte am naechsten ist, und gleitet dabei weich nach - wie ein
+Auge.
+
+```java
+scene.dof = 0.6f;      // Staerke 0..1, 0 = aus (Standard)
+scene.focus = 4.0f;    // Meter; 0 = selbst scharfstellen
+```
+
+Weltdatei: `dof 0.6` oder `dof 0.6 4.0`. Gut fuer Zwischenszenen,
+Menues im Hintergrund, Fotomodus. Gerechnet wird in halber Aufloesung
+mit 22 Proben je Pixel, also guenstig; ohne `dof` kostet es nichts.
+
+### Aufkleber (Decals)
+
+Ein Aufkleber legt ein Bild auf alles, was in seinem Kasten liegt: Schmutz
+auf den Boden, Einschlaege und Risse in die Wand, Pfuetzen, Strassen-
+markierungen, Blut, Plakate. Er ersetzt dort die Farbe, auf Wunsch
+auch die Normalen (echte Vertiefungen im Licht) und die Rauheit (nass
+glaenzend). Weil er vor der Beleuchtung wirkt, werfen Lampen und Sonne
+auf ihn Licht und Schatten wie auf alles andere.
+
+```java
+scene.addDecal("/textures/decals/schmutz.png")
+     .position(2, 0, 3).size(2.0f, 0.4f, 2.0f).rotation(0, 30, 0);   // Boden
+
+scene.addDecal("/textures/decals/pfuetze.png")
+     .position(0, 0, 1).size(2.4f, 0.4f, 1.6f).roughness(0.05f);     // nass
+
+scene.addDecal("/textures/decals/einschlag.png")
+     .normal("/textures/decals/einschlag_normal.png")
+     .onWall(1.0f, 1.5f, -3.85f, 0).size(0.8f, 0.4f, 0.8f);          // Wand
+```
+
+* `size(breite, tiefe, laenge)`: Breite und Laenge sind das Bild, die
+  Tiefe ist, wie weit er in die Flaeche hinein und aus ihr heraus
+  wirkt. Ohne Drehung zeigt er nach unten auf den Boden, das Bild liegt
+  lesbar von Sueden (+z) her.
+* `onWall(x, y, z, richtung)`: fuer Waende; `richtung` ist, wohin die
+  Wand schaut (0 = +z, 90 = +x, 180 = -z, 270 = -x).
+* `opacity(...)`, `color(r, g, b)`, `roughness(...)`; `enabled = false`
+  blendet ihn aus, `scene.removeDecal(d)` entfernt ihn.
+* Flaechen, die quer zum Aufkleber stehen, bekommen nichts ab; so malt
+  eine Bodenpfuetze nicht die Beine einer Figur an. Figuren mit Skelett
+  und Durchsichtiges nehmen nie Aufkleber an, ein Material mit
+  `decals = false` auch nicht.
+* Bilder: PNG mit Deckkraft, beliebige Groesse (werden auf 512 x 512
+  gebracht). Fertig liegen unter `textures/decals/`: `schmutz`,
+  `pfuetze`, `einschlag` (+ `_normal`) und `pfeil`.
+* Bis zu 128 Aufkleber sind gleichzeitig sichtbar, 16 je Zelle. Sie
+  stehen im selben Zellgitter wie die Lampen, also rechnet jedes Pixel
+  nur die, die es wirklich trifft.
+
+### Lampen
+
+Es gibt zwei Arten:
+
+| Art | anlegen | Beispiel |
+|-----|---------|----------|
+| Punktlicht | `scene.addLight(x, y, z, r, g, b, reichweite)` | Laterne, Gluehbirne, Feuer |
+| Kegel (Spot) | `scene.addSpot(x, y, z, dx, dy, dz, r, g, b, reichweite, winkel)` | Taschenlampe, Scheinwerfer, Deckenstrahler |
+
+Jede Lampe (`Light`) hat:
+
+| Feld | macht |
+|------|-------|
+| `color`, `intensity` | Farbe und Staerke; die Farbe darf ueber 1 gehen (Laterne etwa 25 13 5.5) |
+| `range` | Reichweite in Metern, danach ist sie aus |
+| `enabled` | an/aus, kostet ausgeschaltet nichts |
+| `shadows` | wirft sie Schatten? (Standard ja) |
+| `volumetric` | sieht man sie im Nebel? (Standard ja) |
+| `angle`, `softness`, `direction` | nur Kegel: halber Oeffnungswinkel, weicher Rand (0..1), Richtung |
+| `aim(von, richtung)` | Kegel ausrichten, z. B. jedes Bild an die Kamera |
+
+**Beliebig viele Lampen.** Das Bild wird in 16 x 9 x 24 kleine Zellen
+geteilt (Cluster). Jede Zelle kennt nur die Lampen, die sie wirklich
+erreichen - Kegel werden dabei genau als Kegel geprueft. Ein Pixel
+rechnet also nur mit den Lampen in seiner Naehe, egal wie viele es in
+der Welt gibt. Bis zu 256 Lampen sind gleichzeitig sichtbar, bis zu
+32 wirken auf dieselbe Stelle. 40 kleine Lampen in einer Strasse
+kosten kaum mehr als vier.
+
+**Schatten der Lampen** liegen in einem gemeinsamen Schattenatlas
+(4096 x 2048): Platz fuer vier Punktlichter (je sechs Seiten, 512er)
+und zwei Kegel (1024er, schaerfer). Schatten bekommen die Lampen, die
+der Kamera am naechsten und sichtbar sind; wie viele Punktlichter,
+bestimmt `scene.pointShadows` bzw. `shadows` in der Weltdatei (0 bis 4).
+Kegel wie die Taschenlampe werden jedes Bild neu gezeichnet, damit ihr
+Schatten sofort mitgeht. Von den Punktlichtern wird je Bild eines
+erneuert, ein neues oder bewegtes sofort. Jede Lampe behaelt ihren
+Platz im Atlas, solange sie gebraucht wird.
+
+**Lichtstrahlen im Nebel.** Mit `fog` groesser 0 streut die Luft das
+Licht: Lampen bekommen einen Hof, eine Taschenlampe einen sichtbaren
+Strahl, und Mond oder Sonne fallen in Strahlen durch Luecken - mit
+richtigen Schatten, denn fuer jeden Schritt durch die Luft wird in den
+Schattenkarten nachgesehen. Berechnet wird in halber Aufloesung mit 24
+Schritten je Pixel und danach kantenerhaltend geglaettet.
+
+```java
+scene.fog = 0.03f;          // Dichte der Luft
+scene.volumetric = 0.3f;    // wie deutlich die Strahlen sind, 0 = aus
+light.volumetric = false;   // diese Lampe ohne Strahlen
+```
+
+### Indirektes Licht
+
+Licht prallt ab: eine rote Wand faerbt den Boden davor rot, ein
+Zimmer mit einer Lampe ist auch in den Ecken nicht ganz schwarz. Dafuer
+stellt die Engine beim Backen ein Gitter aus Lichtproben auf (etwa alle
+2,5 m, bis 12 x 4 x 12 = 576 Proben) - innerhalb von `probebox`, sonst
+um alle Dinge herum. Jede Probe fotografiert ihre Umgebung und merkt
+sich, aus welcher Richtung wie viel Licht kommt. Das geschieht zweimal,
+so ist auch das Licht der zweiten Reflexion dabei. Proben, die in einer
+Wand stecken, werden erkannt und durch ihre Nachbarn ersetzt; so
+leuchtet nichts durch Waende.
+
+Jedes Pixel liest das Gitter weich ueberblendet aus (keine Spruenge
+zwischen Proben). Gebacken wird in `bake()` - also beim Laden einer
+Welt. Bewegte Lampen und Figuren aendern das indirekte Licht nicht, nur
+das direkte.
 
 **Spiegelung.** Sie kommt aus den Sonden (`probe`, hoechstens 4; ohne
 Angabe eine bei 0 1 0). Jedes Ding nimmt die naechste Sonde. Mit
@@ -1576,35 +1767,104 @@ gibt es keine dunklen Saeume um Figuren vor dem Himmel.
 
 ## 24. Bilddurchgaenge in einem Frame
 
+### Grosse Welten: nur zeichnen, was man sieht
+
+Bevor die Grafikkarte etwas tut, sortiert der Prozessor aus. Das
+geschieht von selbst, man muss nichts einschalten.
+
+**Zellen.** Die Welt ist von oben in ein Gitter geteilt (Zellen von
+mindestens 16 m, hoechstens 64 x 64). Jede Zelle kennt den Kasten um
+ihre Dinge. Liegt eine Zelle ausserhalb des Blickfelds, einer
+Schattenstufe oder einer Lampenreichweite, werden ihre Dinge gar nicht
+erst einzeln geprueft. Nur Dinge, die sich bewegt haben, wechseln ihre
+Zelle; der Rest bleibt liegen.
+
+**Zu klein.** Was kleiner als ein halbes Pixel wuerde, faellt weg.
+Schattenwerfer, die kleiner als ein Schattenpixel sind, ebenso.
+
+**Verdeckung.** Die grossen Dinge im Bild (Haeuser, Waende, Boden)
+werden auf dem Prozessor grob in ein kleines Tiefenbild (256 Pixel
+breit) gezeichnet, zusammen hoechstens 6000 Dreiecke. Jeder Werfer
+wird dabei um ein Pixel geschrumpft, so verdeckt er nie mehr als in
+Wirklichkeit. Dann wird der Kasten jedes Dings dagegen geprueft: liegt
+er ganz hinter der Wand, wird es nicht gezeichnet. Lampen hinter
+Haeusern fallen genauso heraus - samt Schatten. Das Bild bleibt dabei
+Pixel fuer Pixel gleich (getestet). Bei weniger als 64 Dingen im
+Blickfeld lohnt sich das nicht und wird uebersprungen.
+
+**Detailstufen (LOD).** Jede Form bekommt beim Laden bis zu vier
+einfachere Fassungen, jede etwa halb so viele Dreiecke wie die davor.
+Vereinfacht wird wie in grossen Engines: Punkte verschmelzen dort, wo
+es die Form am wenigsten aendert; Raender und Nahtstellen der Texturen
+bleiben. Jede Stufe weiss, wie weit sie hoechstens von der echten Form
+abweicht. Gezeichnet wird die einfachste Stufe, deren Abweichung auf
+dem Bildschirm unter einem Pixel bleibt - man sieht also keinen
+Unterschied, und es gibt kein Umspringen. Kleine Formen (unter 96
+Dreiecken) bleiben wie sie sind.
+
+**Buendeln (Instancing).** Alle sichtbaren Dinge mit gleicher Form,
+gleicher Stufe und gleichem Material gehen in *einem* Aufruf an die
+Grafikkarte; ihre Lagen stehen in einem Puffer. 2000 Steine kosten so
+einen Aufruf statt 2000. Figuren mit Skelett werden einzeln gezeichnet.
+
+```java
+renderer.detail(1.0f);             // erlaubter Fehler in Pixeln; 0 = immer volle Form
+renderer.occlusionCulling(true);   // Verdeckung an (Standard)
+scene.view = 400.0f;               // Sichtweite in Metern (Weltdatei: view)
+```
+
+Gemessen mit 7500 Dingen (Stadt mit 288 Haeusern, 1500 Baeume, 5000
+Steine), Blick die Strasse entlang: 198 000 statt 2,9 Millionen
+Dreiecke, 1776 Dinge verdeckt, 69 Aufrufe fuer das ganze Bild samt
+Schatten. Die Sichtpruefung kostet den Prozessor etwa 2 ms je Bild.
+
+### Die Durchgaenge
+
+0. Sichtpruefung auf dem Prozessor: Zellen, Blickfeld, zu klein,
+   Verdeckung, Detailstufe, Buendel
 1. Sonnenschatten: die naechste Stufe jedes Bild, die mittlere jedes
    zweite, die ferne jedes vierte (dreht sich die Sonne, alle sofort)
-2. Punktschatten: eine Lampe je Bild, eine neue Lampe sofort
-3. Tiefe vorab: nur Tiefe, ohne Farbe
+2. Lampenschatten im Atlas: Kegel jedes Bild, ein Punktlicht je Bild,
+   neue sofort; danach das Lampengitter (Cluster) aufbauen und
+   hochladen
+3. Tiefe vorab: nur Tiefe, ohne Farbe (mit TAA jedes Bild um einen
+   Bruchteil eines Pixels versetzt)
 4. Verdeckung (SSAO) aus genau dieser Tiefe
-5. Szene: jedes Pixel wird nur einmal voll beleuchtet, weil die Tiefe
-   schon feststeht
-6. Himmel nur dort, wo nichts steht
-7. Teilchen (weich an Kanten, im Nebel)
-8. Bildkopie fuer Glas (nur wenn Glas sichtbar ist)
-9. Durchsichtiges, von hinten nach vorn
-10. Nachbearbeitung: MSAA (4-fach) aufloesen, Ueberstrahlen ueber
-    fuenf Stufen, ACES, Gamma, feines Rauschen gegen Farbstufen in
-    dunklen Flaechen
+5. Bewegung: nur Dinge, die sich seit dem letzten Bild bewegt haben,
+   schreiben ihre Verschiebung (fuer TAA); alles andere ergibt sich aus
+   Tiefe und Kamera
+6. Lichtstrahlen im Nebel (nur mit `fog`), halbe Aufloesung
+7. Szene: jedes Pixel wird nur einmal voll beleuchtet, weil die Tiefe
+   schon feststeht; Aufkleber und Lampen aus seiner Zelle, indirektes
+   Licht aus dem Probengitter
+8. Himmel nur dort, wo nichts steht
+9. Teilchen (weich an Kanten, im Nebel)
+10. Bildkopie fuer Glas (nur wenn Glas sichtbar ist)
+11. Durchsichtiges, von hinten nach vorn
+12. Nachbearbeitung: Lichtstrahlen dazu, TAA (oder MSAA aufloesen),
+    Tiefenunschaerfe (nur mit `dof`), Ueberstrahlen ueber fuenf Stufen,
+    leichtes Nachschaerfen, ACES, Gamma, feines Rauschen gegen
+    Farbstufen in dunklen Flaechen
 
-**Was Leistung spart:** Tiefe vorab, von vorn nach hinten sortiert
-(keine teure Beleuchtung fuer verdeckte Pixel), 2048er statt 4096er Schattenkarten, gestaffelte
-Schattenstufen, Schattenwerfer nur im Lichtfeld, Punktschatten nur fuer
-Dinge in Reichweite, zwischengespeicherte Matrizen je Knoten,
+**Was Leistung spart:** Verdecktes und Winziges gar nicht erst
+zeichnen, Detailstufen, gebuendelte Aufrufe, Zellen statt jedes Ding
+einzeln pruefen, Tiefe vorab (keine teure Beleuchtung fuer verdeckte
+Pixel), 2048er statt 4096er Schattenkarten, gestaffelte
+Schattenstufen, Schattenwerfer nur im Lichtfeld, Lampenschatten nur fuer
+Dinge in Reichweite, im Kegel und je Wuerfelseite, Lampen je Zelle statt je Pixel alle,
+Lichtproben einmal beim Backen, zwischengespeicherte Matrizen je Knoten,
 Hardware-Filter fuer Schatten, keine Rueckfrage an die Grafikkarte
 waehrend des Bildes. `GlError` prueft nur alle 240 Bilder.
 
 **Entfernt**, weil es Fehler machte oder nichts brachte: Spiegelung im
 Bildraum (`ssr`, machte schwarze Flecken), Streuungshimmel
-(`atmosphere`), Tiefenunschaerfe, Belichtungsautomatik (hielt die
-Grafikkarte an).
+(`atmosphere`), Belichtungsautomatik (hielt die Grafikkarte an). Die
+alte Tiefenunschaerfe ist durch die neue ersetzt (Kapitel 23).
 
 `F3` startet die Zeitmessung je Durchgang; beim naechsten `F3`
-stehen die Zeiten auf der Konsole.
+stehen die Zeiten auf der Konsole, dazu: Zeit der Sichtpruefung,
+sichtbare, verdeckte und zu kleine Dinge, Aufrufe (`Zeichnungen`) und
+Dreiecke.
 
 ---
 
@@ -1617,6 +1877,13 @@ stehen die Zeiten auf der Konsole.
   Ueberstrahlen auf Schwarz gesetzt und koennen sich nicht mehr
   ausbreiten. Bleiben Sprenkel neben Lampen, `shadows 0` probieren.
 * **Meldung "OpenGL-Fehler in ..."**: der genannte Durchgang ist schuld.
+* **Dunkles Viereck unter einer Laterne**: das ist der Schatten des
+  Mastes, weil das Licht knapp ueber seinem Ende sitzt. Licht und
+  Leuchtkugel etwas hoeher setzen oder die Lampe `schattenlos` machen.
+* **Nebel leuchtet zu stark oder gar nicht**: `volumetric` (Weltdatei)
+  bzw. `scene.volumetric` anpassen; ohne `fog` gibt es keine Strahlen.
+* **Lampe leuchtet nicht**: Reichweite (`range`) zu klein oder Farbe zu
+  dunkel - Lampen brauchen Werte deutlich ueber 1 (etwa 25 13 5.5).
 * **"Modell nicht ladbar: ..."**: Pfad beginnt mit `/models/...` und
   die Datei liegt unter `src/main/resources/models/`. Bei `.gltf`
   muessen `.bin` und Bilder daneben liegen.
@@ -1637,5 +1904,23 @@ stehen die Zeiten auf der Konsole.
 * **Eine Sonde darf nicht in einem Objekt stecken.** Sie fotografiert
   von ihrem Punkt aus in alle sechs Richtungen - steht sie in der Kiste,
   spiegelt die ganze Szene das Innere der Kiste.
+* **Viele gleiche Dinge sind langsam**: jedes Ding bekommt seine eigene
+  Form (`Mesh.sphere(...)` in der Schleife). Form und Material einmal
+  bauen und teilen, dann wird gebuendelt (Kapitel 6).
+* **Etwas fehlt, das zu sehen sein muesste**: zum Vergleich
+  `renderer.occlusionCulling(false)` und `renderer.detail(0)`. Aendert
+  sich dann etwas, bitte melden - beides soll das Bild nicht aendern.
+* **Ferne Dinge verschwinden zu frueh**: `view` bzw. `scene.view`
+  erhoehen (Standard 100 m).
+* **Erstes Laden dauert laenger**: die Detailstufen werden beim Backen
+  einmal berechnet (eine Kugel mit 12 000 Dreiecken etwa 0,1 s).
+* **Etwas zieht Schlieren**: TAA kennt die Bewegung jedes Dings, aber
+  nicht die der Knochen einer Figur (winkende Arme); dort gleicht es an
+  die Nachbarfarben an. Zum Vergleich `renderer.temporalAntialiasing(false)`.
+* **Aufkleber fehlt**: Kasten zu duenn (`size`-Tiefe mindestens 0.2),
+  falsche Richtung (Boden: ohne Drehung, Wand: `onWall`) oder die
+  Konsole meldet "Aufkleber nicht ladbar: ...".
+* **Alles unscharf**: `dof` steht in der Weltdatei oder `scene.dof > 0`;
+  mit `0` aus.
 * **Kein Ton**: `audio.load` gibt `null` zurueck, wenn die Datei fehlt;
   `NightSounds` weicht beim Schritt auf ein erzeugtes Geraeusch aus.

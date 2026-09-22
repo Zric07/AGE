@@ -5,11 +5,11 @@ layout(location=2) in vec2 aUV;
 layout(location=3) in vec4 aTangent;
 layout(location = 4) in vec4 aJoints;
 layout(location = 5) in vec4 aWeights;
+layout(location = 6) in mat4 aModel;
+layout(location = 10) in mat3 aNormalMat;
 
-uniform mat4 uModel;
 uniform mat4 uView;
 uniform mat4 uProj;
-uniform mat4 uNormalMat;
 
 uniform int  uSkinned;
 uniform samplerBuffer uBones;
@@ -45,11 +45,11 @@ void main() {
         localTangent = (skin * vec4(aTangent.xyz, 0.0)).xyz;
     }
 
-    vec4 world  = uModel * vec4(localPos, 1.0);
+    vec4 world  = aModel * vec4(localPos, 1.0);
     vWorldPos   = world.xyz;
     gl_Position = uProj * uView * world;
 
-    vNormal = normalize((uNormalMat * vec4(localNormal, 0.0)).xyz);
-    vTangent = vec4(normalize((uModel * vec4(localTangent, 0.0)).xyz), aTangent.w);
+    vNormal = normalize(aNormalMat * localNormal);
+    vTangent = vec4(normalize(mat3(aModel) * localTangent), aTangent.w);
     vUV = aUV;
 }

@@ -1,0 +1,7 @@
+# Grosse Welt fuer die Tests: viele gleiche Steine
+view     300
+material stein   0.50 0.50 0.50   0.0   0.80
+mesh     boden   plane  100.0 1
+mesh     stein   sphere 6 8
+object   boden stein 0.0 0.0 0.0
+scatter  stein stein 400   -50 -40   50 60   0.2   0.5 2.0
