@@ -9,6 +9,7 @@ import com.example.engine.mesh.Mesh;
 public class Scene {
     private final List<Node> nodes = new ArrayList<>();
     private final List<Light> lights = new ArrayList<>();
+    private final List<Animated> animated = new ArrayList<>();
 
     public Vertex sun = new Vertex(-0.45f, -0.75f, -0.40f);
     public Vertex sunColor = new Vertex(3.00f, 2.85f, 2.60f);
@@ -45,8 +46,13 @@ public class Scene {
             }
         }
 
+        for (Animated one : new ArrayList<>(animated)) {
+            one.detach();
+        }
+
         nodes.clear();
         lights.clear();
+        animated.clear();
         probes.clear();
     }
 
@@ -56,6 +62,25 @@ public class Scene {
 
     public List<Node> nodes() {
         return nodes;
+    }
+
+    public void animate(float dt) {
+        for (Animated one : new ArrayList<>(animated)) {
+            one.update(dt);
+        }
+    }
+
+    public List<Animated> animated() {
+        return animated;
+    }
+
+    public Animated findAnimated(String name) {
+        for (Animated one : animated) {
+            if (one.name().equals(name)) {
+                return one;
+            }
+        }
+        return null;
     }
 
     public Node find(String name) {

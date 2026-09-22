@@ -8,7 +8,7 @@ public class Cascades {
 
     private static final float NEAR_PLANE = 0.1f;
 
-    private final ShadowMap[] maps = new ShadowMap[MAX];
+    private final ShadowMap map = new ShadowMap();
     private final Matrix[] matrices = new Matrix[MAX];
     private final Vertex[] centres = new Vertex[MAX];
 
@@ -71,10 +71,7 @@ public class Cascades {
         this.count = Math.min(Math.max(count, 1), MAX);
         radii = radii(this.count, far, firstRange);
 
-        for (int i = 0; i < this.count; i++) {
-            maps[i] = new ShadowMap();
-            maps[i].create();
-        }
+        map.create(this.count);
     }
 
     public int count() {
@@ -109,8 +106,8 @@ public class Cascades {
         return matrices[level];
     }
 
-    public ShadowMap map(int level) {
-        return maps[level];
+    public ShadowMap map() {
+        return map;
     }
 
     public void aim(int level, Vertex sun, Vertex eye) {
@@ -119,8 +116,6 @@ public class Cascades {
     }
 
     public void destroy() {
-        for (int i = 0; i < count; i++) {
-            maps[i].destroy();
-        }
+        map.destroy();
     }
 }

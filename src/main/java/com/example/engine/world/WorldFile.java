@@ -10,6 +10,8 @@ import java.util.Map;
 
 import com.example.engine.math.Vertex;
 import com.example.engine.mesh.Mesh;
+import com.example.engine.model.Actor;
+import com.example.engine.model.Model;
 import com.example.engine.scene.Material;
 import com.example.engine.scene.Node;
 import com.example.engine.scene.Scene;
@@ -21,6 +23,7 @@ public class WorldFile {
     private World world;
     private Node current;
     private Material lastMaterial;
+    private Actor actor;
     private Vertex start = new Vertex(0.0f, 0.0f, 3.0f);
     private int line;
 
@@ -33,6 +36,7 @@ public class WorldFile {
         this.line = 0;
         this.current = null;
         this.lastMaterial = null;
+        this.actor = null;
         this.start = new Vertex(0.0f, 0.0f, 3.0f);
 
         meshes.clear();
@@ -82,6 +86,10 @@ public class WorldFile {
             case "clearcoat": clearcoat(word); break;
             case "specular": material().specular(number(word, 1)); break;
             case "glass": glass(word); break;
+            case "texture": texture(word); break;
+            case "tiling": tiling(word); break;
+            case "triplanar": material().triplanar(number(word, 1)); break;
+            case "cutout": material().cutout(number(word, 1)); break;
             case "probebox": probeBox(word); break;
             case "exposure": world.scene.exposure = number(word, 1); break;
             case "bloom": world.scene.bloomStrength = number(word, 1); break;
@@ -89,6 +97,8 @@ public class WorldFile {
             case "material": material(word); break;
             case "mesh": mesh(word); break;
             case "object": object(word); break;
+            case "model": model(word); break;
+            case "play": play(word); break;
             case "rotate": rotate(word); break;
             case "scale": scale(word); break;
             case "collider": collider(word); break;
@@ -115,6 +125,16 @@ public class WorldFile {
     private void clearcoat(String[] word) {
         need(word, 3);
         material().clearcoat(number(word, 1), number(word, 2));
+    }
+
+    private void texture(String[] word) {
+        need(word, 2);
+        material().textures(word[1]);
+    }
+
+    private void tiling(String[] word) {
+        need(word, 2);
+        material().tiling(number(word, 1), word.length > 2 ? number(word, 2) : number(word, 1));
     }
 
     private void glass(String[] word) {
@@ -196,6 +216,7 @@ public class WorldFile {
         if (material == null) throw fail("Material '" + word[2] + "' gibt es nicht");
 
         current = world.scene.add(mesh, material);
+        actor = null;
         current.position(number(word, 3), number(word, 4), number(word, 5));
 
         if (word.length > 6) {
@@ -218,10 +239,51 @@ public class WorldFile {
 
     private void rotate(String[] word) {
         need(word, 4);
+
+        if (actor != null) {
+            actor.rotation(number(word, 1), number(word, 2), number(word, 3));
+            return;
+        }
         object().rotation(number(word, 1), number(word, 2), number(word, 3));
     }
 
+    private void model(String[] word) {
+        need(word, 5);
+
+        try {
+            actor = Model.load(word[1]).spawn(world.scene);
+        } catch (IllegalArgumentException failure) {
+            throw fail(failure.getMessage());
+        }
+
+        actor.position(number(word, 2), number(word, 3), number(word, 4));
+        current = null;
+
+        if (word.length > 5) {
+            actor.name(word[5]);
+        }
+    }
+
+    private void play(String[] word) {
+        need(word, 2);
+
+        if (actor == null) {
+            throw fail("kein model davor");
+        }
+        actor.play(word[1], word.length < 3 || !word[2].equals("einmal"), 0.0f);
+    }
+
     private void scale(String[] word) {
+        if (actor != null) {
+            if (word.length == 2) {
+                actor.scale(number(word, 1));
+            } else {
+                need(word, 4);
+                actor.scale(number(word, 1), number(word, 2), number(word, 3));
+            }
+            return;
+        }
+
         if (word.length == 2) {
             object().scale(number(word, 1));
             return;
@@ -232,10 +294,26 @@ public class WorldFile {
     }
 
     private void collider(String[] word) {
-        need(word, 3);
+        need(word, 2);
 
-        Node node = object();
-        Vertex centre = new Vertex(node.position.x, node.position.y, node.position.z);
+        Vertex centre;
+
+        if (actor != null) {
+            Vertex bottom = actor.model.bottom();
+            Vertex half = actor.size().mul(0.5f);
+            centre = new Vertex(actor.position.x + bottom.x * actor.size.x,
+                    actor.position.y + bottom.y * actor.size.y + half.y, actor.position.z + bottom.z * actor.size.z);
+
+            if (word[1].equals("auto")) {
+                world.add(Collider.box(centre, half));
+                return;
+            }
+        } else {
+            Node node = object();
+            centre = new Vertex(node.position.x, node.position.y, node.position.z);
+        }
+
+        need(word, 3);
 
         if (word[1].equals("box")) {
             need(word, 5);

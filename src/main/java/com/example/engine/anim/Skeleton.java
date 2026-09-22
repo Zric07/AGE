@@ -4,8 +4,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 import com.example.engine.math.Matrix;
+import com.example.engine.scene.Skin;
 
-public class Skeleton {
+public class Skeleton implements Skin {
     public static final int MAX_BONES = 32;
 
     private final List<Bone> bones = new ArrayList<>();
@@ -63,6 +64,17 @@ public class Skeleton {
         return world[index];
     }
 
+    @Override
+    public int bones() {
+        return bones.size();
+    }
+
+    @Override
+    public long version() {
+        return -1L;
+    }
+
+    @Override
     public float[] palette() {
         pose();
 

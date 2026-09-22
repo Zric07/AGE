@@ -10,25 +10,145 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import com.example.engine.math.Vertex;
+
 import static org.lwjgl.opengl.GL33.*;
 
 public class Mesh {
-    public static final int STRIDE = 11;
+    public static final int STRIDE = 12;
+    private static final int PLAIN = 8;
+
     public final float[] verts;
-    public final int[]   indices;
+    public final int[] indices;
+
+    public float[] boneIndex;
+    public float[] boneWeight;
 
     private int vao;
     private int vbo;
     private int ebo;
     private int skinBuffer;
     private float radius = -1.0f;
-
-    public float[] boneIndex;
-    public float[] boneWeight;
+    private Vertex center;
 
     public Mesh(float[] verts, int[] indices) {
-        this.verts   = verts;
+        this.verts = verts;
         this.indices = indices;
+    }
+
+    public static Mesh build(float[] plain, int[] indices, boolean smoothNormals) {
+        int count = plain.length / PLAIN;
+        float[] verts = new float[count * STRIDE];
+
+        for (int i = 0; i < count; i++) {
+            System.arraycopy(plain, i * PLAIN, verts, i * STRIDE, PLAIN);
+        }
+
+        Mesh mesh = new Mesh(verts, indices);
+
+        if (smoothNormals) {
+            mesh.smoothNormals();
+        }
+        mesh.tangents();
+        return mesh;
+    }
+
+    public Vertex center() {
+        bounds();
+        return center;
+    }
+
+    public float radius() {
+        bounds();
+        return radius;
+    }
+
+    private void bounds() {
+        if (center != null) {
+            return;
+        }
+
+        float[] low = { Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE };
+        float[] high = { -Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE };
+
+        for (int i = 0; i < verts.length; i += STRIDE) {
+            for (int d = 0; d < 3; d++) {
+                low[d] = Math.min(low[d], verts[i + d]);
+                high[d] = Math.max(high[d], verts[i + d]);
+            }
+        }
+
+        if (verts.length == 0) {
+            center = new Vertex();
+            radius = 0.0f;
+            return;
+        }
+
+        center = new Vertex((low[0] + high[0]) * 0.5f, (low[1] + high[1]) * 0.5f, (low[2] + high[2]) * 0.5f);
+        float longest = 0.0f;
+
+        for (int i = 0; i < verts.length; i += STRIDE) {
+            float x = verts[i] - center.x, y = verts[i + 1] - center.y, z = verts[i + 2] - center.z;
+            longest = Math.max(longest, x * x + y * y + z * z);
+        }
+        radius = (float) Math.sqrt(longest);
+    }
+
+    public void draw() {
+        if (vao == 0) {
+            upload();
+        }
+        glBindVertexArray(vao);
+        glDrawElements(GL_TRIANGLES, indices.length, GL_UNSIGNED_INT, 0L);
+        glBindVertexArray(0);
+    }
+
+    public boolean skinned() {
+        return boneIndex != null && boneWeight != null;
+    }
+
+    public Mesh skin(float[] boneIndex, float[] boneWeight) {
+        int count = verts.length / STRIDE;
+        int per = count == 0 ? 4 : boneIndex.length / count;
+
+        this.boneIndex = new float[count * 4];
+        this.boneWeight = new float[count * 4];
+
+        for (int v = 0; v < count; v++) {
+            float sum = 0.0f;
+
+            for (int k = 0; k < Math.min(per, 4); k++) {
+                this.boneIndex[v * 4 + k] = boneIndex[v * per + k];
+                this.boneWeight[v * 4 + k] = boneWeight[v * per + k];
+                sum += boneWeight[v * per + k];
+            }
+            for (int k = 0; k < 4 && sum > 0.0f; k++) {
+                this.boneWeight[v * 4 + k] /= sum;
+            }
+            if (sum <= 0.0f) {
+                this.boneWeight[v * 4] = 1.0f;
+            }
+        }
+        return this;
+    }
+
+    public void destroy() {
+        if (vao == 0) {
+            return;
+        }
+
+        glDeleteVertexArrays(vao);
+        glDeleteBuffers(vbo);
+        glDeleteBuffers(ebo);
+
+        if (skinBuffer != 0) {
+            glDeleteBuffers(skinBuffer);
+        }
+
+        vao = 0;
+        vbo = 0;
+        ebo = 0;
+        skinBuffer = 0;
     }
 
     private void upload() {
@@ -49,188 +169,139 @@ public class Mesh {
         glVertexAttribPointer(0, 3, GL_FLOAT, false, stride, 0L);
         glVertexAttribPointer(1, 3, GL_FLOAT, false, stride, 3L * Float.BYTES);
         glVertexAttribPointer(2, 2, GL_FLOAT, false, stride, 6L * Float.BYTES);
-        glVertexAttribPointer(3, 3, GL_FLOAT, false, stride, 8L * Float.BYTES);
+        glVertexAttribPointer(3, 4, GL_FLOAT, false, stride, 8L * Float.BYTES);
 
         for (int i = 0; i < 4; i++) {
             glEnableVertexAttribArray(i);
         }
 
         if (skinned()) {
-            skinBuffer = glGenBuffers();
-            glBindBuffer(GL_ARRAY_BUFFER, skinBuffer);
-
-            int count = boneIndex.length / 2;
-            float[] skin = new float[count * 4];
+            int count = verts.length / STRIDE;
+            float[] skin = new float[count * 8];
 
             for (int i = 0; i < count; i++) {
-                skin[i * 4] = boneIndex[i * 2];
-                skin[i * 4 + 1] = boneIndex[i * 2 + 1];
-                skin[i * 4 + 2] = boneWeight[i * 2];
-                skin[i * 4 + 3] = boneWeight[i * 2 + 1];
+                System.arraycopy(boneIndex, i * 4, skin, i * 8, 4);
+                System.arraycopy(boneWeight, i * 4, skin, i * 8 + 4, 4);
             }
 
+            skinBuffer = glGenBuffers();
+            glBindBuffer(GL_ARRAY_BUFFER, skinBuffer);
             glBufferData(GL_ARRAY_BUFFER, skin, GL_STATIC_DRAW);
-            glVertexAttribPointer(4, 4, GL_FLOAT, false, 4 * Float.BYTES, 0L);
+            glVertexAttribPointer(4, 4, GL_FLOAT, false, 8 * Float.BYTES, 0L);
+            glVertexAttribPointer(5, 4, GL_FLOAT, false, 8 * Float.BYTES, 4L * Float.BYTES);
             glEnableVertexAttribArray(4);
+            glEnableVertexAttribArray(5);
         }
 
         glBindVertexArray(0);
-    }
-
-    public float radius() {
-        if (radius < 0.0f) {
-            float longest = 0.0f;
-
-            for (int i = 0; i < verts.length; i += STRIDE) {
-                float x = verts[i];
-                float y = verts[i + 1];
-                float z = verts[i + 2];
-
-                longest = Math.max(longest, x * x + y * y + z * z);
-            }
-
-            radius = (float) Math.sqrt(longest);
-        }
-
-        return radius;
-    }
-
-    public void draw() {
-        if (vao == 0) {
-            upload();
-        }
-        glBindVertexArray(vao);
-        glDrawElements(GL_TRIANGLES, indices.length, GL_UNSIGNED_INT, 0L);
-        glBindVertexArray(0);
-    }
-
-    public boolean skinned() {
-        return boneIndex != null && boneWeight != null;
-    }
-
-    public Mesh skin(float[] boneIndex, float[] boneWeight) {
-        this.boneIndex = boneIndex;
-        this.boneWeight = boneWeight;
-        return this;
-    }
-
-    public void destroy() {
-        if (vao == 0) {
-            return;
-        }
-
-        glDeleteVertexArrays(vao);
-        glDeleteBuffers(vbo);
-        glDeleteBuffers(ebo);
-
-        if (skinBuffer != 0) {
-            glDeleteBuffers(skinBuffer);
-            skinBuffer = 0;
-        }
-
-        vao = 0;
-        vbo = 0;
-        ebo = 0;
-    }
-
-    private static Mesh pack(List<Float> v, List<Integer> idx) {
-        float[] verts = new float[v.size()];
-        for (int i = 0; i < verts.length; i++) verts[i] = v.get(i);
-        int[] indices = new int[idx.size()];
-        for (int i = 0; i < indices.length; i++) indices[i] = idx.get(i);
-        return new Mesh(verts, indices);
     }
 
     public static Mesh sphere(int stacks, int slices) {
-        List<Float> v = new ArrayList<>();
-        List<Integer> idx = new ArrayList<>();
+        Builder b = new Builder();
+
         for (int i = 0; i <= stacks; i++) {
-            float phi = (float)(Math.PI * i / stacks);
-            float y   = (float)Math.cos(phi), r = (float)Math.sin(phi);
+            float phi = (float) (Math.PI * i / stacks);
+            float y = (float) Math.cos(phi);
+            float r = (float) Math.sin(phi);
+
             for (int j = 0; j <= slices; j++) {
-                float theta = (float)(2*Math.PI*j/slices);
-                float x = r*(float)Math.cos(theta), z = r*(float)Math.sin(theta);
-                v.add(x); v.add(y); v.add(z);
-                v.add(x); v.add(y); v.add(z);
-                v.add((float)j/slices); v.add((float)i/stacks);
-                v.add(-(float)Math.sin(theta)); v.add(0f); v.add((float)Math.cos(theta));
+                float theta = (float) (2.0 * Math.PI * j / slices);
+                float x = r * (float) Math.cos(theta);
+                float z = r * (float) Math.sin(theta);
+
+                b.vertex(x, y, z, x, y, z, 1.0f - (float) j / slices, 1.0f - (float) i / stacks);
             }
         }
-        for (int i = 0; i < stacks; i++)
-            for (int j = 0; j < slices; j++) {
-                int r1=i*(slices+1)+j, r2=r1+(slices+1);
-                idx.add(r1); idx.add(r1+1); idx.add(r2);
-                idx.add(r1+1); idx.add(r2+1); idx.add(r2);
-            }
-        return pack(v, idx);
+
+        b.grid(stacks, slices, true);
+        return b.mesh();
     }
 
     public static Mesh roundedCube(float size, float radius, int segments) {
-        float[][] faceN = {{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}};
-        float[][] faceU = {{0,0,-1},{0,0,1},{1,0,0},{1,0,0},{1,0,0},{-1,0,0}};
-        float[][] faceV = {{0,1,0},{0,1,0},{0,0,-1},{0,0,1},{0,1,0},{0,1,0}};
+        float[][] normal = { {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1} };
+        float[][] across = { {0, 0, -1}, {0, 0, 1}, {1, 0, 0}, {1, 0, 0}, {1, 0, 0}, {-1, 0, 0} };
+        float[][] up = { {0, 1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {0, 1, 0}, {0, 1, 0} };
 
         float half = size * 0.5f;
         float flat = half - radius;
-        int side = segments + 1;
-
-        List<Float> v = new ArrayList<>();
-        List<Integer> idx = new ArrayList<>();
+        float[] steps = cubeSteps(half, radius, segments);
+        int count = steps.length - 1;
+        Builder b = new Builder();
 
         for (int f = 0; f < 6; f++) {
-            for (int j = 0; j < side; j++) {
-                for (int i = 0; i < side; i++) {
-                    float u = (float) i / segments * 2.0f - 1.0f;
-                    float w = (float) j / segments * 2.0f - 1.0f;
+            int base = b.count();
 
-                    float px = faceN[f][0]*half + faceU[f][0]*u*half + faceV[f][0]*w*half;
-                    float py = faceN[f][1]*half + faceU[f][1]*u*half + faceV[f][1]*w*half;
-                    float pz = faceN[f][2]*half + faceU[f][2]*u*half + faceV[f][2]*w*half;
+            for (int j = 0; j <= count; j++) {
+                for (int i = 0; i <= count; i++) {
+                    float u = steps[i];
+                    float w = steps[j];
+
+                    float px = normal[f][0] * half + across[f][0] * u + up[f][0] * w;
+                    float py = normal[f][1] * half + across[f][1] * u + up[f][1] * w;
+                    float pz = normal[f][2] * half + across[f][2] * u + up[f][2] * w;
 
                     float ix = clamp(px, -flat, flat);
                     float iy = clamp(py, -flat, flat);
                     float iz = clamp(pz, -flat, flat);
 
-                    float nx = px - ix, ny = py - iy, nz = pz - iz;
-                    float length = (float) Math.sqrt(nx*nx + ny*ny + nz*nz);
-                    if (length < 1e-8f) { nx = faceN[f][0]; ny = faceN[f][1]; nz = faceN[f][2]; length = 1f; }
-                    nx /= length; ny /= length; nz /= length;
+                    float nx = px - ix;
+                    float ny = py - iy;
+                    float nz = pz - iz;
+                    float length = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
 
-                    v.add(ix + nx*radius); v.add(iy + ny*radius); v.add(iz + nz*radius);
-                    v.add(nx); v.add(ny); v.add(nz);
-                    v.add((float) i / segments); v.add((float) j / segments);
-                    v.add(0f); v.add(0f); v.add(0f);
+                    if (length < 1e-8f) {
+                        nx = normal[f][0];
+                        ny = normal[f][1];
+                        nz = normal[f][2];
+                        length = 1.0f;
+                    }
+
+                    nx /= length;
+                    ny /= length;
+                    nz /= length;
+
+                    b.vertex(ix + nx * radius, iy + ny * radius, iz + nz * radius, nx, ny, nz,
+                            (u + half) / size, (w + half) / size);
                 }
             }
+
+            b.grid(base, count, count, true);
         }
 
-        for (int f = 0; f < 6; f++) {
-            int base = f * side * side;
-
-            for (int j = 0; j < segments; j++) {
-                for (int i = 0; i < segments; i++) {
-                    int a = base + j * side + i;
-                    int b = a + side;
-
-                    idx.add(a); idx.add(a + 1); idx.add(b);
-                    idx.add(a + 1); idx.add(b + 1); idx.add(b);
-                }
-            }
-        }
-
-        Mesh mesh = pack(v, idx);
-        computeTangents(mesh);
-        return mesh;
+        return b.mesh();
     }
 
-    private static float clamp(float value, float min, float max) {
-        return value < min ? min : (value > max ? max : value);
+    private static float[] cubeSteps(float half, float radius, int segments) {
+        int inner = Math.max(segments, 1);
+
+        if (radius <= 1e-6f) {
+            float[] steps = new float[inner + 1];
+
+            for (int i = 0; i <= inner; i++) {
+                steps[i] = -half + 2.0f * half * i / inner;
+            }
+            return steps;
+        }
+
+        int bevel = Math.max(segments, 2);
+        float flat = half - radius;
+        float[] steps = new float[bevel * 2 + inner + 1];
+        int k = 0;
+
+        for (int i = 0; i < bevel; i++) {
+            steps[k++] = -half + radius * i / bevel;
+        }
+        for (int i = 0; i <= inner; i++) {
+            steps[k++] = -flat + 2.0f * flat * i / inner;
+        }
+        for (int i = 1; i <= bevel; i++) {
+            steps[k++] = flat + radius * i / bevel;
+        }
+        return steps;
     }
 
     public static Mesh capsule(float length, float radius, int segments, int rings) {
-        List<Float> v = new ArrayList<>();
-        List<Integer> idx = new ArrayList<>();
-
+        Builder b = new Builder();
         float half = length * 0.5f;
 
         for (int i = 0; i <= rings; i++) {
@@ -257,238 +328,280 @@ public class Mesh {
                 float cos = (float) Math.cos(theta);
                 float sin = (float) Math.sin(theta);
 
-                v.add(radius * ring * cos); v.add(centre + radius * ny); v.add(radius * ring * sin);
-                v.add(ring * cos); v.add(ny); v.add(ring * sin);
-                v.add((float) j / segments); v.add(t);
-                v.add(-sin); v.add(0f); v.add(cos);
+                b.vertex(radius * ring * cos, centre + radius * ny, radius * ring * sin,
+                        ring * cos, ny, ring * sin, 1.0f - (float) j / segments, t);
             }
         }
 
-        for (int i = 0; i < rings; i++) {
-            for (int j = 0; j < segments; j++) {
-                int a = i * (segments + 1) + j;
-                int b = a + segments + 1;
-
-                idx.add(a); idx.add(b); idx.add(a + 1);
-                idx.add(a + 1); idx.add(b); idx.add(b + 1);
-            }
-        }
-
-        return pack(v, idx);
+        b.grid(rings, segments, false);
+        return b.mesh();
     }
 
     public static Mesh cube() {
-        float[][] N = {{ 0, 0, 1},{ 0, 0,-1},{ 1, 0, 0},{-1, 0, 0},{ 0, 1, 0},{ 0,-1, 0}};
-        float[][] T = {{ 1, 0, 0},{-1, 0, 0},{ 0, 0,-1},{ 0, 0, 1},{ 1, 0, 0},{ 1, 0, 0}};
-        float h = 0.5f;
-        float[][][] C = {
-            {{-h,-h, h},{ h,-h, h},{ h, h, h},{-h, h, h}},
-            {{ h,-h,-h},{-h,-h,-h},{-h, h,-h},{ h, h,-h}},
-            {{ h,-h, h},{ h,-h,-h},{ h, h,-h},{ h, h, h}},
-            {{-h,-h,-h},{-h,-h, h},{-h, h, h},{-h, h,-h}},
-            {{-h, h, h},{ h, h, h},{ h, h,-h},{-h, h,-h}},
-            {{-h,-h,-h},{ h,-h,-h},{ h,-h, h},{-h,-h, h}},
-        };
-        float[][] UV = {{0,0},{1,0},{1,1},{0,1}};
-        List<Float> v = new ArrayList<>(); List<Integer> idx = new ArrayList<>();
-        for (int f = 0; f < 6; f++) {
-            int base = f*4;
-            for (int i = 0; i < 4; i++) {
-                float[] c=C[f][i]; float[] n=N[f]; float[] t=T[f];
-                v.add(c[0]);v.add(c[1]);v.add(c[2]);
-                v.add(n[0]);v.add(n[1]);v.add(n[2]);
-                v.add(UV[i][0]);v.add(UV[i][1]);
-                v.add(t[0]);v.add(t[1]);v.add(t[2]);
-            }
-            idx.add(base);idx.add(base+1);idx.add(base+2);
-            idx.add(base);idx.add(base+2);idx.add(base+3);
-        }
-        return pack(v, idx);
+        return roundedCube(1.0f, 0.0f, 1);
     }
 
     public static Mesh plane(int divs, float size) {
-        List<Float> v = new ArrayList<>(); List<Integer> idx = new ArrayList<>();
-        float step = size*2f/divs;
-        for (int z=0;z<=divs;z++) for (int x=0;x<=divs;x++) {
-            float fx=-size+x*step, fz=-size+z*step;
-            v.add(fx);v.add(0f);v.add(fz);
-            v.add(0f);v.add(1f);v.add(0f);
-            v.add(fx/size*0.5f+0.5f);v.add(fz/size*0.5f+0.5f);
-            v.add(1f);v.add(0f);v.add(0f);
+        Builder b = new Builder();
+        float step = size * 2.0f / divs;
+
+        for (int z = 0; z <= divs; z++) {
+            for (int x = 0; x <= divs; x++) {
+                float fx = -size + x * step;
+                float fz = -size + z * step;
+
+                b.vertex(fx, 0.0f, fz, 0.0f, 1.0f, 0.0f, (float) x / divs, 1.0f - (float) z / divs);
+            }
         }
-        int w=divs+1;
-        for (int z=0;z<divs;z++) for (int x=0;x<divs;x++) {
-            int tl=z*w+x,tr=tl+1,bl=tl+w,br=bl+1;
-            idx.add(tl);idx.add(bl);idx.add(br);
-            idx.add(tl);idx.add(br);idx.add(tr);
-        }
-        return pack(v, idx);
+
+        b.grid(divs, divs, false);
+        return b.mesh();
     }
 
     public static Mesh loadObj(String classpathResource) {
         List<float[]> positions = new ArrayList<>();
         List<float[]> uvs = new ArrayList<>();
         List<float[]> normals = new ArrayList<>();
+        Map<String, Integer> known = new HashMap<>();
+        Builder b = new Builder();
 
-        List<Float> outVerts = new ArrayList<>();
-        List<Integer> outIndices = new ArrayList<>();
-        Map<String, Integer> vertexCache = new HashMap<>();
-
-        try (InputStream is = Mesh.class.getResourceAsStream(classpathResource)) {
-            if (is == null) {
-                throw new RuntimeException("OBJ nicht gefunden im Klassenpfad: " + classpathResource);
+        try (InputStream in = Mesh.class.getResourceAsStream(classpathResource)) {
+            if (in == null) {
+                throw new RuntimeException("OBJ nicht gefunden: " + classpathResource);
             }
-            BufferedReader reader = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8));
-            String line;
-            while ((line = reader.readLine()) != null) {
-                line = line.trim();
-                if (line.isEmpty() || line.startsWith("#")) continue;
 
-                String[] parts = line.split("\\s+");
-                switch (parts[0]) {
-                    case "v" -> positions.add(new float[]{
-                            Float.parseFloat(parts[1]), Float.parseFloat(parts[2]), Float.parseFloat(parts[3])});
-                    case "vt" -> uvs.add(new float[]{
-                            Float.parseFloat(parts[1]), parts.length > 2 ? Float.parseFloat(parts[2]) : 0f});
-                    case "vn" -> normals.add(new float[]{
-                            Float.parseFloat(parts[1]), Float.parseFloat(parts[2]), Float.parseFloat(parts[3])});
+            BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
+            String line;
+
+            while ((line = reader.readLine()) != null) {
+                String[] part = line.trim().split("\\s+");
+
+                switch (part[0]) {
+                    case "v" -> positions.add(floats(part, 3));
+                    case "vt" -> uvs.add(floats(part, 2));
+                    case "vn" -> normals.add(floats(part, 3));
                     case "f" -> {
-                        int[] faceIdx = new int[parts.length - 1];
-                        for (int i = 1; i < parts.length; i++) {
-                            faceIdx[i - 1] = resolveVertex(parts[i], positions, uvs, normals, outVerts, vertexCache);
+                        int[] corner = new int[part.length - 1];
+
+                        for (int i = 1; i < part.length; i++) {
+                            corner[i - 1] = known.computeIfAbsent(part[i],
+                                    token -> objVertex(token, positions, uvs, normals, b));
                         }
-                        for (int i = 1; i < faceIdx.length - 1; i++) {
-                            outIndices.add(faceIdx[0]);
-                            outIndices.add(faceIdx[i]);
-                            outIndices.add(faceIdx[i + 1]);
+                        for (int i = 1; i < corner.length - 1; i++) {
+                            b.triangle(corner[0], corner[i], corner[i + 1]);
                         }
                     }
-                    default -> { }
+                    default -> {
+                    }
                 }
             }
-        } catch (IOException e) {
-            throw new RuntimeException("Konnte OBJ-Datei nicht laden: " + classpathResource, e);
+        } catch (IOException | RuntimeException failure) {
+            throw new RuntimeException("OBJ nicht lesbar: " + classpathResource + " (" + failure.getMessage() + ")", failure);
         }
 
-        Mesh mesh = pack(outVerts, outIndices);
-
-        if (normals.isEmpty()) {
-            computeSmoothNormals(mesh);
-        }
-        computeTangents(mesh);
-        return mesh;
+        return Mesh.build(b.plain(), b.indices(), normals.isEmpty());
     }
 
-    private static void computeSmoothNormals(Mesh mesh) {
-        int vertCount = mesh.verts.length / STRIDE;
-        float[] nx = new float[vertCount], ny = new float[vertCount], nz = new float[vertCount];
+    private static float[] floats(String[] part, int count) {
+        float[] values = new float[count];
 
-        for (int i = 0; i + 2 < mesh.indices.length; i += 3) {
-            int i0 = mesh.indices[i], i1 = mesh.indices[i + 1], i2 = mesh.indices[i + 2];
-            int b0 = i0 * STRIDE, b1 = i1 * STRIDE, b2 = i2 * STRIDE;
+        for (int i = 0; i < count && i + 1 < part.length; i++) {
+            values[i] = Float.parseFloat(part[i + 1]);
+        }
+        return values;
+    }
 
-            float x1 = mesh.verts[b1]   - mesh.verts[b0];
-            float y1 = mesh.verts[b1+1] - mesh.verts[b0+1];
-            float z1 = mesh.verts[b1+2] - mesh.verts[b0+2];
-            float x2 = mesh.verts[b2]   - mesh.verts[b0];
-            float y2 = mesh.verts[b2+1] - mesh.verts[b0+1];
-            float z2 = mesh.verts[b2+2] - mesh.verts[b0+2];
+    private static int objVertex(String token, List<float[]> positions, List<float[]> uvs,
+                                 List<float[]> normals, Builder b) {
+        String[] index = token.split("/", -1);
 
-            float fnx = y1 * z2 - z1 * y2;
-            float fny = z1 * x2 - x1 * z2;
-            float fnz = x1 * y2 - y1 * x2;
+        float[] p = positions.get(objIndex(index[0], positions.size()));
+        float[] t = index.length > 1 && !index[1].isEmpty() ? uvs.get(objIndex(index[1], uvs.size())) : new float[2];
+        float[] n = index.length > 2 && !index[2].isEmpty()
+                ? normals.get(objIndex(index[2], normals.size())) : new float[] { 0, 1, 0 };
 
-            nx[i0] += fnx; ny[i0] += fny; nz[i0] += fnz;
-            nx[i1] += fnx; ny[i1] += fny; nz[i1] += fnz;
-            nx[i2] += fnx; ny[i2] += fny; nz[i2] += fnz;
+        b.vertex(p[0], p[1], p[2], n[0], n[1], n[2], t[0], t[1]);
+        return b.count() - 1;
+    }
+
+    private static int objIndex(String text, int size) {
+        int value = Integer.parseInt(text);
+        return value > 0 ? value - 1 : size + value;
+    }
+
+    private void smoothNormals() {
+        int count = verts.length / STRIDE;
+        float[] sum = new float[count * 3];
+
+        for (int i = 0; i + 2 < indices.length; i += 3) {
+            int a = indices[i] * STRIDE;
+            int b = indices[i + 1] * STRIDE;
+            int c = indices[i + 2] * STRIDE;
+
+            float x1 = verts[b] - verts[a], y1 = verts[b + 1] - verts[a + 1], z1 = verts[b + 2] - verts[a + 2];
+            float x2 = verts[c] - verts[a], y2 = verts[c + 1] - verts[a + 1], z2 = verts[c + 2] - verts[a + 2];
+
+            float nx = y1 * z2 - z1 * y2;
+            float ny = z1 * x2 - x1 * z2;
+            float nz = x1 * y2 - y1 * x2;
+
+            for (int k = 0; k < 3; k++) {
+                int v = indices[i + k] * 3;
+                sum[v] += nx;
+                sum[v + 1] += ny;
+                sum[v + 2] += nz;
+            }
         }
 
-        for (int v = 0; v < vertCount; v++) {
-            float x = nx[v], y = ny[v], z = nz[v];
-            float len = (float) Math.sqrt(x*x + y*y + z*z);
-            if (len < 1e-8f) { x = 0f; y = 1f; z = 0f; len = 1f; }
-            int base = v * STRIDE;
-            mesh.verts[base + 3] = x / len;
-            mesh.verts[base + 4] = y / len;
-            mesh.verts[base + 5] = z / len;
+        for (int v = 0; v < count; v++) {
+            float length = (float) Math.sqrt(sum[v * 3] * sum[v * 3] + sum[v * 3 + 1] * sum[v * 3 + 1]
+                    + sum[v * 3 + 2] * sum[v * 3 + 2]);
+            boolean valid = length > 1e-8f;
+
+            verts[v * STRIDE + 3] = valid ? sum[v * 3] / length : 0.0f;
+            verts[v * STRIDE + 4] = valid ? sum[v * 3 + 1] / length : 1.0f;
+            verts[v * STRIDE + 5] = valid ? sum[v * 3 + 2] / length : 0.0f;
         }
     }
 
-    private static int resolveVertex(String token, List<float[]> positions, List<float[]> uvs, List<float[]> normals,
-                                      List<Float> outVerts, Map<String, Integer> cache) {
-        Integer cached = cache.get(token);
-        if (cached != null) return cached;
+    private void tangents() {
+        int count = verts.length / STRIDE;
+        float[] tan = new float[count * 3];
+        float[] bit = new float[count * 3];
 
-        String[] idx = token.split("/", -1);
-        int vi = Integer.parseInt(idx[0]);
-        int posIndex = vi > 0 ? vi - 1 : positions.size() + vi;
+        for (int i = 0; i + 2 < indices.length; i += 3) {
+            int a = indices[i] * STRIDE;
+            int b = indices[i + 1] * STRIDE;
+            int c = indices[i + 2] * STRIDE;
 
-        int uvIndex = -1;
-        if (idx.length > 1 && !idx[1].isEmpty()) {
-            int ti = Integer.parseInt(idx[1]);
-            uvIndex = ti > 0 ? ti - 1 : uvs.size() + ti;
+            float x1 = verts[b] - verts[a], y1 = verts[b + 1] - verts[a + 1], z1 = verts[b + 2] - verts[a + 2];
+            float x2 = verts[c] - verts[a], y2 = verts[c + 1] - verts[a + 1], z2 = verts[c + 2] - verts[a + 2];
+            float s1 = verts[b + 6] - verts[a + 6], t1 = verts[b + 7] - verts[a + 7];
+            float s2 = verts[c + 6] - verts[a + 6], t2 = verts[c + 7] - verts[a + 7];
+
+            float area = s1 * t2 - s2 * t1;
+
+            if (Math.abs(area) < 1e-12f) {
+                continue;
+            }
+
+            float r = 1.0f / area;
+            float[] t = { (x1 * t2 - x2 * t1) * r, (y1 * t2 - y2 * t1) * r, (z1 * t2 - z2 * t1) * r };
+            float[] s = { (x2 * s1 - x1 * s2) * r, (y2 * s1 - y1 * s2) * r, (z2 * s1 - z1 * s2) * r };
+
+            for (int k = 0; k < 3; k++) {
+                int v = indices[i + k] * 3;
+
+                for (int d = 0; d < 3; d++) {
+                    tan[v + d] += t[d];
+                    bit[v + d] += s[d];
+                }
+            }
         }
-        int normIndex = -1;
-        if (idx.length > 2 && !idx[2].isEmpty()) {
-            int ni = Integer.parseInt(idx[2]);
-            normIndex = ni > 0 ? ni - 1 : normals.size() + ni;
+
+        for (int v = 0; v < count; v++) {
+            int o = v * STRIDE;
+            float nx = verts[o + 3], ny = verts[o + 4], nz = verts[o + 5];
+            float tx = tan[v * 3], ty = tan[v * 3 + 1], tz = tan[v * 3 + 2];
+
+            float along = nx * tx + ny * ty + nz * tz;
+            tx -= nx * along;
+            ty -= ny * along;
+            tz -= nz * along;
+
+            float length = (float) Math.sqrt(tx * tx + ty * ty + tz * tz);
+
+            if (length < 1e-8f) {
+                float[] any = Math.abs(ny) < 0.99f ? new float[] { 0, 1, 0 } : new float[] { 1, 0, 0 };
+                tx = any[1] * nz - any[2] * ny;
+                ty = any[2] * nx - any[0] * nz;
+                tz = any[0] * ny - any[1] * nx;
+                length = (float) Math.sqrt(tx * tx + ty * ty + tz * tz);
+            }
+
+            tx /= length;
+            ty /= length;
+            tz /= length;
+
+            float cx = ny * tz - nz * ty;
+            float cy = nz * tx - nx * tz;
+            float cz = nx * ty - ny * tx;
+            float hand = cx * bit[v * 3] + cy * bit[v * 3 + 1] + cz * bit[v * 3 + 2] < 0.0f ? -1.0f : 1.0f;
+
+            verts[o + 8] = tx;
+            verts[o + 9] = ty;
+            verts[o + 10] = tz;
+            verts[o + 11] = hand;
         }
-
-        float[] pos = positions.get(posIndex);
-        float[] uv  = uvIndex   >= 0 ? uvs.get(uvIndex)         : new float[]{0f, 0f};
-        float[] nrm = normIndex >= 0 ? normals.get(normIndex)   : new float[]{0f, 1f, 0f};
-
-        int newIndex = outVerts.size() / STRIDE;
-        outVerts.add(pos[0]); outVerts.add(pos[1]); outVerts.add(pos[2]);
-        outVerts.add(nrm[0]); outVerts.add(nrm[1]); outVerts.add(nrm[2]);
-        outVerts.add(uv[0]);  outVerts.add(uv[1]);
-        outVerts.add(0f); outVerts.add(0f); outVerts.add(0f);
-
-        cache.put(token, newIndex);
-        return newIndex;
     }
 
-    private static void computeTangents(Mesh mesh) {
-        int vertCount = mesh.verts.length / STRIDE;
-        float[] tanX = new float[vertCount];
-        float[] tanY = new float[vertCount];
-        float[] tanZ = new float[vertCount];
+    private static float clamp(float value, float min, float max) {
+        return value < min ? min : Math.min(value, max);
+    }
 
-        for (int i = 0; i + 2 < mesh.indices.length; i += 3) {
-            int i0 = mesh.indices[i], i1 = mesh.indices[i + 1], i2 = mesh.indices[i + 2];
+    private static final class Builder {
+        private final List<Float> plain = new ArrayList<>();
+        private final List<Integer> index = new ArrayList<>();
 
-            int b0 = i0 * STRIDE, b1 = i1 * STRIDE, b2 = i2 * STRIDE;
-            float x1 = mesh.verts[b1]   - mesh.verts[b0];
-            float y1 = mesh.verts[b1+1] - mesh.verts[b0+1];
-            float z1 = mesh.verts[b1+2] - mesh.verts[b0+2];
-            float x2 = mesh.verts[b2]   - mesh.verts[b0];
-            float y2 = mesh.verts[b2+1] - mesh.verts[b0+1];
-            float z2 = mesh.verts[b2+2] - mesh.verts[b0+2];
+        void vertex(float x, float y, float z, float nx, float ny, float nz, float u, float v) {
+            float[] values = { x, y, z, nx, ny, nz, u, v };
 
-            float s1 = mesh.verts[b1+6] - mesh.verts[b0+6];
-            float t1 = mesh.verts[b1+7] - mesh.verts[b0+7];
-            float s2 = mesh.verts[b2+6] - mesh.verts[b0+6];
-            float t2 = mesh.verts[b2+7] - mesh.verts[b0+7];
-
-            float denom = s1 * t2 - s2 * t1;
-            float r = Math.abs(denom) < 1e-8f ? 0f : 1f / denom;
-            float tx = (x1 * t2 - x2 * t1) * r;
-            float ty = (y1 * t2 - y2 * t1) * r;
-            float tz = (z1 * t2 - z2 * t1) * r;
-
-            tanX[i0] += tx; tanY[i0] += ty; tanZ[i0] += tz;
-            tanX[i1] += tx; tanY[i1] += ty; tanZ[i1] += tz;
-            tanX[i2] += tx; tanY[i2] += ty; tanZ[i2] += tz;
+            for (float value : values) {
+                plain.add(value);
+            }
         }
 
-        for (int v = 0; v < vertCount; v++) {
-            float tx = tanX[v], ty = tanY[v], tz = tanZ[v];
-            float len = (float) Math.sqrt(tx*tx + ty*ty + tz*tz);
-            if (len < 1e-8f) { tx = 1f; ty = 0f; tz = 0f; len = 1f; }
-            int base = v * STRIDE;
-            mesh.verts[base + 8]  = tx / len;
-            mesh.verts[base + 9]  = ty / len;
-            mesh.verts[base + 10] = tz / len;
+        int count() {
+            return plain.size() / PLAIN;
+        }
+
+        void triangle(int a, int b, int c) {
+            index.add(a);
+            index.add(b);
+            index.add(c);
+        }
+
+        void grid(int rows, int columns, boolean clockwise) {
+            grid(0, rows, columns, clockwise);
+        }
+
+        void grid(int base, int rows, int columns, boolean clockwise) {
+            for (int r = 0; r < rows; r++) {
+                for (int c = 0; c < columns; c++) {
+                    int a = base + r * (columns + 1) + c;
+                    int b = a + columns + 1;
+
+                    if (clockwise) {
+                        triangle(a, a + 1, b);
+                        triangle(a + 1, b + 1, b);
+                    } else {
+                        triangle(a, b, a + 1);
+                        triangle(a + 1, b, b + 1);
+                    }
+                }
+            }
+        }
+
+        float[] plain() {
+            float[] out = new float[plain.size()];
+
+            for (int i = 0; i < out.length; i++) {
+                out[i] = plain.get(i);
+            }
+            return out;
+        }
+
+        int[] indices() {
+            int[] out = new int[index.size()];
+
+            for (int i = 0; i < out.length; i++) {
+                out[i] = index.get(i);
+            }
+            return out;
+        }
+
+        Mesh mesh() {
+            return Mesh.build(plain(), indices(), false);
         }
     }
 }

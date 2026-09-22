@@ -52,7 +52,8 @@ engine.scene           Scene, Node, Material, Light
 engine.render          Renderer, Camera, Cascades, ShadowMap, PointShadow,
                        Ssao, Sky, EnvMap, Particles, PostProcess, Frustum,
                        FullScreen, Shader, GlError, Profiler
-engine.anim            Bone, Skeleton, BoneTrack, Clip
+engine.model           Model (glTF laden), Actor (Figur in der Szene, Animationen)
+engine.anim            Bone, Skeleton, BoneTrack, Clip (Skelett von Hand)
 engine.world           World, WorldFile, WorldLoader, Player, Body, Physics,
                        Collider, Ray, Hit, Mob, PathFinder, Item, Inventory,
                        Health, Emitter, Animation, GameState, SaveGame,
@@ -292,6 +293,15 @@ player.health.heal(10);
 ```
 
 `player.health.alive()` und `fraction()` (0 bis 1, fuer Balken).
+
+### Figuren und Modelle
+
+```java
+Actor tuer = Model.load("/models/tuer.glb").spawn(scene).position(0, 0, -5);
+tuer.play("Oeffnen", false);
+```
+
+Alles ueber Modelle, Animationen und Knochen steht in Kapitel 13.
 
 ### Gegner
 
@@ -604,8 +614,8 @@ Fertige Formen: `Mesh.plane(teilung, groesse)`, `cube()`,
 `capsule(laenge, radius, segmente, ringe)`,
 `loadObj("/models/kristall.obj")`.
 
-**Materialien sind glatte Farben.** Es gibt keine Texturen; ein
-Material besteht aus Werten:
+**Materialien aus Werten.** Ohne Texturen besteht ein Material aus
+Werten:
 
 ```java
 Material metall = new Material(new Vertex(0.95f, 0.93f, 0.88f), 1.0f, 0.35f);
@@ -615,9 +625,94 @@ metall.emissive = new Vertex(0, 0, 0);
 metall.alpha = 1.0f;
 ```
 
-Fertig gibt es nur `Material.matt(r, g, b)` (nicht metallisch,
+Fertig gibt es `Material.matt(r, g, b)` (nicht metallisch,
 Rauheit 0.9, `specular` 0.35). Dazu kommen `clearcoat(...)` und
 `glass(...)`, siehe Kapitel 23.
+
+### Texturen
+
+Fuer echtes Aussehen bekommt ein Material Bilder: Farbe, Normalen
+(feine Unebenheiten), Rauheit, Metall, Verdeckung (AO), Leuchten und
+Deckkraft. Man legt dafuer **einen Ordner je Material** unter
+`src/main/resources/textures/` an und wirft die Bilder hinein - so, wie
+sie von den Seiten kommen:
+
+```
+src/main/resources/textures/
+    holzboden/
+        WoodFloor041_2K-JPG_Color.jpg
+        WoodFloor041_2K-JPG_NormalGL.jpg
+        WoodFloor041_2K-JPG_Roughness.jpg
+        WoodFloor041_2K-JPG_AmbientOcclusion.jpg
+        WoodFloor041_2K-JPG_Displacement.jpg      (wird uebergangen)
+```
+
+```java
+Material boden = Material.textured("holzboden");
+scene.add(Mesh.plane(1, 10.0f), boden.tiling(8));
+```
+
+Die Engine erkennt die Art am Dateinamen. Kostenlose Texturen ohne
+Lizenzpflicht (CC0) gibt es bei **ambientCG** (ambientcg.com) und
+**Poly Haven** (polyhaven.com); beide Namensweisen werden verstanden:
+
+| Art | erkannte Namen (Ende des Dateinamens) |
+|-----|------------------------------|
+| Farbe | `Color`, `Albedo`, `BaseColor`, `diff`, `Diffuse` |
+| Normalen | `NormalGL`, `nor_gl` (bevorzugt), `NormalDX`, `nor_dx`, `Normal` |
+| Rauheit | `Roughness`, `rough` |
+| Metall | `Metalness`, `Metallic`, `metal` |
+| Verdeckung | `AmbientOcclusion`, `AO`, `Occlusion` |
+| alles drei in einem | `arm`, `orm` (Rot = AO, Gruen = Rauheit, Blau = Metall) |
+| Leuchten | `Emission`, `Emissive` |
+| Deckkraft | `Opacity`, `Alpha`, `Mask` |
+
+PNG und JPG gehen. Normalen im DirectX-Format werden beim Laden
+umgerechnet. Hoehenkarten (`Displacement`, `Height`) werden nicht
+genutzt.
+
+**Werte und Bilder zusammen.** Ein Bild ersetzt den Wert nicht, es
+wird mit ihm malgenommen: Farbe mal Farbbild, Rauheit mal
+Rauheitsbild. `Material.textured` stellt die Werte darum auf 1.
+Danach kann man nachsteuern:
+
+```java
+Material stein = Material.textured("pflaster");
+stein.albedo = new Vertex(0.9f, 0.85f, 0.8f);   // etwas waermer faerben
+stein.roughness = 0.8f;                          // insgesamt glatter
+stein.normalStrength = 1.5f;                     // Relief staerker
+```
+
+**Kacheln.** `tiling(4)` wiederholt das Bild viermal auf der Form,
+`tiling(4, 2)` getrennt in beide Richtungen.
+
+**Weltbezogen (triplanar).** Waende und Boeden aus gestreckten Wuerfeln
+verzerren das Bild. `triplanar(2.0f)` legt es stattdessen von drei
+Seiten in Weltmetern auf: ein Bild deckt 2 x 2 Meter, egal wie gross die
+Form ist. Ideal fuer Level aus Kisten und Platten. Bewegte Dinge
+nehmen besser `tiling`, sonst wandert das Bild ueber sie.
+
+**Ausschneiden (Blaetter, Zaeune, Gitter).** Hat ein Ordner ein
+Deckkraftbild oder die Farbe einen Alphakanal, schneidet
+`cutout(0.5f)` alles unter 50 % weg - auch im Schatten. Solche Formen
+werden von beiden Seiten gezeichnet.
+
+**Einzelne Bilder von Hand:**
+
+```java
+Material m = new Material(new Vertex(1, 1, 1), 0.0f, 1.0f)
+        .map("farbe", "/textures/eigen/farbe.png")
+        .map("normal", "/textures/eigen/normal.png")
+        .map("rauheit", "/textures/eigen/rau.png");
+```
+
+Arten fuer `map`: `farbe`, `deckkraft`, `normal`, `orm`, `ao`,
+`rauheit`, `metall`, `leucht`.
+
+**Gute Groesse:** 1K (1024) fuer kleine Dinge, 2K fuer Boeden und
+Waende. 4K kostet viel Speicher und bringt aus Spielerhoehe kaum
+etwas. Jedes Bild wird einmal geladen und von allen Materialien
+geteilt; beim Wechsel der Welt fallen nicht mehr gebrauchte Bilder weg.
 
 ---
 
@@ -647,20 +742,34 @@ material  <name> <r g b> <metallisch> <rauheit> [leucht r g b]
 specular  <0..1>                     auf das zuletzt genannte material
 clearcoat <staerke> <rauheit>        auf das zuletzt genannte material
 glass     <brechung> <dicke> [absorb r g b]   auf das zuletzt genannte material
+texture   <ordner>                   Texturen aus textures/<ordner>/ auf das material
+tiling    <u> [v]                    Wiederholungen der Texturen
+triplanar <meter>                    Texturen weltbezogen, ein Bild je <meter>
+cutout    <0..1>                     Ausschneiden nach Deckkraft (Blaetter, Zaeune)
 
 mesh      <name> plane <groesse> <teilung>
 mesh      <name> cube
 mesh      <name> rounded <groesse> <radius> <teilung>
 mesh      <name> sphere <ringe> <segmente>
 mesh      <name> obj <pfad>
+model     <pfad.glb> <x y z> [name]  glTF-Modell (Kapitel 13); rotate/scale/play/collider wirken darauf
+play      <animation> [einmal]       Animation des letzten model abspielen
 object    <form> <material> <x y z> [name]
 rotate    <x y z>                    auf das zuletzt genannte object
 scale     <wert> oder <x y z>        auf das zuletzt genannte object
-collider  box <hx hy hz> [versatz]   oder   sphere <radius> [versatz]
+collider  box <hx hy hz> [versatz]   oder   sphere <radius> [versatz]   oder   auto (nach model)
 item      <name> [trefferradius] [reichweite]
 zone      <name> <x y z> <hx hy hz>
-light     <x y z> <r g b> <reichweite>
+light     <x y z> <r g b> <reichweite>    Laterne in 3 m Hoehe: etwa 25 13 5.5
 particles <x y z> <richtung x y z> <streuung> <r g b> <groesse> [dauer] [rate]
+```
+
+Ein Material mit Texturen in der Weltdatei:
+
+```
+material  boden   1 1 1   0.0 1.0
+texture   holzboden
+triplanar 2.0
 ```
 
 Ein unbekanntes Schluesselwort bricht mit "Weltdatei Zeile n: ..." ab.
@@ -870,7 +979,142 @@ einen neuen Weg; Ecken werden nicht diagonal geschnitten.
 
 ---
 
-## 13. Skelett und Haut
+## 13. Modelle und Animationen (glTF)
+
+Echte Modelle - Figuren, Moebel, Waffen, ganze Raeume - kommen als
+**glTF 2.0** in die Engine. Das ist das Standardformat fuer
+Spiele-Modelle: Blender speichert es direkt (Datei > Exportieren >
+glTF 2.0), und fast alle Seiten bieten es an (Sketchfab, Poly Haven,
+Quaternius, Kenney, Mixamo ueber Blender).
+
+Zwei Formen werden gelesen:
+
+* `.glb` - **eine Datei**, alles drin (empfohlen)
+* `.gltf` - Text mit `.bin` und Bildern daneben
+
+Die Datei kommt nach `src/main/resources/models/`.
+
+### Laden und aufstellen
+
+```java
+Model wache = Model.load("/models/wache.glb");        // einmal laden
+Actor figur = wache.spawn(scene)                       // in die Szene stellen
+        .position(3, 0, -2)
+        .rotation(0, 180, 0)
+        .scale(1.0f);
+```
+
+`Model` sind die Daten, `Actor` ist eine Figur in der Szene. Aus einem
+Model kann man beliebig viele Figuren machen - Formen und Bilder
+liegen nur einmal im Speicher und auf der Grafikkarte. Zweimal
+`Model.load` mit demselben Pfad liefert dasselbe Model.
+
+Alles aus der Datei wird uebernommen:
+
+| aus glTF | in der Engine |
+|----------|---------------|
+| Knotenbaum mit Verschiebung, Drehung, Groesse | Teile sitzen richtig zueinander |
+| Materialien (PBR) | Farbe, Metall, Rauheit, Leuchten, Deckkraft |
+| Bilder: Farbe, Normalen, Metall/Rauheit, Verdeckung, Leuchten | wie bei Texturen (Kapitel 6), auch in der `.glb` eingebettet |
+| `alphaMode` MASK / BLEND, `doubleSided` | Ausschneiden, Durchsichtig, beidseitig |
+| Glas (`KHR_materials_transmission`, `ior`, `volume`) | Glas-Material |
+| Leuchtstaerke (`KHR_materials_emissive_strength`) | helleres Leuchten |
+| Skelett (Skin) mit bis zu 4 Knochen je Ecke, beliebig viele Knochen | Haut bewegt sich mit |
+| Animationen (LINEAR, STEP, CUBICSPLINE) | abspielbar per Name |
+
+### Animationen
+
+```java
+figur.play("Laufen");                    // wiederholt, weich eingeblendet (0,2 s)
+figur.play("Springen", false);           // einmal, bleibt am Ende stehen
+figur.play("Sterben", false, 0.5f);      // einmal, 0,5 s Ueberblenden
+figur.stop();                            // zurueck in die Ruhehaltung
+figur.speed = 1.5f;                      // schneller
+
+figur.playing();                         // Name der laufenden Animation
+figur.finished();                        // einmal-Animation zu Ende?
+wache.animations();                      // alle Namen in der Datei
+```
+
+**Ueberblenden** mischt die alte und die neue Animation weich, statt
+hart zu springen - so geht Gehen fluessig in Rennen ueber. Ruft man
+`play` jedes Bild mit derselben Animation auf, passiert nichts; man
+kann es also einfach in `update` schreiben:
+
+```java
+figur.play(player.running() ? "Rennen" : moving ? "Gehen" : "Stehen");
+```
+
+`Game` bewegt alle Figuren von selbst einmal je Bild
+(`scene.animate(dt)`), man muss dafuer nichts aufrufen.
+
+### Dinge an Knochen haengen
+
+```java
+Node lampe = scene.add(Mesh.cube(), metall).scale(0.1f, 0.1f, 0.3f);
+figur.attach(lampe, "Hand_R");           // folgt der Hand
+lampe.position(0, 0.05f, 0.1f);          // Versatz relativ zur Hand
+
+Vertex kopf = figur.point("Kopf");       // wo ist der Kopf gerade?
+figur.release(lampe);                    // wieder loesen
+```
+
+Die Knochennamen stehen in der Datei (in Blender im Outliner).
+
+### Figur als Gegner
+
+```java
+Mob wache = world.spawn(new Mob(8, 0, 8).show(Model.load("/models/wache.glb").spawn(scene)));
+wache.behaviour((mob, w, dt) -> mob.think(w, player.body.position, dt));
+```
+
+Die Figur folgt dem Koerper und schaut in Laufrichtung (glTF-Modelle
+schauen nach +Z). `world.remove(wache)` nimmt die Figur mit aus der
+Szene.
+
+### Groesse und Kollision
+
+```java
+Vertex groesse = figur.size();           // Breite, Hoehe, Tiefe in Metern
+world.add(Collider.box(new Vertex(3, groesse.y / 2, -2), groesse.mul(0.5f)));
+```
+
+In der Weltdatei geht das mit `collider auto`.
+
+### In der Weltdatei
+
+```
+model   /models/kiste.glb   2 0 -3   truhe
+rotate  0 45 0
+scale   1.2
+play    Oeffnen einmal
+collider auto
+```
+
+`rotate`, `scale`, `play` und `collider` wirken auf das zuletzt
+genannte `model`. Im Code findet man die Figur mit
+`Actor.find(scene, "truhe")`.
+
+### Tipps fuer eigene Modelle
+
+* **Masstab:** 1 Einheit = 1 Meter. Figuren stehen mit den Fuessen auf
+  y = 0.
+* **Blickrichtung:** Figuren schauen nach +Z (Blender: -Y vorne,
+  der glTF-Export dreht das richtig).
+* **Blender-Export:** Format `glb`, "Anwenden: Modifikatoren" an,
+  Animationen an. Texturen werden mit eingepackt.
+* **Groesse der Bilder:** 1K bis 2K; eine Figur braucht selten mehr.
+* **Polygone:** Figuren 5 000 bis 30 000 Dreiecke, Kisten und Moebel
+  weniger. Viele gleiche Dinge sind billig, weil die Daten geteilt
+  werden.
+* **Nicht unterstuetzt:** Morph-Ziele (Gesichtsausdruecke), Kameras
+  und Lichter aus der Datei, Draco-Kompression, KTX2-Bilder. Solche
+  Dateien in Blender ohne diese Optionen neu exportieren.
+
+### Skelett von Hand
+
+Fuer einfache, im Code gebaute Figuren gibt es weiter das kleine
+Skelett ohne Datei:
 
 ```java
 Skeleton skelett = new Skeleton();
@@ -886,9 +1130,7 @@ gehen.track("knie").key(0, 0, 0, 0).key(0.5f, 0, 0, 40).key(1.0f, 0, 0, 0);
 gehen.update(skelett, dt);
 ```
 
-Je Ecke wirken zwei Knochen, hoechstens 32 Knochen je Skelett
-(`Skeleton.MAX_BONES`). Der Vertex-Shader mischt sie ueber `uBones`
-und `aSkin`.
+Hoechstens 32 Knochen. Fuer alles Ernsthafte ist glTF der bessere Weg.
 
 ---
 
@@ -1266,6 +1508,10 @@ gleich aus; an der Grenze zweier Stufen wird ueberblendet. Die
 Stufen haengen nur an der Kameraposition, nicht an der Blickrichtung -
 Drehen aendert keinen Schatten.
 
+**Lampen und ihre Kugel.** Steckt das Licht in einem Ding (Gluehbirne,
+Laternenkugel), wirft dieses Ding keinen Schatten fuer seine eigene
+Lampe - sonst bliebe das Licht darin gefangen.
+
 **Schatten der Lampen.** Die bis zu drei naechsten Lampen (`shadows`)
 werfen Schatten in Wuerfelkarten. Jedes Bild wird eine davon
 erneuert, so folgen die Schatten bewegten Figuren. Genutzt werden
@@ -1371,6 +1617,21 @@ stehen die Zeiten auf der Konsole.
   Ueberstrahlen auf Schwarz gesetzt und koennen sich nicht mehr
   ausbreiten. Bleiben Sprenkel neben Lampen, `shadows 0` probieren.
 * **Meldung "OpenGL-Fehler in ..."**: der genannte Durchgang ist schuld.
+* **"Modell nicht ladbar: ..."**: Pfad beginnt mit `/models/...` und
+  die Datei liegt unter `src/main/resources/models/`. Bei `.gltf`
+  muessen `.bin` und Bilder daneben liegen.
+* **Modell ist riesig, winzig oder liegt**: in Blender "Masstab
+  anwenden" (Strg+A) und neu exportieren, oder `scale(...)` /
+  `rotation(...)` am Actor.
+* **"Animation 'x' gibt es nicht"**: die Meldung nennt alle vorhandenen
+  Namen.
+* **"Keine Texturen gefunden in ..."**: Ordner liegt nicht unter
+  `src/main/resources/textures/` oder die Dateinamen enthalten keine der
+  erkannten Arten (Kapitel 6). Die Form bleibt dann einfarbig.
+* **"Textur nicht ladbar: ..."**: Bildformat pruefen (PNG oder JPG,
+  kein EXR/TGA). Statt des Bildes wird Weiss genommen.
+* **Oberflaeche wirkt "falsch herum" beleuchtet**: DirectX-Normalen, die
+  nicht `DX` im Namen tragen - umbenennen oder `normalFlipGreen = true`.
 * **Glas bleibt schwarz**: das Material auf `refracting = false` setzen;
   es wird dann nur ueber `alpha` gemischt.
 * **Eine Sonde darf nicht in einem Objekt stecken.** Sie fotografiert

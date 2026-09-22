@@ -1,0 +1,405 @@
+{
+ "asset": {
+  "version": "2.0"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "nodes": [
+    0
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "Kiste",
+   "mesh": 0,
+   "children": [
+    1,
+    2,
+    4
+   ]
+  },
+  {
+   "name": "Scharnier",
+   "translation": [
+    0,
+    0.35,
+    -0.4
+   ],
+   "children": [
+    3
+   ]
+  },
+  {
+   "name": "Blatt",
+   "mesh": 2,
+   "translation": [
+    0.6,
+    0,
+    0
+   ]
+  },
+  {
+   "name": "Deckel",
+   "mesh": 1,
+   "translation": [
+    0,
+    0.05,
+    0.4
+   ]
+  },
+  {
+   "name": "Griff",
+   "mesh": 1,
+   "matrix": [
+    1.2246468525851679e-17,
+    0.0,
+    -0.20000000298023224,
+    0.0,
+    0.0,
+    1.5,
+    0.0,
+    0.0,
+    0.20000000298023224,
+    0.0,
+    1.2246468525851679e-17,
+    0.0,
+    0.6000000238418579,
+    0.0,
+    0.0,
+    1.0
+   ]
+  }
+ ],
+ "meshes": [
+  {
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 3,
+     "material": 0
+    }
+   ]
+  },
+  {
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 4,
+      "NORMAL": 5,
+      "TEXCOORD_0": 6
+     },
+     "indices": 7,
+     "material": 0
+    }
+   ]
+  },
+  {
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 8,
+      "TEXCOORD_0": 9
+     },
+     "indices": 10,
+     "material": 1
+    }
+   ]
+  }
+ ],
+ "materials": [
+  {
+   "name": "Holz",
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 0
+    },
+    "metallicRoughnessTexture": {
+     "index": 2
+    },
+    "baseColorFactor": [
+     0.5,
+     0.5,
+     0.5,
+     1
+    ],
+    "metallicFactor": 0.0
+   },
+   "occlusionTexture": {
+    "index": 1
+   },
+   "emissiveFactor": [
+    0.1,
+    0.05,
+    0
+   ]
+  },
+  {
+   "name": "Blatt",
+   "alphaMode": "MASK",
+   "alphaCutoff": 0.4,
+   "doubleSided": true,
+   "pbrMetallicRoughness": {
+    "baseColorTexture": {
+     "index": 3
+    },
+    "metallicFactor": 0,
+    "roughnessFactor": 0.7
+   }
+  }
+ ],
+ "textures": [
+  {
+   "source": 0
+  },
+  {
+   "source": 1
+  },
+  {
+   "source": 2
+  },
+  {
+   "source": 3
+  }
+ ],
+ "images": [
+  {
+   "uri": "kiste_farbe.png"
+  },
+  {
+   "uri": "kiste%20ao.png"
+  },
+  {
+   "uri": "kiste_mr.png"
+  },
+  {
+   "uri": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAABSUlEQVR4nO2aSxKDIBQEYyr3P0Numqyw9Il8FGw+0zuzwJkWoqUsr+9rat50ABoJoAPQSAAdgEYC6AA0EkAHoJEAOgDN9AI+lcf/FRxrKTjWSmkBJQvHxi4ipJSAmsVj57wl4q4AorjlloirAloobrkkIldAi8UtWSJyboM9lN+SlDdVQG/lHdHcsSXQa/EtwSUx/ZNgSMAIV3+Lt8+ZgNHKOw69fAJGLe/Y9dN/gDke/eo71p6aAXQAGgmgA9BIAB2ARgLoADQSQAegsQKqfHxokLWnZoDnt9Fnwa7f2QwYVcKhV2gJjCZBL0V9xF6LO2s9vygJzuTUGdDrcojmzlkCvUlIypv7cbSHJVH167A9SUsiHt0fYE9KikB3iNgQT4poao+Qw4aabpeYpfk7x/RPghJAB6CRADoAjQTQAWgkgA5AIwF0AJo/GE0gPaBbBSwAAAAASUVORK5CYII="
+  }
+ ],
+ "animations": [
+  {
+   "name": "Deckel",
+   "samplers": [
+    {
+     "input": 11,
+     "output": 12,
+     "interpolation": "CUBICSPLINE"
+    }
+   ],
+   "channels": [
+    {
+     "sampler": 0,
+     "target": {
+      "node": 1,
+      "path": "rotation"
+     }
+    }
+   ]
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 24,
+   "type": "VEC3",
+   "min": [
+    -0.5,
+    -0.3499999940395355,
+    -0.4000000059604645
+   ],
+   "max": [
+    0.5,
+    0.3499999940395355,
+    0.4000000059604645
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 24,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 24,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5125,
+   "count": 36,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5126,
+   "count": 24,
+   "type": "VEC3",
+   "min": [
+    -0.5199999809265137,
+    -0.05000000074505806,
+    -0.41999998688697815
+   ],
+   "max": [
+    0.5199999809265137,
+    0.05000000074505806,
+    0.41999998688697815
+   ]
+  },
+  {
+   "bufferView": 5,
+   "componentType": 5126,
+   "count": 24,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 6,
+   "componentType": 5126,
+   "count": 24,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 7,
+   "componentType": 5125,
+   "count": 36,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 8,
+   "componentType": 5126,
+   "count": 4,
+   "type": "VEC3",
+   "min": [
+    -0.30000001192092896,
+    0.0,
+    0.0
+   ],
+   "max": [
+    0.30000001192092896,
+    0.6000000238418579,
+    0.0
+   ]
+  },
+  {
+   "bufferView": 9,
+   "componentType": 5126,
+   "count": 4,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 10,
+   "componentType": 5123,
+   "count": 6,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 11,
+   "componentType": 5126,
+   "count": 2,
+   "type": "SCALAR",
+   "min": [
+    0.0
+   ],
+   "max": [
+    1.0
+   ]
+  },
+  {
+   "bufferView": 12,
+   "componentType": 5126,
+   "count": 6,
+   "type": "VEC4"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 288,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 288,
+   "byteLength": 288,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 576,
+   "byteLength": 192,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 768,
+   "byteLength": 144,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 912,
+   "byteLength": 288,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 1200,
+   "byteLength": 288,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 1488,
+   "byteLength": 192,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 1680,
+   "byteLength": 144,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 1824,
+   "byteLength": 48,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 1872,
+   "byteLength": 32,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 1904,
+   "byteLength": 12,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 1916,
+   "byteLength": 8
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 1924,
+   "byteLength": 96
+  }
+ ],
+ "buffers": [
+  {
+   "uri": "kiste.bin",
+   "byteLength": 2020
+  }
+ ]
+}

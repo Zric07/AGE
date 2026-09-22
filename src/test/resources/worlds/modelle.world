@@ -1,0 +1,5 @@
+model /models/figur.glb 3 0 0 wache
+scale 1.5
+rotate 0 180 0
+play Winken
+collider auto

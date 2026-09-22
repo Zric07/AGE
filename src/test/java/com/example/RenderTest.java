@@ -2,7 +2,10 @@ package com.example;
 
 import com.example.engine.math.Vertex;
 import com.example.engine.render.Cascades;
+import com.example.engine.render.Bitmap;
 import com.example.engine.render.ShadowMap;
+import com.example.engine.scene.Material;
+import com.example.engine.scene.TextureFolder;
 
 import static com.example.Check.*;
 
@@ -11,6 +14,42 @@ public class RenderTest {
         splits();
         rasterung();
         takt();
+        texturen();
+    }
+
+    static void texturen() {
+        check("Textur: Farbe erkannt", "farbe".equals(TextureFolder.kind("Wood_2K_Color.jpg")), "");
+        check("Textur: Poly-Haven-Namen", "farbe".equals(TextureFolder.kind("wood_floor_diff_1k.jpg"))
+              && "orm".equals(TextureFolder.kind("wood_floor_arm_1k.jpg"))
+              && "normal".equals(TextureFolder.kind("wood_floor_nor_gl_1k.png")), "");
+        check("Textur: Ordnername stoert nicht", "farbe".equals(TextureFolder.kind("Metal032_1K-JPG_Color.jpg")),
+              TextureFolder.kind("Metal032_1K-JPG_Color.jpg"));
+        check("Textur: Hoehenkarte wird uebergangen", TextureFolder.kind("Rock_Displacement.png") == null, "");
+        check("Textur: fremde Dateien bleiben weg", TextureFolder.kind("readme.txt") == null, "");
+
+        Material m = Material.textured("probe");
+
+        check("Textur: Ordner findet die Farbe", m.albedoMap != null && m.albedoMap.endsWith("Probe_1K_Color.png"),
+              m.albedoMap + "");
+        check("Textur: OpenGL-Normalen bevorzugt", m.normalMap != null && m.normalMap.endsWith("NormalGL.png")
+              && !m.normalFlipGreen, m.normalMap + "");
+        check("Textur: Rauheit wirkt voll", m.roughnessMap != null && near(m.roughness, 1.0f), m.roughness + "");
+        check("Textur: Hoehe nicht genutzt", m.textured() && m.occlusionMap == null, "");
+
+        Bitmap color = Bitmap.read(m.albedoMap);
+        check("Textur: Bild gelesen", color.width == 2 && color.height == 2, color.width + "x" + color.height);
+        check("Textur: unten zuerst wie OpenGL", color.channel(0, 0, 0) == 10 && color.channel(0, 1, 0) == 200,
+              color.channel(0, 0, 0) + "");
+
+        Bitmap packed = Bitmap.pack(null, Bitmap.read(m.roughnessMap), null);
+        check("Textur: Rauheit landet in Gruen", packed.channel(0, 0, 1) == 77, packed.channel(0, 0, 1) + "");
+        check("Textur: fehlendes AO ist voll hell", packed.channel(0, 0, 0) == 255, "");
+
+        check("Textur: Normale umdrehen fuer DirectX",
+              Bitmap.solid(128, 100, 255, 255).flipGreen().channel(0, 0, 1) == 155, "");
+
+        Material leer = new Material(new com.example.engine.math.Vertex(1, 1, 1), 0, 1).textures("gibtesnicht");
+        check("Textur: fehlender Ordner laesst die Farbe", !leer.textured(), "");
     }
 
     static void takt() {

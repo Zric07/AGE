@@ -1,13 +1,11 @@
 #version 330 core
 in vec3 vWorldPos;
 in vec3 vNormal;
+in vec2 vUV;
+in vec4 vTangent;
 
-uniform sampler2DShadow uShadowMap0;
-uniform sampler2DShadow uShadowMap1;
-uniform sampler2DShadow uShadowMap2;
-uniform sampler2D uShadowDepth0;
-uniform sampler2D uShadowDepth1;
-uniform sampler2D uShadowDepth2;
+uniform sampler2DArrayShadow uShadowMap;
+uniform sampler2DArray uShadowDepth;
 uniform int   uCascadeCount;
 uniform mat4  uCascadeMatrix[3];
 uniform vec3  uCascadeCentre[3];
@@ -23,6 +21,16 @@ uniform vec3  uEmissive;
 uniform float uAlpha;
 uniform float uClearcoat;
 uniform float uClearcoatRoughness;
+
+uniform sampler2D uColorMap;
+uniform sampler2D uNormalMap;
+uniform sampler2D uSurfaceMap;
+uniform sampler2D uEmissiveMap;
+uniform int   uHasNormal;
+uniform vec2  uTiling;
+uniform float uTriplanar;
+uniform float uNormalStrength;
+uniform float uCutout;
 
 uniform vec3  uLightDir;
 uniform vec3  uLightColor;
@@ -121,20 +129,84 @@ vec2 vogel(int i, int count, float turn) {
 }
 
 float shadowTest(int level, vec3 uvz) {
-    if (level == 0) return texture(uShadowMap0, uvz);
-    if (level == 1) return texture(uShadowMap1, uvz);
-    return texture(uShadowMap2, uvz);
+    return texture(uShadowMap, vec4(uvz.xy, float(level), uvz.z));
 }
 
 float shadowDepth(int level, vec2 uv) {
-    if (level == 0) return texture(uShadowDepth0, uv).r;
-    if (level == 1) return texture(uShadowDepth1, uv).r;
-    return texture(uShadowDepth2, uv).r;
+    return texture(uShadowDepth, vec3(uv, float(level))).r;
+}
+
+struct Surface {
+    vec4 color;
+    vec3 normal;
+    vec3 orm;
+    vec3 glow;
+};
+
+vec3 unpackNormal(vec4 texel) {
+    vec3 n = texel.xyz * 2.0 - 1.0;
+    n.xy *= uNormalStrength;
+    return n;
+}
+
+Surface sampleUV(vec3 N) {
+    vec2 uv = vUV * uTiling;
+    Surface s;
+
+    s.color = texture(uColorMap, uv);
+    s.orm = texture(uSurfaceMap, uv).rgb;
+    s.glow = texture(uEmissiveMap, uv).rgb;
+    s.normal = N;
+
+    if (uHasNormal == 1) {
+        vec3 T = normalize(vTangent.xyz - N * dot(vTangent.xyz, N));
+        vec3 B = cross(N, T) * (vTangent.w < 0.0 ? -1.0 : 1.0);
+        vec3 n = unpackNormal(texture(uNormalMap, uv));
+
+        s.normal = normalize(T * n.x + B * n.y + N * n.z);
+    }
+    return s;
+}
+
+Surface sampleWorld(vec3 N) {
+    vec3 p = vWorldPos / uTriplanar;
+    vec3 w = pow(abs(N), vec3(4.0));
+    w /= w.x + w.y + w.z;
+
+    vec3 side = vec3(N.x < 0.0 ? -1.0 : 1.0, N.y < 0.0 ? -1.0 : 1.0, N.z < 0.0 ? -1.0 : 1.0);
+    vec2 uvX = vec2(p.z * side.x, p.y);
+    vec2 uvY = vec2(p.x * side.y, p.z);
+    vec2 uvZ = vec2(-p.x * side.z, p.y);
+
+    Surface s;
+    s.color = texture(uColorMap, uvX) * w.x + texture(uColorMap, uvY) * w.y + texture(uColorMap, uvZ) * w.z;
+    s.orm = texture(uSurfaceMap, uvX).rgb * w.x + texture(uSurfaceMap, uvY).rgb * w.y
+          + texture(uSurfaceMap, uvZ).rgb * w.z;
+    s.glow = texture(uEmissiveMap, uvX).rgb * w.x + texture(uEmissiveMap, uvY).rgb * w.y
+           + texture(uEmissiveMap, uvZ).rgb * w.z;
+    s.normal = N;
+
+    if (uHasNormal == 1) {
+        vec3 nX = unpackNormal(texture(uNormalMap, uvX));
+        vec3 nY = unpackNormal(texture(uNormalMap, uvY));
+        vec3 nZ = unpackNormal(texture(uNormalMap, uvZ));
+
+        nX.x *= side.x;
+        nY.x *= side.y;
+        nZ.x *= -side.z;
+
+        nX = vec3(nX.xy + N.zy, abs(nX.z) * N.x);
+        nY = vec3(nY.xy + N.xz, abs(nY.z) * N.y);
+        nZ = vec3(nZ.xy + N.xy, abs(nZ.z) * N.z);
+
+        s.normal = normalize(nX.zyx * w.x + nY.xzy * w.y + nZ.xyz * w.z);
+    }
+    return s;
 }
 
 float cascadeShadow(int level, vec3 N, vec3 L, float ndotl, float turn) {
     float texel = uCascadeTexel[level];
-    float span = texel * float(textureSize(uShadowDepth0, 0).x);
+    float span = texel * float(textureSize(uShadowDepth, 0).x);
     float slope = 1.0 - ndotl;
 
     vec3 pos = vWorldPos + N * texel * (1.0 + 1.5 * slope);
@@ -164,7 +236,7 @@ float cascadeShadow(int level, vec3 N, vec3 L, float ndotl, float turn) {
     }
 
     float gap = (uvz.z - blockers / found) * uCascadeDepth[level];
-    float radius = max(gap * LIGHT_SIZE, texel * 1.2) / span;
+    float radius = max(gap * LIGHT_SIZE, texel * 2.0) / span;
     float lit = 0.0;
 
     for (int i = 0; i < SHADOW_TAPS; i++) {
@@ -251,10 +323,23 @@ vec3 probeDirection(vec3 R) {
 }
 
 void main() {
-    vec3 albedo = pow(uAlbedo, vec3(2.2));
-
     vec3 N = length(vNormal) > 0.0001 ? normalize(vNormal) : vec3(0.0, 1.0, 0.0);
     N = gl_FrontFacing ? N : -N;
+
+    Surface surface = uTriplanar > 0.0 ? sampleWorld(N) : sampleUV(N);
+
+    if (surface.color.a < uCutout) {
+        discard;
+    }
+
+    vec3 albedo = pow(uAlbedo, vec3(2.2)) * surface.color.rgb;
+    float alphaMap = uCutout > 0.0 ? 1.0 : surface.color.a;
+
+    vec3 geometric = N;
+    N = surface.normal;
+
+    float metallic = uMetallic * surface.orm.b;
+    float mapOcclusion = surface.orm.r;
 
     vec3 V = normalize(uViewPos - vWorldPos);
     vec3 L = normalize(uLightDir);
@@ -263,13 +348,13 @@ void main() {
     vec3 dNdx = dFdx(N);
     vec3 dNdy = dFdy(N);
     float variance = 0.25 * (dot(dNdx, dNdx) + dot(dNdy, dNdy));
-    float roughness = clamp(uRoughness + min(2.0 * variance, 0.18), 0.045, 1.0);
+    float roughness = clamp(uRoughness * surface.orm.g + min(2.0 * variance, 0.18), 0.045, 1.0);
 
     float ndotv = max(dot(N, V), 0.0001);
     float transmission = float(uRefract);
 
-    vec3 F0 = mix(vec3(0.16 * uSpecular * uSpecular), albedo, uMetallic);
-    vec3 diffuse = albedo * (1.0 - uMetallic) * (1.0 - transmission);
+    vec3 F0 = mix(vec3(0.16 * uSpecular * uSpecular), albedo, metallic);
+    vec3 diffuse = albedo * (1.0 - metallic) * (1.0 - transmission);
 
     vec2 ab = texture(uBrdfLut, vec2(ndotv, roughness)).rg;
     vec3 scatter = multiScatter(F0, ab);
@@ -286,7 +371,7 @@ void main() {
 
     float widened = clamp(roughness + uSunAngularRadius * 0.5, 0.0, 1.0);
     float normalisation = (roughness / widened) * (roughness / widened);
-    float sun = sunShadow(N, L, dot(N, L));
+    float sun = sunShadow(geometric, L, dot(geometric, L));
 
     vec3 direct = shade(N, V, Lsun, diffuse, F0, roughness, scatter * normalisation) * uLightColor * sun;
 
@@ -298,7 +383,7 @@ void main() {
 
         if (attenuation > 0.0001) {
             vec3 Lp = toLight / dist;
-            float blocked = i < uPointShadowCount && dot(N, Lp) > 0.0 ? pointShadow(i, N, Lp) : 1.0;
+            float blocked = i < uPointShadowCount && dot(N, Lp) > 0.0 ? pointShadow(i, geometric, Lp) : 1.0;
 
             direct += shade(N, V, Lp, diffuse, F0, roughness, scatter) * uPointColor[i] * attenuation * blocked;
         }
@@ -306,7 +391,7 @@ void main() {
 
     vec3 Fa = fresnelRoughness(ndotv, F0, roughness);
 
-    float occlusion = uUseSSAO == 1 ? texture(uSSAO, gl_FragCoord.xy / uScreenSize).r : 1.0;
+    float occlusion = (uUseSSAO == 1 ? texture(uSSAO, gl_FragCoord.xy / uScreenSize).r : 1.0) * mapOcclusion;
     float specOcclusion = clamp(pow(ndotv + occlusion, exp2(-16.0 * roughness - 1.0)) - 1.0 + occlusion, 0.0, 1.0);
 
     float horizon = clamp(1.0 + dot(R, N), 0.0, 1.0);
@@ -316,7 +401,7 @@ void main() {
     vec3 ambient = (vec3(1.0) - Fa) * diffuse * texture(uIrradiance, N).rgb * occlusion
                  + reflection * (F0 * ab.x + ab.y) * scatter * specOcclusion;
 
-    vec3 color = ambient + direct + uEmissive;
+    vec3 color = ambient + direct + uEmissive * surface.glow;
 
     if (uClearcoat > 0.0) {
         float ccRough = clamp(uClearcoatRoughness, 0.03, 1.0);
@@ -327,7 +412,7 @@ void main() {
         color = color * (1.0 - ccFresnel * uClearcoat) + (ccDirect + ccReflection * ccFresnel) * uClearcoat;
     }
 
-    float alpha = uAlpha;
+    float alpha = uAlpha * alphaMap;
 
     if (uRefract == 1) {
         vec3 bent = refract(-V, N, 1.0 / max(uIor, 1.0));

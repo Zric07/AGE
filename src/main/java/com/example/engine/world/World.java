@@ -141,6 +141,10 @@ public class World {
             scene.remove(mob.node);
             mob.node = null;
         }
+        if (mob.actor != null) {
+            mob.actor.detach();
+            mob.actor = null;
+        }
     }
 
     public List<Mob> mobs() {

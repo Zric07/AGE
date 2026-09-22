@@ -95,15 +95,15 @@ public class AnimTest {
 
         int count = limb.verts.length / Mesh.STRIDE;
 
-        check("Haut: ein Indexpaar je Ecke", limb.boneIndex.length == count * 2, limb.boneIndex.length + "");
+        check("Haut: vier Knochen je Ecke", limb.boneIndex.length == count * 4, limb.boneIndex.length + "");
 
         boolean sums = true;
         boolean bottom = true;
         boolean top = true;
 
         for (int i = 0; i < count; i++) {
-            float a = limb.boneWeight[i * 2];
-            float b = limb.boneWeight[i * 2 + 1];
+            float a = limb.boneWeight[i * 4];
+            float b = limb.boneWeight[i * 4 + 1];
             float y = limb.verts[i * Mesh.STRIDE + 1];
 
             sums &= Math.abs(a + b - 1.0f) < 0.001f;

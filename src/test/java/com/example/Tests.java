@@ -7,7 +7,8 @@ public class Tests {
         section("Welt und Weltdateien", WorldTest::run);
         section("Spielfiguren, Leben, Beutel, Einstellungen", GameTest::run);
         section("Skelett und Haut", AnimTest::run);
-        section("Schattenstufen", RenderTest::run);
+        section("Modelle (glTF)", ModelTest::run);
+        section("Schattenstufen und Texturen", RenderTest::run);
         section("Netz und Mehrspieler", NetTest::run);
         section("Datenbank", DatabaseTest::run);
         section("Ton", AudioTest::run);

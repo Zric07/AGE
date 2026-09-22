@@ -23,7 +23,10 @@ public class Renderer {
     private static final float SHADOW_RANGE = 8.0f;
     private static final int MAX_POINT_LIGHTS = 4;
 
-    private static final int SHADOW_UNIT = 1;
+    private static final int COLOR_UNIT = 0;
+    private static final int NORMAL_UNIT = 1;
+    private static final int SURFACE_UNIT = 2;
+    private static final int SHADOW_UNIT = 3;
     private static final int SSAO_UNIT = 4;
     private static final int IRRADIANCE_UNIT = 5;
     private static final int PREFILTER_UNIT = 6;
@@ -31,6 +34,8 @@ public class Renderer {
     private static final int POINT_UNIT = 8;
     private static final int SCENE_UNIT = 11;
     private static final int RAW_SHADOW_UNIT = 12;
+    private static final int EMISSIVE_UNIT = 13;
+    private static final int BONE_UNIT = 14;
 
     private static final String[] CASCADE_MATRIX = names("uCascadeMatrix[", 3);
     private static final String[] CASCADE_CENTRE = names("uCascadeCentre[", 3);
@@ -57,6 +62,8 @@ public class Renderer {
     private final PostProcess post = new PostProcess();
     private final EnvMap env = new EnvMap();
     private final Frustum frustum = new Frustum();
+    private final Textures textures = new Textures();
+    private final BoneBuffers boneBuffers = new BoneBuffers();
     private final Profiler profiler = new Profiler();
     private final List<Node> solid = new ArrayList<>();
     private final List<Node> transparent = new ArrayList<>();
@@ -106,6 +113,8 @@ public class Renderer {
         this.scene = scene;
 
         resetState();
+        textures.keepOnly(scene);
+        boneBuffers.keepOnly(scene);
         chooseLights(scene.probes().get(0));
 
         for (int level = 0; level < cascades.count(); level++) {
@@ -148,7 +157,8 @@ public class Renderer {
 
     public String report() {
         return profiler.report() + "\n"
-                + String.format("%-14s %6d", "sichtbar", solid.size() + transparent.size());
+                + String.format("%-14s %6d%n", "sichtbar", solid.size() + transparent.size())
+                + String.format("%-14s %6d", "Texturen", textures.count());
     }
 
     public void refreshPointShadows() {
@@ -170,6 +180,10 @@ public class Renderer {
                 camera.fieldOfView, (float) width / height, NEAR_PLANE, FAR_PLANE);
         Matrix view = camera.viewMatrix();
         Matrix viewProjection = projection.multiply(view);
+
+        if (frame % 600 == 0) {
+            boneBuffers.keepOnly(scene);
+        }
 
         particles.update(dt);
         frustum.update(viewProjection);
@@ -249,6 +263,8 @@ public class Renderer {
 
     public void destroy() {
         env.destroy();
+        textures.destroy();
+        boneBuffers.destroy();
         cascades.destroy();
 
         for (PointShadow shadow : pointShadows) {
@@ -280,11 +296,16 @@ public class Renderer {
     private void assignUnits() {
         glUseProgram(program);
 
-        for (int i = 0; i < Cascades.MAX; i++) {
-            setInt("uShadowMap" + i, SHADOW_UNIT + i);
-            setInt("uShadowDepth" + i, RAW_SHADOW_UNIT + i);
-            glBindSampler(RAW_SHADOW_UNIT + i, rawSampler);
-        }
+        setInt("uShadowMap", SHADOW_UNIT);
+        setInt("uShadowDepth", RAW_SHADOW_UNIT);
+        glBindSampler(RAW_SHADOW_UNIT, rawSampler);
+
+        setInt("uColorMap", COLOR_UNIT);
+        setInt("uNormalMap", NORMAL_UNIT);
+        setInt("uSurfaceMap", SURFACE_UNIT);
+        setInt("uEmissiveMap", EMISSIVE_UNIT);
+        setInt("uBones", BONE_UNIT);
+
         for (int i = 0; i < PointShadow.MAX_LIGHTS; i++) {
             setInt("uPointShadow" + i, POINT_UNIT + i);
         }
@@ -294,6 +315,13 @@ public class Renderer {
         setInt("uPrefilter", PREFILTER_UNIT);
         setInt("uBrdfLut", BRDF_UNIT);
         setInt("uSceneColor", SCENE_UNIT);
+
+        for (int depth : new int[] { depthProgram, shadowProgram, pointDepthProgram }) {
+            glUseProgram(depth);
+            glUniform1i(location(depth, "uColorMap"), COLOR_UNIT);
+            glUniform1i(location(depth, "uBones"), BONE_UNIT);
+        }
+        glUseProgram(0);
     }
 
     private void done(String where) {
@@ -324,7 +352,7 @@ public class Renderer {
         transparent.clear();
 
         for (Node node : scene.nodes()) {
-            if (!frustum.contains(node.position, node.boundingRadius())) {
+            if (!frustum.contains(node.center(), node.boundingRadius())) {
                 continue;
             }
 
@@ -336,9 +364,9 @@ public class Renderer {
         }
 
         solid.sort((a, b) -> Float.compare(
-                a.position.subtract(eye).length(), b.position.subtract(eye).length()));
+                a.center().subtract(eye).length(), b.center().subtract(eye).length()));
         transparent.sort((a, b) -> Float.compare(
-                b.position.subtract(eye).length(), a.position.subtract(eye).length()));
+                b.center().subtract(eye).length(), a.center().subtract(eye).length()));
     }
 
     private void chooseLights(Vertex eye) {
@@ -390,7 +418,7 @@ public class Renderer {
 
         glUseProgram(shadowProgram);
         beginShadowState();
-        cascades.map(level).begin();
+        cascades.map().begin(level);
         setMatrix(shadowProgram, "uLightSpaceMatrix", light);
 
         for (Node node : scene.nodes()) {
@@ -406,7 +434,7 @@ public class Renderer {
 
     private static boolean insideLight(Matrix light, Node node, float radius) {
         float[] m = light.m;
-        Vertex p = node.position;
+        Vertex p = node.center();
         float x = m[0] * p.x + m[4] * p.y + m[8] * p.z + m[12];
         float y = m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13];
         float margin = 1.0f + node.boundingRadius() / radius;
@@ -449,8 +477,11 @@ public class Renderer {
             setMatrix(pointDepthProgram, "uLightSpaceMatrix", PointShadow.faceMatrix(face, position));
 
             for (Node node : scene.nodes()) {
+                float distance = node.center().subtract(position).length();
+
                 if (!node.material.transparent()
-                        && node.position.subtract(position).length() < reach + node.boundingRadius()) {
+                        && distance < reach + node.boundingRadius()
+                        && distance > node.boundingRadius()) {
                     drawDepthNode(pointDepthProgram, node);
                 }
             }
@@ -487,12 +518,17 @@ public class Renderer {
     }
 
     private void drawDepthNode(int target, Node node) {
-        setMatrix(target, "uModel", node.model());
-        glUniform1i(location(target, "uSkinned"), node.skinned() ? 1 : 0);
+        Material material = node.material;
 
-        if (node.skinned()) {
-            glUniformMatrix4fv(location(target, "uBones"), false, node.skeleton.palette());
+        if (material.cutout > 0.0f) {
+            bind(COLOR_UNIT, GL_TEXTURE_2D, textures.color(material));
+            glUniform2f(location(target, "uTiling"), material.tilingU, material.tilingV);
         }
+        glUniform1f(location(target, "uCutout"), material.cutout);
+        cullFor(material, target == depthProgram);
+
+        setMatrix(target, "uModel", node.model());
+        bindBones(target, node);
 
         node.mesh.draw();
     }
@@ -581,14 +617,8 @@ public class Renderer {
     }
 
     private void bindTextures() {
-        for (int i = 0; i < cascades.count(); i++) {
-            bind(SHADOW_UNIT + i, GL_TEXTURE_2D, cascades.map(i).texture());
-            bind(RAW_SHADOW_UNIT + i, GL_TEXTURE_2D, cascades.map(i).texture());
-        }
-        for (int i = cascades.count(); i < Cascades.MAX; i++) {
-            bind(SHADOW_UNIT + i, GL_TEXTURE_2D, cascades.map(0).texture());
-            bind(RAW_SHADOW_UNIT + i, GL_TEXTURE_2D, cascades.map(0).texture());
-        }
+        bind(SHADOW_UNIT, GL_TEXTURE_2D_ARRAY, cascades.map().texture());
+        bind(RAW_SHADOW_UNIT, GL_TEXTURE_2D_ARRAY, cascades.map().texture());
 
         bind(SSAO_UNIT, GL_TEXTURE_2D, ssao.texture());
         bind(IRRADIANCE_UNIT, GL_TEXTURE_CUBE_MAP, env.irradianceMap(0));
@@ -604,7 +634,7 @@ public class Renderer {
 
     private void drawNode(Node node) {
         if (env.probeCount() > 1) {
-            int probe = env.nearest(node.position);
+            int probe = env.nearest(node.center());
 
             bind(IRRADIANCE_UNIT, GL_TEXTURE_CUBE_MAP, env.irradianceMap(probe));
             bind(PREFILTER_UNIT, GL_TEXTURE_CUBE_MAP, env.prefilterMap(probe));
@@ -613,6 +643,8 @@ public class Renderer {
 
         Material material = node.material;
 
+        bindMaps(material);
+        cullFor(material, !material.transparent());
         setMatrix(program, "uModel", node.model());
         setMatrix(program, "uNormalMat", node.normalMatrix());
 
@@ -628,13 +660,42 @@ public class Renderer {
         setFloat("uIor", material.ior);
         setFloat("uThickness", material.thickness);
         setVertex("uAbsorption", material.absorption);
-        setInt("uSkinned", node.skinned() ? 1 : 0);
-
-        if (node.skinned()) {
-            glUniformMatrix4fv(location(program, "uBones"), false, node.skeleton.palette());
-        }
+        bindBones(program, node);
 
         node.mesh.draw();
+    }
+
+    private void bindBones(int target, Node node) {
+        boolean skinned = node.skinned();
+
+        glUniform1i(location(target, "uSkinned"), skinned ? 1 : 0);
+        glActiveTexture(GL_TEXTURE0 + BONE_UNIT);
+        glBindTexture(GL_TEXTURE_BUFFER, skinned ? boneBuffers.texture(node.skeleton, frame) : boneBuffers.empty());
+    }
+
+    private static void cullFor(Material material, boolean culling) {
+        boolean both = material.cutout > 0.0f || material.doubleSided;
+
+        if (culling && !both) {
+            glEnable(GL_CULL_FACE);
+        } else if (both) {
+            glDisable(GL_CULL_FACE);
+        }
+    }
+
+    private void bindMaps(Material material) {
+        int normal = textures.normal(material);
+
+        bind(COLOR_UNIT, GL_TEXTURE_2D, textures.color(material));
+        bind(NORMAL_UNIT, GL_TEXTURE_2D, normal);
+        bind(SURFACE_UNIT, GL_TEXTURE_2D, textures.surface(material));
+        bind(EMISSIVE_UNIT, GL_TEXTURE_2D, textures.emissive(material));
+
+        setInt("uHasNormal", normal != 0 ? 1 : 0);
+        glUniform2f(location(program, "uTiling"), material.tilingU, material.tilingV);
+        setFloat("uTriplanar", material.triplanar);
+        setFloat("uNormalStrength", material.normalStrength);
+        setFloat("uCutout", material.cutout);
     }
 
     private static void bind(int unit, int type, int texture) {

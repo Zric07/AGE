@@ -179,6 +179,7 @@ public abstract class Game {
                 accumulator = 0.0f;
             }
 
+            scene.animate(frame);
             renderer.draw(scene, camera, window.width(), window.height(), frame);
             gui.draw(window.width(), window.height());
             window.swap();

@@ -5,6 +5,7 @@ import java.util.Collections;
 import java.util.List;
 
 import com.example.engine.math.Vertex;
+import com.example.engine.model.Actor;
 import com.example.engine.scene.Node;
 
 public class Mob {
@@ -24,6 +25,7 @@ public class Mob {
     public float speed = 2.0f;
     public float health = 10.0f;
     public Node node;
+    public Actor actor;
 
     public State state = State.IDLE;
     public float sightRange = 12.0f;
@@ -57,6 +59,11 @@ public class Mob {
 
     public Mob show(Node node) {
         this.node = node;
+        return this;
+    }
+
+    public Mob show(Actor actor) {
+        this.actor = actor;
         return this;
     }
 
@@ -244,6 +251,10 @@ public class Mob {
         if (node != null) {
             node.position(body.position.x, body.position.y, body.position.z);
             node.rotation(0.0f, facing, 0.0f);
+        }
+        if (actor != null) {
+            actor.position(body.position.x, body.position.y, body.position.z);
+            actor.rotation(0.0f, 180.0f - facing, 0.0f);
         }
     }
 }

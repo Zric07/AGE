@@ -94,17 +94,17 @@ collider box 0.40 2.00 0.40
 
 object kugel kerze 0.0 3.20 -6.0 leuchter0
 scale 0.22
-light 0.0 3.20 -6.0   6.0 3.4 1.5   10.0
+light 0.0 3.20 -6.0   30 17 7.5   10.0
 particles 0.0 3.35 -6.0   0.0 1.0 0.0   0.35   1.0 0.70 0.35   0.04   1.0   10.0
 
 object kugel kerze -7.0 3.20 2.0 leuchter1
 scale 0.22
-light -7.0 3.20 2.0   6.0 3.4 1.5   10.0
+light -7.0 3.20 2.0   30 17 7.5   10.0
 particles -7.0 3.35 2.0   0.0 1.0 0.0   0.35   1.0 0.70 0.35   0.04   1.0   10.0
 
 object kugel kerze 7.0 3.20 -2.0 leuchter2
 scale 0.22
-light 7.0 3.20 -2.0   6.0 3.4 1.5   10.0
+light 7.0 3.20 -2.0   30 17 7.5   10.0
 particles 7.0 3.35 -2.0   0.0 1.0 0.0   0.35   1.0 0.70 0.35   0.04   1.0   10.0
 
 object block glasrein 0.0 2.0 11.6 fensterfront

@@ -97,7 +97,8 @@ public class Music {
             if (running) {
                 line.drain();
             }
-        } catch (IOException | UnsupportedAudioFileException | LineUnavailableException failure) {
+        } catch (IOException | UnsupportedAudioFileException | LineUnavailableException
+                 | IllegalArgumentException | NullPointerException failure) {
             System.err.println("Musik nicht abspielbar: " + resource + " (" + failure.getMessage() + ")");
             running = false;
         } finally {
