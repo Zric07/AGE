@@ -5,12 +5,17 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Random;
 
+import com.example.engine.audio.ReverbZone;
+import com.example.engine.audio.SoundSpot;
 import com.example.engine.math.Vertex;
 import com.example.engine.mesh.Mesh;
+import com.example.engine.mesh.Plants;
 import com.example.engine.model.Actor;
 import com.example.engine.model.Model;
 import com.example.engine.scene.Decal;
@@ -18,10 +23,20 @@ import com.example.engine.scene.Light;
 import com.example.engine.scene.Material;
 import com.example.engine.scene.Node;
 import com.example.engine.scene.Scene;
+import com.example.engine.terrain.Heightmap;
+import com.example.engine.terrain.Planting;
+import com.example.engine.terrain.Terrain;
+import com.example.engine.terrain.Water;
 
 public class WorldFile {
     private final Map<String, Mesh> meshes = new HashMap<>();
     private final Map<String, Material> materials = new HashMap<>();
+    private final List<Mesh> created = new ArrayList<>();
+    private final List<Actor> actors = new ArrayList<>();
+    private List<float[]> planted = new ArrayList<>();
+    private Water water;
+    private long terrainSeed;
+    private boolean unpainted;
 
     private World world;
     private Node current;
@@ -31,8 +46,44 @@ public class WorldFile {
     private Vertex start = new Vertex(0.0f, 0.0f, 3.0f);
     private int line;
 
+    public WorldFile() {
+    }
+
+    WorldFile(Map<String, Mesh> meshes, Map<String, Material> materials) {
+        this.meshes.putAll(meshes);
+        this.materials.putAll(materials);
+    }
+
     public Vertex playerStart() {
         return start;
+    }
+
+    List<Mesh> createdMeshes() {
+        return created;
+    }
+
+    void freezeModels() {
+        for (Actor one : actors) {
+            if (one.playing() == null) {
+                one.freeze();
+            }
+        }
+    }
+
+    boolean region(World world, String name) {
+        this.world = world;
+        this.line = 0;
+        String path = "/worlds/" + name + (name.endsWith(".world") ? "" : ".world");
+
+        try (InputStream in = WorldFile.class.getResourceAsStream(path)) {
+            if (in == null) {
+                return false;
+            }
+            readAll(in);
+            return true;
+        } catch (IOException failure) {
+            throw new RuntimeException("Region nicht lesbar: " + path, failure);
+        }
     }
 
     public void load(World world, String name) {
@@ -42,10 +93,15 @@ public class WorldFile {
         this.lastMaterial = null;
         this.actor = null;
         this.decal = null;
+        this.water = null;
+        this.unpainted = false;
+        this.planted = new ArrayList<>();
         this.start = new Vertex(0.0f, 0.0f, 3.0f);
 
         meshes.clear();
         materials.clear();
+        created.clear();
+        actors.clear();
         world.clear();
         world.scene.copySettings(new Scene());
         world.physics.gravity = new Physics().gravity;
@@ -57,15 +113,21 @@ public class WorldFile {
                 throw new RuntimeException("Welt nicht gefunden: " + path);
             }
 
-            BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
-            String text;
-
-            while ((text = reader.readLine()) != null) {
-                line++;
-                read(text);
-            }
+            readAll(in);
         } catch (IOException failure) {
             throw new RuntimeException("Welt nicht lesbar: " + path, failure);
+        }
+
+        paintTerrain();
+    }
+
+    private void readAll(InputStream in) throws IOException {
+        BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
+        String text;
+
+        while ((text = reader.readLine()) != null) {
+            line++;
+            read(text);
         }
     }
 
@@ -119,6 +181,26 @@ public class WorldFile {
             case "particles": particles(word); break;
             case "item": item(word); break;
             case "spawn": world.addSpawn(vertex(word, 1)); break;
+            case "terrain": terrain(word); break;
+            case "terrainlayer": terrainLayer(word); break;
+            case "grass": grass(word); break;
+            case "grasscolor": need(word, 4); ground().grassColor = vertex(word, 1); break;
+            case "water": water(word); break;
+            case "watercolor": need(word, 4); lastWater().color = vertex(word, 1); break;
+            case "time": world.scene.time(number(word, 1)); break;
+            case "daylength": world.scene.dayLength = number(word, 1) * 60.0f; break;
+            case "clouds": world.scene.clouds = number(word, 1); break;
+            case "wind": need(word, 4); world.scene.wind = vertex(word, 1); break;
+            case "sway": material().wind(number(word, 1)); break;
+            case "translucency": material().translucency(number(word, 1)); break;
+            case "plant": plant(word); break;
+            case "with": with(word); break;
+            case "solid": solid(word); break;
+            case "stream": stream(word); break;
+            case "sound": sound(word); break;
+            case "ambience": need(word, 3); world.add(new SoundSpot(word[1], null, number(word, 2), 0.0f)); break;
+            case "reverb": reverb(word); break;
+            case "acoustics": need(word, 4); world.acoustics = new ReverbZone(null, null, number(word, 1), number(word, 2), number(word, 3)); break;
             default: throw fail("unbekanntes Schluesselwort '" + word[0] + "'");
         }
     }
@@ -212,10 +294,14 @@ public class WorldFile {
             case "rounded": built = Mesh.roundedCube(number(word, 3), number(word, 4), count(word, 5)); break;
             case "sphere": built = Mesh.sphere(count(word, 3), count(word, 4)); break;
             case "obj": need(word, 4); built = Mesh.loadObj(word[3]); break;
+            case "trunk": built = Plants.trunk(word.length > 3 ? (long) number(word, 3) : 1L); break;
+            case "crown": built = Plants.crown(word.length > 3 ? (long) number(word, 3) : 1L); break;
+            case "rock": built = Plants.rock(word.length > 3 ? (long) number(word, 3) : 1L); break;
             default: throw fail("unbekannte Form '" + word[2] + "'");
         }
 
         meshes.put(word[1], built);
+        created.add(built);
     }
 
     private void object(String[] word) {
@@ -297,6 +383,175 @@ public class WorldFile {
         actor = null;
     }
 
+    private void terrain(String[] word) {
+        need(word, 4);
+
+        Heightmap map;
+
+        try {
+            if (word[1].matches("[0-9]+")) {
+                need(word, 5);
+                terrainSeed = (long) number(word, 4);
+                map = Heightmap.generate(count(word, 1), number(word, 2), number(word, 3), terrainSeed);
+            } else {
+                String image = word[1].startsWith("/") ? word[1] : "/worlds/" + word[1];
+                terrainSeed = line;
+                map = Heightmap.load(image, number(word, 2), number(word, 3));
+            }
+            world.scene.terrain = new Terrain(map);
+        } catch (IllegalArgumentException failure) {
+            throw fail(failure.getMessage());
+        }
+
+        world.scene.terrain.light();
+        unpainted = true;
+    }
+
+    private Terrain ground() {
+        if (world.scene.terrain == null) {
+            throw fail("kein terrain davor");
+        }
+        return world.scene.terrain;
+    }
+
+    private Terrain paintTerrain() {
+        Terrain terrain = world.scene.terrain;
+
+        if (terrain != null && unpainted) {
+            terrain.paint(terrainSeed);
+            unpainted = false;
+        }
+        return terrain;
+    }
+
+    private void terrainLayer(String[] word) {
+        need(word, 3);
+
+        Material material = materials.get(word[1]);
+
+        if (material == null) throw fail("Material '" + word[1] + "' gibt es nicht");
+
+        Terrain.Layer layer;
+
+        try {
+            layer = ground().layer(material).size(number(word, 2));
+        } catch (IllegalStateException failure) {
+            throw fail(failure.getMessage());
+        }
+
+        if (word.length > 4) layer.heights(number(word, 3), number(word, 4));
+        if (word.length > 6) layer.slopes(number(word, 5), number(word, 6));
+        unpainted = true;
+    }
+
+    private void grass(String[] word) {
+        need(word, 3);
+
+        Terrain terrain = ground();
+        terrain.grass((int) number(word, 1), number(word, 2));
+
+        if (word.length > 3) terrain.grassHeight = number(word, 3);
+        if (word.length > 4) terrain.grassReach = number(word, 4);
+    }
+
+    private void water(String[] word) {
+        need(word, 6);
+        water = world.scene.addWater(number(word, 1), number(word, 2), number(word, 3), number(word, 4), number(word, 5));
+
+        if (word.length > 6) water.clarity(number(word, 6));
+        if (word.length > 7) water.waves(number(word, 7));
+    }
+
+    private Water lastWater() {
+        if (water == null) {
+            throw fail("kein water davor");
+        }
+        return water;
+    }
+
+    private void plant(String[] word) {
+        need(word, 8);
+        ground();
+        paintTerrain();
+
+        Mesh mesh = meshes.get(word[1]);
+        Material material = materials.get(word[2]);
+
+        if (mesh == null) throw fail("Form '" + word[1] + "' gibt es nicht");
+        if (material == null) throw fail("Material '" + word[2] + "' gibt es nicht");
+
+        int count = count(word, 3);
+        float x1 = number(word, 4), z1 = number(word, 5), x2 = number(word, 6), z2 = number(word, 7);
+        Planting planting = new Planting(world.scene.terrain, world.scene.waters()).area(x1, z1, x2, z2);
+
+        if (word.length > 8) planting.on((int) number(word, 8));
+        if (word.length > 10) planting.size(number(word, 9), number(word, 10));
+        if (word.length > 11) planting.spacing(number(word, 11));
+        if (word.length > 12) planting.steepest(number(word, 12));
+
+        long seed = line * 7919L + count + Float.floatToIntBits(x1) * 31L + Float.floatToIntBits(z1);
+        planted = planting.spots(count, seed);
+
+        for (float[] spot : planted) {
+            Planting.place(world.scene, spot, mesh, material);
+        }
+
+        current = null;
+        actor = null;
+    }
+
+    private void with(String[] word) {
+        need(word, 3);
+
+        Mesh mesh = meshes.get(word[1]);
+        Material material = materials.get(word[2]);
+
+        if (mesh == null) throw fail("Form '" + word[1] + "' gibt es nicht");
+        if (material == null) throw fail("Material '" + word[2] + "' gibt es nicht");
+
+        for (float[] spot : planted) {
+            Planting.place(world.scene, spot, mesh, material);
+        }
+    }
+
+    private void solid(String[] word) {
+        need(word, 3);
+
+        float radius = number(word, 1);
+        float height = number(word, 2);
+
+        for (float[] spot : planted) {
+            float s = spot[Planting.SIZE];
+            Vertex centre = new Vertex(spot[Planting.X], spot[Planting.Y] + height * s * 0.5f, spot[Planting.Z]);
+            world.add(Collider.box(centre, new Vertex(radius * s, height * s * 0.5f, radius * s)));
+        }
+    }
+
+    private void sound(String[] word) {
+        need(word, 6);
+        float range = word.length > 6 ? number(word, 6) : 25.0f;
+        world.add(new SoundSpot(word[1], vertex(word, 2), number(word, 5), range));
+    }
+
+    private void reverb(String[] word) {
+        need(word, 8);
+        float damping = word.length > 8 ? number(word, 8) : 0.5f;
+        float wet = word.length > 9 ? number(word, 9) : 0.3f;
+        world.add(new ReverbZone(vertex(word, 1), vertex(word, 4), number(word, 7), damping, wet));
+    }
+
+    private void stream(String[] word) {
+        need(word, 3);
+        paintTerrain();
+
+        float size = number(word, 2);
+        float radius = word.length > 3 ? number(word, 3) : size * 1.5f;
+
+        if (size <= 0.0f) throw fail("Regionsgroesse muss groesser als 0 sein");
+
+        world.streaming(new Streaming(word[1], size, radius, meshes, materials));
+    }
+
     private void item(String[] word) {
         need(word, 2);
 
@@ -325,6 +580,7 @@ public class WorldFile {
 
         try {
             actor = Model.load(word[1]).spawn(world.scene);
+            actors.add(actor);
         } catch (IllegalArgumentException failure) {
             throw fail(failure.getMessage());
         }

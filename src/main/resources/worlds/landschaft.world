@@ -1,0 +1,70 @@
+# AGEJ - Offene Landschaft
+# Gelaende, Gras, Baeume, See, Himmel mit Tageszeit und nachladende Regionen.
+
+time      9.5
+daylength 24
+clouds    0.4
+wind      3.0 0.0 1.2
+fog       0.0015
+view      1200
+exposure  1.0
+cascades  3
+
+player    85.0 0.0 160.0
+probe     85.0 14.0 160.0
+probebox  65.0 4.0 140.0   105.0 30.0 180.0
+
+material wiese  1 1 1   0.0 0.9
+texture gelaende/wiese
+material kies   1 1 1   0.0 0.9
+texture gelaende/kies
+material fels   1 1 1   0.0 0.8
+texture gelaende/fels
+material schnee 1 1 1   0.0 0.6
+texture gelaende/schnee
+
+terrain      513 1.5 80 7
+terrainlayer wiese  4
+terrainlayer kies   3   -100 6    0 24
+terrainlayer fels   6   -1000 1000   30 90
+terrainlayer schnee 5   55 1000   0 40
+grass        0 110 0.45 60
+
+water      5.0   -330 -400 -40 -20   3.5 0.25
+
+material rinde  0.7 0.65 0.6   0.0 0.85
+texture pflanzen/rinde
+sway 0.0015
+
+material laub   1 1 1   0.0 0.7
+texture pflanzen/laub
+cutout 0.45
+sway 0.004
+translucency 0.5
+
+material stein  0.9 0.9 0.9   0.0 0.85
+texture gelaende/fels
+triplanar 1
+
+mesh stamm trunk 3
+mesh krone crown 3
+mesh stamm2 trunk 11
+mesh krone2 crown 11
+mesh brocken rock 5
+
+plant stamm  rinde 30   40 100 170 230   0   0.8 1.3   9   28
+with  krone  laub
+solid 0.3 5
+plant stamm2 rinde 30   40 100 170 230   0   0.8 1.2   9   28
+with  krone2 laub
+solid 0.3 5
+plant brocken stein 20   40 100 170 230   -1  0.6 2.2   6   40
+
+acoustics 0.5 0.7 0.04
+ambience  /sounds/wind.wav 0.35
+sound     /sounds/voegel.wav    80 18 140   0.7 45
+sound     /sounds/voegel.wav   150 18 205   0.6 45
+sound     /sounds/wasser.wav   -45  6 -90   0.8 35
+sound     /sounds/wasser.wav   -80  6 -25   0.8 35
+
+stream landschaft 128 320

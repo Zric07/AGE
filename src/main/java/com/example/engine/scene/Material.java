@@ -31,6 +31,7 @@ public class Material {
     public String roughnessMap;
     public String metallicMap;
     public String emissiveMap;
+    public String heightMap;
     public boolean normalFlipGreen;
     public float normalStrength = 1.0f;
     public float tilingU = 1.0f;
@@ -39,6 +40,8 @@ public class Material {
     public float cutout;
     public boolean doubleSided;
     public boolean decals = true;
+    public float wind;
+    public float translucency;
 
     public Material(Vertex albedo, float metallic, float roughness) {
         this.albedo = albedo;
@@ -52,6 +55,16 @@ public class Material {
 
     public static Material textured(String folder) {
         return new Material(new Vertex(1.0f, 1.0f, 1.0f), 0.0f, 1.0f).textures(folder);
+    }
+
+    public Material translucency(float amount) {
+        translucency = Math.min(Math.max(amount, 0.0f), 1.0f);
+        return this;
+    }
+
+    public Material wind(float sway) {
+        wind = Math.max(sway, 0.0f);
+        return this;
     }
 
     public Material specular(float specular) {
@@ -120,6 +133,7 @@ public class Material {
                     emissive = new Vertex(1.0f, 1.0f, 1.0f);
                 }
             }
+            case "hoehe" -> heightMap = path;
             default -> throw new IllegalArgumentException("Unbekannte Textur: " + kind
                     + " (farbe, deckkraft, normal, orm, ao, rauheit, metall, leucht)");
         }

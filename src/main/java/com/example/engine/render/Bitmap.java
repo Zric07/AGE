@@ -90,6 +90,35 @@ public final class Bitmap {
         return new Bitmap(width, height, out);
     }
 
+    public Bitmap scaled(int w, int h) {
+        if (width == w && height == h) {
+            return this;
+        }
+
+        byte[] out = new byte[w * h * 4];
+
+        for (int y = 0; y < h; y++) {
+            float sy = Math.max((y + 0.5f) * height / h - 0.5f, 0.0f);
+            int y0 = Math.min((int) sy, height - 1);
+            int y1 = Math.min(y0 + 1, height - 1);
+            float fy = sy - y0;
+
+            for (int x = 0; x < w; x++) {
+                float sx = Math.max((x + 0.5f) * width / w - 0.5f, 0.0f);
+                int x0 = Math.min((int) sx, width - 1);
+                int x1 = Math.min(x0 + 1, width - 1);
+                float fx = sx - x0;
+
+                for (int c = 0; c < 4; c++) {
+                    float top = channel(x0, y0, c) * (1 - fx) + channel(x1, y0, c) * fx;
+                    float bottom = channel(x0, y1, c) * (1 - fx) + channel(x1, y1, c) * fx;
+                    out[(y * w + x) * 4 + c] = (byte) Math.round(top * (1 - fy) + bottom * fy);
+                }
+            }
+        }
+        return new Bitmap(w, h, out);
+    }
+
     public static Bitmap pack(Bitmap red, Bitmap green, Bitmap blue) {
         int w = 1;
         int h = 1;

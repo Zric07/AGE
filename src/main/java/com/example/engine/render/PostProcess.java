@@ -2,7 +2,9 @@ package com.example.engine.render;
 
 import java.nio.ByteBuffer;
 
+import com.example.engine.math.Matrix;
 import com.example.engine.scene.Scene;
+import com.example.engine.terrain.Water;
 
 import static org.lwjgl.opengl.GL33.*;
 
@@ -14,6 +16,9 @@ public class PostProcess {
     private int downProgram;
     private int upProgram;
     private int compositeProgram;
+    private int underwaterProgram;
+    private int extraFbo;
+    private int extraColor;
 
     private int sceneFbo;
     private int sceneColor;
@@ -41,6 +46,7 @@ public class PostProcess {
         downProgram = shader.load("post", "bloomDown");
         upProgram = shader.load("post", "bloomUp");
         compositeProgram = shader.load("post", "composite");
+        underwaterProgram = shader.load("post", "underwater");
     }
 
     void resize(int width, int height, int samples) {
@@ -70,6 +76,9 @@ public class PostProcess {
 
         resolveColor = colorTexture(width, height, GL_RGBA16F, false);
         resolveFbo = FullScreen.target(resolveColor, "Aufloesungspuffer");
+
+        extraColor = colorTexture(width, height, GL_RGBA16F, false);
+        extraFbo = FullScreen.target(extraColor, "Unterwasserpuffer");
 
         grabColor = colorTexture(width, height, GL_RGBA16F, true);
         grabFbo = FullScreen.target(grabColor, "Hintergrundpuffer");
@@ -137,6 +146,27 @@ public class PostProcess {
         return resolveColor;
     }
 
+    int underwater(int source, int depth, Matrix projection,
+                   Water water, float below, float[] ambient, float time) {
+        glBindFramebuffer(GL_FRAMEBUFFER, extraFbo);
+        glViewport(0, 0, width, height);
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_BLEND);
+        glUseProgram(underwaterProgram);
+        bind(underwaterProgram, 0, "uSource", source);
+        bind(underwaterProgram, 1, "uDepth", depth);
+        glUniformMatrix4fv(glGetUniformLocation(underwaterProgram, "uInvProj"), false,
+                Matrix.inverse(projection).toArray());
+        glUniform3f(glGetUniformLocation(underwaterProgram, "uColor"), water.color.x, water.color.y, water.color.z);
+        glUniform3f(glGetUniformLocation(underwaterProgram, "uAmbient"), ambient[0], ambient[1], ambient[2]);
+        glUniform1f(glGetUniformLocation(underwaterProgram, "uClarity"), water.clarity);
+        glUniform1f(glGetUniformLocation(underwaterProgram, "uDepthBelow"), below);
+        glUniform1f(glGetUniformLocation(underwaterProgram, "uTime"), time);
+        quad.draw();
+        glActiveTexture(GL_TEXTURE0);
+        return extraColor;
+    }
+
     void finish(Scene scene, int source, float sharpen) {
         glDisable(GL_DEPTH_TEST);
         glDisable(GL_BLEND);
@@ -199,6 +229,7 @@ public class PostProcess {
         glDeleteProgram(downProgram);
         glDeleteProgram(upProgram);
         glDeleteProgram(compositeProgram);
+        glDeleteProgram(underwaterProgram);
     }
 
     private static int colorTexture(int w, int h, int format, boolean mipmaps) {
@@ -233,6 +264,8 @@ public class PostProcess {
         glDeleteFramebuffers(sceneFbo);
         glDeleteFramebuffers(resolveFbo);
         glDeleteFramebuffers(grabFbo);
+        glDeleteFramebuffers(extraFbo);
+        glDeleteTextures(extraColor);
         glDeleteRenderbuffers(sceneColor);
         glDeleteRenderbuffers(sceneDepth);
         glDeleteTextures(resolveColor);

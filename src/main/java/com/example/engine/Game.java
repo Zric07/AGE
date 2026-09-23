@@ -166,6 +166,7 @@ public abstract class Game {
             update(frame);
             followMenus();
             audio.listener(camera.position, camera.forward());
+            audio.update(world, frame);
             input.endFrame();
 
             accumulator += frame;
@@ -179,6 +180,7 @@ public abstract class Game {
                 accumulator = 0.0f;
             }
 
+            world.stream(camera.position);
             scene.animate(frame);
             renderer.draw(scene, camera, window.width(), window.height(), frame);
             gui.draw(window.width(), window.height());

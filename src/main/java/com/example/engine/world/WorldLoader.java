@@ -76,8 +76,16 @@ public class WorldLoader {
         target.emitters().addAll(stagingWorld.emitters());
         target.items().addAll(stagingWorld.items());
         target.spawns().addAll(stagingWorld.spawns());
+        target.sounds().addAll(stagingWorld.sounds());
+        target.reverbs().addAll(stagingWorld.reverbs());
+        target.acoustics = stagingWorld.acoustics;
 
         target.scene.copySettings(staging);
+        target.scene.terrain = staging.terrain;
+        target.scene.waters().addAll(staging.waters());
+        target.scene.decals().addAll(staging.decals());
+        target.streaming(stagingWorld.streaming());
+        stagingWorld.streaming(null);
         for (Vertex probe : staging.probes()) {
             target.scene.addProbe(probe.x, probe.y, probe.z);
         }
@@ -85,11 +93,17 @@ public class WorldLoader {
 
         staging.nodes().clear();
         staging.lights().clear();
+        staging.decals().clear();
+        staging.waters().clear();
+        staging.terrain = null;
         staging.probes().clear();
         stagingWorld.colliders().clear();
         stagingWorld.emitters().clear();
         stagingWorld.items().clear();
         stagingWorld.spawns().clear();
+        stagingWorld.sounds().clear();
+        stagingWorld.reverbs().clear();
+        stagingWorld.acoustics = null;
 
         return true;
     }

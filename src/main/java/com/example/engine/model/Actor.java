@@ -264,6 +264,12 @@ public class Actor implements Animated {
         refresh();
     }
 
+    public Actor freeze() {
+        refresh();
+        scene.animated().remove(this);
+        return this;
+    }
+
     @Override
     public void detach() {
         if (!attached) {

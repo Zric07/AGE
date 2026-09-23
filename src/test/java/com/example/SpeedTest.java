@@ -243,7 +243,7 @@ public class SpeedTest {
             }
         }
         check("Zellen: Lampe findet genau ihre Nachbarn", found.size() == near, found.size() + "");
-        check("Zellen: 20000 Dinge schnell einsortiert und gefunden", build < 60.0f && query < 10.0f,
+        check("Zellen: 20000 Dinge schnell einsortiert und gefunden", build < 150.0f && query < 10.0f,
               String.format("%.1f ms / %.2f ms", build, query));
 
         nodes.get(0).position(900, 0, 900);

@@ -7,6 +7,7 @@ import java.util.Locale;
 
 import com.example.engine.Game;
 import com.example.engine.Key;
+import com.example.engine.audio.Bus;
 import com.example.engine.math.Vertex;
 import com.example.engine.mesh.Mesh;
 import com.example.engine.net.LanGame;
@@ -81,6 +82,9 @@ public class NightGame extends Game implements Screens.Actions {
         settings.register("sichtfeld", () -> camera.fieldOfView, v -> camera.fieldOfView = v);
         settings.register("empfindlichkeit", () -> camera.sensitivity, v -> camera.sensitivity = v);
         settings.register("spiegelung", () -> scene.reflection, v -> scene.reflection = v);
+        settings.register("lautstaerke", () -> audio.master(), v -> audio.master(v));
+        settings.register("musik", () -> audio.volume(Bus.MUSIC), v -> audio.volume(Bus.MUSIC, v));
+        settings.register("effekte", () -> audio.volume(Bus.EFFECTS), v -> audio.volume(Bus.EFFECTS, v));
     }
 
     @Override

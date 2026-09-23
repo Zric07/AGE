@@ -3,6 +3,8 @@ package com.example.engine.world;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.example.engine.audio.ReverbZone;
+import com.example.engine.audio.SoundSpot;
 import com.example.engine.math.Vertex;
 import com.example.engine.scene.Scene;
 
@@ -15,23 +17,66 @@ public class World {
     private final List<Emitter> emitters = new ArrayList<>();
     private final List<Item> items = new ArrayList<>();
     private final List<Vertex> spawns = new ArrayList<>();
+    private final List<SoundSpot> sounds = new ArrayList<>();
+    private final List<ReverbZone> reverbs = new ArrayList<>();
+    public ReverbZone acoustics;
 
     private Player player;
     private PathFinder pathFinder;
+    private Streaming streaming;
 
     public World(Scene scene) {
         this.scene = scene;
     }
 
     public void clear() {
+        if (streaming != null) {
+            streaming.stop(this);
+            streaming = null;
+        }
         scene.clear();
         colliders.clear();
         mobs.clear();
         emitters.clear();
         items.clear();
         spawns.clear();
+        sounds.clear();
+        reverbs.clear();
+        acoustics = null;
         player = null;
         pathFinder = null;
+    }
+
+    public Streaming streaming() {
+        return streaming;
+    }
+
+    public void streaming(Streaming streaming) {
+        this.streaming = streaming;
+    }
+
+    public void stream(Vertex eye) {
+        if (streaming != null) {
+            streaming.update(this, eye);
+        }
+    }
+
+    public SoundSpot add(SoundSpot spot) {
+        sounds.add(spot);
+        return spot;
+    }
+
+    public ReverbZone add(ReverbZone zone) {
+        reverbs.add(zone);
+        return zone;
+    }
+
+    public List<SoundSpot> sounds() {
+        return sounds;
+    }
+
+    public List<ReverbZone> reverbs() {
+        return reverbs;
     }
 
     public Collider add(Collider collider) {
@@ -176,6 +221,11 @@ public class World {
     }
 
     public void update(float dt) {
+        if (scene != null) {
+            physics.terrain = scene.terrain;
+            physics.waters = scene.waters();
+        }
+
         if (player != null) {
             player.update(this, dt);
         }
@@ -192,6 +242,16 @@ public class World {
     public Hit raycast(Vertex origin, Vertex direction, float maxDistance) {
         Vertex ray = direction.normalize();
         Hit nearest = new Hit();
+
+        if (scene != null && scene.terrain != null) {
+            float distance = scene.terrain.map.raycast(origin, ray, maxDistance);
+
+            if (distance >= 0.0f) {
+                nearest.hit = true;
+                nearest.distance = distance;
+                nearest.point = origin.add(ray.mul(distance));
+            }
+        }
 
         for (Collider collider : colliders) {
             if (collider.trigger) {

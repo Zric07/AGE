@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
 import org.lwjgl.BufferUtils;
@@ -20,6 +21,9 @@ import static org.lwjgl.opengl.GL33.*;
 public class Textures {
     private static final float MAX_ANISOTROPY = 8.0f;
     private static final int MISSING = -1;
+
+    private static final Map<String, Bitmap> PREFETCHED = new ConcurrentHashMap<>();
+    private static final Set<String> SEEN = ConcurrentHashMap.newKeySet();
 
     private final Map<String, Integer> loaded = new HashMap<>();
     private int white;
@@ -56,6 +60,36 @@ public class Textures {
         return m.emissiveMap == null ? white() : get(m.emissiveMap, () -> Bitmap.read(m.emissiveMap), true);
     }
 
+    public static void prefetch(Material m) {
+        if (m.albedoMap != null || m.opacityMap != null) {
+            early(colorKey(m), () -> withOpacity(m));
+        }
+        if (m.normalMap != null) {
+            early(normalKey(m), () -> {
+                Bitmap map = Bitmap.read(m.normalMap);
+                return m.normalFlipGreen ? map.flipGreen() : map;
+            });
+        }
+        if (m.ormMap != null) {
+            early(m.ormMap, () -> Bitmap.read(m.ormMap));
+        } else if (m.occlusionMap != null || m.roughnessMap != null || m.metallicMap != null) {
+            early(surfaceKey(m), () -> Bitmap.pack(read(m.occlusionMap), read(m.roughnessMap), read(m.metallicMap)));
+        }
+        if (m.emissiveMap != null) {
+            early(m.emissiveMap, () -> Bitmap.read(m.emissiveMap));
+        }
+    }
+
+    private static void early(String key, Supplier<Bitmap> source) {
+        if (SEEN.add(key)) {
+            try {
+                PREFETCHED.put(key, source.get());
+            } catch (RuntimeException failure) {
+                SEEN.remove(key);
+            }
+        }
+    }
+
     public void keepOnly(Scene scene) {
         Set<String> used = new HashSet<>();
 
@@ -76,6 +110,7 @@ public class Textures {
             if (entry.getValue() > 0) {
                 glDeleteTextures(entry.getValue());
             }
+            SEEN.remove(entry.getKey());
             return true;
         });
     }
@@ -91,6 +126,8 @@ public class Textures {
             }
         }
         loaded.clear();
+        PREFETCHED.clear();
+        SEEN.clear();
 
         if (white != 0) {
             glDeleteTextures(white);
@@ -145,7 +182,9 @@ public class Textures {
 
         if (known == null) {
             try {
-                known = upload(source.get(), srgb);
+                Bitmap ready = PREFETCHED.remove(key);
+                SEEN.add(key);
+                known = upload(ready != null ? ready : source.get(), srgb);
             } catch (RuntimeException failure) {
                 System.err.println("Textur nicht ladbar: " + key + " (" + failure.getMessage() + ")");
                 known = MISSING;

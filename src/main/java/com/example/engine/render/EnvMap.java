@@ -93,6 +93,13 @@ public class EnvMap {
         }
     }
 
+    void refresh(Renderer renderer, int probe) {
+        if (probe < probeCount) {
+            captureFaces(renderer, probes[probe]);
+            convolve(probe);
+        }
+    }
+
     public int probeCount() {
         return probeCount;
     }

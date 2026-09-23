@@ -24,7 +24,7 @@ public class RenderTest {
               && "normal".equals(TextureFolder.kind("wood_floor_nor_gl_1k.png")), "");
         check("Textur: Ordnername stoert nicht", "farbe".equals(TextureFolder.kind("Metal032_1K-JPG_Color.jpg")),
               TextureFolder.kind("Metal032_1K-JPG_Color.jpg"));
-        check("Textur: Hoehenkarte wird uebergangen", TextureFolder.kind("Rock_Displacement.png") == null, "");
+        check("Textur: Hoehenkarte erkannt", "hoehe".equals(TextureFolder.kind("Rock_Displacement.png")), "");
         check("Textur: fremde Dateien bleiben weg", TextureFolder.kind("readme.txt") == null, "");
 
         Material m = Material.textured("probe");

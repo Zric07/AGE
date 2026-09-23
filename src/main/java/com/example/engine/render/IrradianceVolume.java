@@ -31,6 +31,7 @@ public final class IrradianceVolume {
     private final int[] volumes = new int[2];
     private int volumeFbo;
     private int current;
+    private int cursor;
 
     private Vertex min = new Vertex(-1, 0, -1);
     private Vertex step = new Vertex(1, 1, 1);
@@ -180,6 +181,7 @@ public final class IrradianceVolume {
         clear(volumes[0]);
         clear(volumes[1]);
         current = 0;
+        cursor = 0;
 
         for (int bounce = 0; bounce < BOUNCES; bounce++) {
             glDisable(GL_BLEND);
@@ -198,6 +200,27 @@ public final class IrradianceVolume {
             current = target;
         }
 
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    }
+
+    void refresh(Renderer renderer, int count) {
+        int total = nx * ny * nz;
+        glDisable(GL_BLEND);
+
+        for (int n = 0; n < Math.min(count, total); n++) {
+            int index = cursor;
+            int x = index % nx;
+            int y = (index / nx) % ny;
+            int z = index / (nx * ny);
+
+            capture(renderer, position(x, y, z));
+            project(index);
+            cursor = (cursor + 1) % total;
+        }
+
+        int target = 1 - current;
+        assemble(volumes[target]);
+        current = target;
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
     }
 

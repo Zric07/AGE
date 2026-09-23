@@ -13,9 +13,9 @@ public class Shader {
         return load(name, name);
     }
 
-    public int load(String vertexName, String fragmentName) {
-        int vertex = compile(read(vertexName + ".vert"), GL_VERTEX_SHADER, vertexName);
-        int fragment = compile(read(fragmentName + ".frag"), GL_FRAGMENT_SHADER, fragmentName);
+    public int load(String vertexName, String fragmentName, String... defines) {
+        int vertex = compile(define(read(vertexName + ".vert"), defines), GL_VERTEX_SHADER, vertexName);
+        int fragment = compile(define(read(fragmentName + ".frag"), defines), GL_FRAGMENT_SHADER, fragmentName);
 
         int program = glCreateProgram();
         glAttachShader(program, vertex);
@@ -30,6 +30,20 @@ public class Shader {
         }
 
         return program;
+    }
+
+    static String define(String source, String... defines) {
+        if (defines.length == 0) {
+            return source;
+        }
+
+        int end = source.indexOf('\n') + 1;
+        StringBuilder text = new StringBuilder(source.substring(0, end));
+
+        for (String name : defines) {
+            text.append("#define ").append(name).append('\n');
+        }
+        return text.append(source.substring(end)).toString();
     }
 
     private String read(String file) {

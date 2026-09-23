@@ -10,6 +10,7 @@ public class Body {
     public float height = 1.75f;
 
     public boolean onGround;
+    public float submerged;
     public boolean gravity = true;
 
     public Vertex eye(float eyeHeight) {

@@ -12,6 +12,7 @@ import com.example.engine.scene.Light;
 import com.example.engine.scene.Material;
 import com.example.engine.scene.Node;
 import com.example.engine.scene.Scene;
+import com.example.engine.terrain.Water;
 
 import static org.lwjgl.opengl.GL33.*;
 
@@ -43,14 +44,19 @@ public class Renderer {
     private static final int BONE_UNIT = 14;
     private static final int DECAL_UNIT = 15;
     private static final int DECAL_NORMAL_UNIT = 16;
+    private static final int GRASS_GROUND_UNIT = 17;
+    private static final int GRASS_SPLAT_UNIT = 18;
     private static final float CUT_DISTANCE = 3.0f;
     private static final float SHARPEN = 0.2f;
+    private static final int PROBES_PER_FRAME = 8;
 
     private static final String[] CASCADE_MATRIX = names("uCascadeMatrix[", 3);
     private static final String[] CASCADE_CENTRE = names("uCascadeCentre[", 3);
     private static final String[] CASCADE_END = names("uCascadeEnd[", 3);
     private static final String[] CASCADE_TEXEL = names("uCascadeTexel[", 3);
     private static final String[] CASCADE_DEPTH = names("uCascadeDepth[", 3);
+    private static final String[] SKY_LIGHT = names("uSkyLight[", 4);
+    private static final Vertex ZERO = new Vertex();
 
     static final class LightInputs {
         int sunShadows;
@@ -66,6 +72,7 @@ public class Renderer {
     private int depthProgram;
     private int shadowProgram;
     private int velocityProgram;
+    private int active;
     private int rawSampler;
 
     private final Shader shader = new Shader();
@@ -97,9 +104,17 @@ public class Renderer {
     private final Temporal temporal = new Temporal();
     private final DepthOfField dof = new DepthOfField();
     private final DecalAtlas decals = new DecalAtlas();
+    private final TerrainRenderer ground = new TerrainRenderer();
+    private final WaterRenderer waters = new WaterRenderer();
+    private final GrassRenderer grass = new GrassRenderer();
+    private final Material blades = Material.matt(0.25f, 0.34f, 0.11f);
     private Matrix previousViewProjection;
     private Vertex lastEye;
     private boolean smooth = true;
+    private Vertex skyLight;
+    private Vertex skyDirection;
+    private int refreshProbes;
+    private int refreshMirrors;
     private final List<Node> found = new ArrayList<>();
     private final List<Node> nearby = new ArrayList<>();
     private final List<Node> glassy = new ArrayList<>();
@@ -134,6 +149,9 @@ public class Renderer {
         depthProgram = shader.load("default", "depth");
         shadowProgram = shader.load("shad");
         velocityProgram = shader.load("velocity");
+        ground.init(shader);
+        waters.init(shader);
+        grass.init(shader);
 
         rawSampler = glGenSamplers();
         glSamplerParameteri(rawSampler, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -178,6 +196,7 @@ public class Renderer {
         eye = centre;
         pixelsPerUnit = 1000.0f;
         cells.update(scene.nodes());
+        ground.prepare(scene.terrain);
 
         for (int level = 0; level < cascades.count(); level++) {
             cascades.aim(level, scene.sun, centre);
@@ -192,8 +211,14 @@ public class Renderer {
         grid.build(scene.lights(), centre, null, Matrix.identity(), Matrix.identity(), NEAR_PLANE, FAR_PLANE, atlas, true);
         lightBuffers.upload(grid, atlas);
 
+        scene.daylight();
+        sky.update(scene, centre);
         volume.bake(this, scene);
         env.capture(this, scene.probes());
+        skyLight = scene.sunColor;
+        skyDirection = scene.sun;
+        refreshProbes = 0;
+        refreshMirrors = 0;
 
         shadowSun = null;
         temporal.reset();
@@ -224,6 +249,80 @@ public class Renderer {
         captured.build(true, false);
         drawBatches(captured);
         setInt("uCapture", 0);
+
+        if (ground.terrain() != null) {
+            int count = ground.selectOther(eye, lightFrustum, FAR_PLANE);
+            setFrameUniforms(ground.litProgram(), eye, projection, view, false, size, size);
+            setInt("uCapture", 1);
+            drawGround(1, count, eye, projection.multiply(view));
+            setInt("uCapture", 0);
+        }
+    }
+
+    private void drawGround(int which, int count, Vertex from, Matrix viewProjection) {
+        int target = ground.litProgram();
+        ground.bindTextures(COLOR_UNIT, NORMAL_UNIT, SURFACE_UNIT, EMISSIVE_UNIT, SCENE_UNIT);
+        ground.setUniforms(target, from, viewProjection);
+
+        setVertex("uAlbedo", new Vertex(1, 1, 1));
+        setFloat("uMetallic", 0.0f);
+        setFloat("uRoughness", 1.0f);
+        setFloat("uSpecular", 0.35f);
+        setVertex("uEmissive", new Vertex());
+        setFloat("uAlpha", 1.0f);
+        setFloat("uClearcoat", 0.0f);
+        setInt("uRefract", 0);
+        setFloat("uCutout", 0.0f);
+        setInt("uDecals", grid.decalCount() > 0 ? 1 : 0);
+        glEnable(GL_CULL_FACE);
+
+        ground.draw(which, count);
+        drawCalls++;
+        triangles += ground.triangles(count);
+    }
+
+    private void drawGrass(Vertex from, Matrix lens, Matrix view, Matrix viewProjection) {
+        int target = grass.litProgram();
+        setFrameUniforms(target, from, lens, view, true, width, height);
+        prepareGrass(target, from, viewProjection);
+
+        Vertex color = scene.terrain.grassColor;
+        blades.albedo = color;
+        bindMaps(blades);
+        setVertex("uAlbedo", color);
+        setFloat("uMetallic", 0.0f);
+        setFloat("uRoughness", 0.85f);
+        setFloat("uSpecular", 0.3f);
+        setVertex("uEmissive", ZERO);
+        setFloat("uAlpha", 1.0f);
+        setFloat("uClearcoat", 0.0f);
+        setInt("uRefract", 0);
+        setInt("uDecals", 0);
+        setFloat("uTranslucency", 0.35f);
+        glUniform1i(location(target, "uHasNormal"), 0);
+
+        glDisable(GL_CULL_FACE);
+        drawCalls += grass.draw(target);
+        glEnable(GL_CULL_FACE);
+        setFloat("uTranslucency", 0.0f);
+    }
+
+    private void prepareGrass(int target, Vertex from, Matrix viewProjection) {
+        ground.setUniforms(target, from, viewProjection);
+        grass.setUniforms(target, from, viewProjection, scene.wind, scene.clock);
+        ground.bindGround(GRASS_GROUND_UNIT, GRASS_SPLAT_UNIT);
+    }
+
+    private void drawGroundDepth(int which, int count, Vertex from, Matrix viewProjection) {
+        int target = ground.depthProgram();
+        glUseProgram(target);
+        ground.bindTextures(COLOR_UNIT, NORMAL_UNIT, SURFACE_UNIT, EMISSIVE_UNIT, SCENE_UNIT);
+        ground.setUniforms(target, from, viewProjection);
+        glUniform1f(location(target, "uCutout"), 0.0f);
+
+        ground.draw(which, count);
+        drawCalls++;
+        triangles += ground.triangles(count);
     }
 
     public Particles particles() {
@@ -298,7 +397,11 @@ public class Renderer {
         pixelsPerUnit = height * projection.m[5] * 0.5f;
         cells.update(scene.nodes());
         frustum.update(viewProjection);
+        ground.prepare(scene.terrain);
+        ground.selectCamera(camera.position, frustum, far);
         selectVisible(viewProjection);
+        grass.update(scene.terrain, scene.waters(), camera.position);
+        grass.select(camera.position, frustum, occlusion, occluding);
         rank(camera.position, frustum);
         cullTime = (System.nanoTime() - start) / 1e6f;
 
@@ -318,6 +421,13 @@ public class Renderer {
                 NEAR_PLANE, far, atlas, false);
         lightBuffers.upload(grid, atlas);
         done("Lampenschatten");
+
+        if (scene.atmosphere) {
+            profiler.begin("Himmelslicht");
+            sky.update(scene, camera.position);
+            refreshSky();
+            done("Himmelslicht");
+        }
 
         post.begin();
         glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
@@ -353,11 +463,26 @@ public class Renderer {
         glDepthMask(false);
         setFrameUniforms(camera.position, lens, view, true, width, height);
         drawBatches(solid);
+
+        if (ground.cameraCount() > 0) {
+            setFrameUniforms(ground.litProgram(), camera.position, lens, view, true, width, height);
+            drawGround(0, ground.cameraCount(), camera.position, lensViewProjection);
+        }
+
+        if (grass.blades() > 0) {
+            drawGrass(camera.position, lens, view, lensViewProjection);
+        }
         done("Szene");
 
         profiler.begin("Himmel");
         sky.draw(scene, Matrix.inverse(lensViewProjection), camera.position, true);
         done("Himmel");
+
+        if (!scene.waters().isEmpty()) {
+            profiler.begin("Wasser");
+            drawWaters(camera.position, lens, view, lensViewProjection);
+            done("Wasser");
+        }
 
         profiler.begin("Teilchen");
         particles.draw(view, lens, ssao.depthTexture(), width, height, scene.fog);
@@ -369,6 +494,12 @@ public class Renderer {
 
         profiler.begin("Post");
         int color = post.resolve(volumetric ? shafts : null);
+        Water diving = scene.waterAt(camera.position);
+
+        if (diving != null) {
+            color = post.underwater(color, ssao.depthTexture(), lens, diving, diving.depth(camera.position),
+                    ambientUp(), scene.clock);
+        }
 
         if (smooth) {
             Matrix reproject = (previousViewProjection == null ? viewProjection : previousViewProjection)
@@ -384,6 +515,101 @@ public class Renderer {
         post.finish(scene, color, smooth ? SHARPEN : 0.0f);
         resetState();
         done("Post");
+    }
+
+    private void drawWaters(Vertex from, Matrix lens, Matrix view, Matrix viewProjection) {
+        post.grab();
+
+        int target = waters.program();
+        glUseProgram(target);
+        bind(COLOR_UNIT, GL_TEXTURE_2D, post.grabTexture());
+        bind(NORMAL_UNIT, GL_TEXTURE_2D, ssao.depthTexture());
+        bind(SURFACE_UNIT, GL_TEXTURE_2D, waters.ripples());
+        bind(PREFILTER_UNIT, GL_TEXTURE_CUBE_MAP, env.prefilterMap(probeNear(from)));
+        bind(SHADOW_UNIT, GL_TEXTURE_2D_ARRAY, cascades.map().texture());
+
+        setMatrix(target, "uView", view);
+        setMatrix(target, "uProj", lens);
+        setMatrix(target, "uViewProj", viewProjection);
+        setVertex(target, "uViewPos", from);
+        setVertex(target, "uEye", from);
+        glUniform2f(location(target, "uScreenSize"), width, height);
+        glUniform2f(location(target, "uDepthParams"), lens.m[10], lens.m[14]);
+        setFloat(target, "uPrefilterMaxLod", env.maxLod());
+        setVertex(target, "uLightDir", scene.sun.negate().normalize());
+        setVertex(target, "uLightColor", scene.sunColor);
+        glUniform1i(location(target, "uCascadeCount"), cascades.count());
+
+        for (int i = 0; i < cascades.count(); i++) {
+            setMatrix(target, CASCADE_MATRIX[i], cascades.matrix(i));
+            setVertex(target, CASCADE_CENTRE[i], cascades.centre(i));
+            setFloat(target, CASCADE_END[i], cascades.end(i));
+        }
+
+        float[] up = ambientUp();
+        glUniform3f(location(target, "uAmbient"), up[0], up[1], up[2]);
+        setFloat(target, "uFog", scene.fog);
+        setVertex(target, "uFogColor", scene.fogColor());
+        setVertex(target, "uFogSun", scene.atmosphere ? scene.fogSun : ZERO);
+
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_LESS);
+        glDepthMask(true);
+        glDisable(GL_CULL_FACE);
+        glDisable(GL_BLEND);
+
+        for (Water water : scene.waters()) {
+            int count = waters.select(water, from, frustum);
+            waters.setWaves(water, scene.wind, scene.clock);
+            waters.draw(count);
+            drawCalls++;
+            triangles += waters.triangles(count);
+        }
+
+        glEnable(GL_CULL_FACE);
+        glDepthMask(false);
+        glDepthFunc(GL_LEQUAL);
+        ssao.copyDepth(post.sceneFbo());
+        post.begin();
+    }
+
+    private float[] ambientUp() {
+        if (scene.atmosphere && scene.skyLight != null) {
+            float[] l = scene.skyLight;
+            return new float[] { l[0] + l[6], l[1] + l[7], l[2] + l[8] };
+        }
+
+        Vertex fog = scene.fogColor();
+        return new float[] { (float) Math.pow(fog.x, 2.2) * 0.6f, (float) Math.pow(fog.y, 2.2) * 0.6f,
+                (float) Math.pow(fog.z, 2.2) * 0.6f };
+    }
+
+    private int probeNear(Vertex position) {
+        return env.probeCount() > 1 ? env.nearest(position) : 0;
+    }
+
+    private void refreshSky() {
+        boolean turned = skyDirection == null
+                || skyDirection.normalize().dot(scene.sun.normalize()) < (float) Math.cos(Math.toRadians(1.0));
+        boolean tinted = skyLight == null || scene.sunColor.subtract(skyLight).length()
+                > 0.03f * Math.max(skyLight.length(), 0.05f);
+
+        if (turned || tinted) {
+            skyDirection = scene.sun;
+            skyLight = scene.sunColor;
+            refreshProbes = volume.probes();
+            refreshMirrors = env.probeCount();
+        }
+
+        if (refreshProbes > 0) {
+            volume.refresh(this, PROBES_PER_FRAME);
+            refreshProbes -= PROBES_PER_FRAME;
+        } else if (refreshMirrors > 0 && frame % 4 == 0) {
+            env.refresh(this, --refreshMirrors);
+        }
+
+        resetState();
+        backToScreen();
     }
 
     public void temporalAntialiasing(boolean on) {
@@ -457,6 +683,9 @@ public class Renderer {
         temporal.destroy();
         dof.destroy();
         decals.destroy();
+        ground.destroy();
+        waters.destroy();
+        grass.destroy();
 
         particles.destroy();
         profiler.destroy();
@@ -481,7 +710,43 @@ public class Renderer {
     }
 
     private void assignUnits() {
-        glUseProgram(program);
+        assignLitUnits(program);
+        assignLitUnits(grass.litProgram());
+        assignLitUnits(ground.litProgram());
+
+        setInt("uGround", COLOR_UNIT);
+        setInt("uSplat", NORMAL_UNIT);
+        setInt("uLayerColor", SURFACE_UNIT);
+        setInt("uLayerNormal", EMISSIVE_UNIT);
+        setInt("uLayerSurface", SCENE_UNIT);
+
+        int water = waters.program();
+        glUseProgram(water);
+        glUniform1i(location(water, "uScene"), COLOR_UNIT);
+        glUniform1i(location(water, "uDepth"), NORMAL_UNIT);
+        glUniform1i(location(water, "uRipples"), SURFACE_UNIT);
+        glUniform1i(location(water, "uPrefilter"), PREFILTER_UNIT);
+        glUniform1i(location(water, "uShadowMap"), SHADOW_UNIT);
+
+        for (int depth : new int[] { depthProgram, shadowProgram, velocityProgram, ground.depthProgram(),
+                grass.depthProgram() }) {
+            glUseProgram(depth);
+            glUniform1i(location(depth, "uColorMap"), COLOR_UNIT);
+            glUniform1i(location(depth, "uBones"), BONE_UNIT);
+            glUniform1i(location(depth, "uGround"), COLOR_UNIT);
+        }
+
+        for (int target : new int[] { grass.litProgram(), grass.depthProgram() }) {
+            glUseProgram(target);
+            glUniform1i(location(target, "uGround"), GRASS_GROUND_UNIT);
+            glUniform1i(location(target, "uSplat"), GRASS_SPLAT_UNIT);
+        }
+        glUseProgram(0);
+    }
+
+    private void assignLitUnits(int target) {
+        active = target;
+        glUseProgram(target);
 
         setInt("uShadowMap", SHADOW_UNIT);
         setInt("uShadowDepth", RAW_SHADOW_UNIT);
@@ -503,13 +768,6 @@ public class Renderer {
         setInt("uSceneColor", SCENE_UNIT);
         setInt("uDecalMaps", DECAL_UNIT);
         setInt("uDecalNormals", DECAL_NORMAL_UNIT);
-
-        for (int depth : new int[] { depthProgram, shadowProgram, velocityProgram }) {
-            glUseProgram(depth);
-            glUniform1i(location(depth, "uColorMap"), COLOR_UNIT);
-            glUniform1i(location(depth, "uBones"), BONE_UNIT);
-        }
-        glUseProgram(0);
     }
 
     private void done(String where) {
@@ -723,6 +981,11 @@ public class Renderer {
         setMatrix(shadowProgram, "uLightSpaceMatrix", light);
         shadows.build(true, true);
         drawDepthBatches(shadowProgram, shadows);
+
+        if (ground.terrain() != null) {
+            drawGroundDepth(1, ground.selectOther(eye, lightFrustum, cascades.radius(level) * 2.0f), eye, light);
+        }
+
         endShadowState();
         backToScreen();
     }
@@ -825,6 +1088,22 @@ public class Renderer {
         setMatrix(depthProgram, "uView", view);
         setMatrix(depthProgram, "uProj", projection);
         drawDepthBatches(depthProgram, solid);
+
+        if (ground.cameraCount() > 0) {
+            glEnable(GL_CULL_FACE);
+            drawGroundDepth(0, ground.cameraCount(), eye, projection.multiply(view));
+        }
+
+        if (grass.blades() > 0) {
+            int target = grass.depthProgram();
+            glUseProgram(target);
+            prepareGrass(target, eye, projection.multiply(view));
+            glUniform1f(location(target, "uCutout"), 0.0f);
+            glDisable(GL_CULL_FACE);
+            drawCalls += grass.draw(target);
+            triangles += grass.triangles();
+            glEnable(GL_CULL_FACE);
+        }
         glColorMask(true, true, true, true);
     }
 
@@ -832,6 +1111,9 @@ public class Renderer {
         if (batches.instances() == 0) {
             return;
         }
+
+        glUniform1f(location(target, "uTime"), scene.clock);
+        glUniform3f(location(target, "uWind"), scene.wind.x, scene.wind.y, scene.wind.z);
 
         batches.upload();
 
@@ -843,6 +1125,7 @@ public class Renderer {
                 glUniform2f(location(target, "uTiling"), material.tilingU, material.tilingV);
             }
             glUniform1f(location(target, "uCutout"), material.cutout);
+            glUniform1f(location(target, "uSway"), material.wind);
             cullFor(material, target == depthProgram);
             bindBones(target, batch.node);
             submit(batches, batch);
@@ -893,11 +1176,17 @@ public class Renderer {
 
     private void setFrameUniforms(Vertex eye, Matrix projection, Matrix view, boolean useSsao,
                                   int viewWidth, int viewHeight) {
-        glUseProgram(program);
+        setFrameUniforms(program, eye, projection, view, useSsao, viewWidth, viewHeight);
+    }
+
+    private void setFrameUniforms(int target, Vertex eye, Matrix projection, Matrix view, boolean useSsao,
+                                  int viewWidth, int viewHeight) {
+        active = target;
+        glUseProgram(target);
         bindTextures();
 
-        setMatrix(program, "uProj", projection);
-        setMatrix(program, "uView", view);
+        setMatrix(target, "uProj", projection);
+        setMatrix(target, "uView", view);
         setVertex("uViewPos", eye);
 
         setVertex("uLightDir", scene.sun.negate());
@@ -907,7 +1196,7 @@ public class Renderer {
         setInt("uCascadeCount", cascades.count());
 
         for (int i = 0; i < cascades.count(); i++) {
-            setMatrix(program, CASCADE_MATRIX[i], cascades.matrix(i));
+            setMatrix(target, CASCADE_MATRIX[i], cascades.matrix(i));
             setVertex(CASCADE_CENTRE[i], cascades.centre(i));
             setFloat(CASCADE_END[i], cascades.end(i));
             setFloat(CASCADE_TEXEL[i], cascades.span(i) / ShadowMap.SIZE);
@@ -917,7 +1206,7 @@ public class Renderer {
         LightInputs light = lightInputs(viewWidth, viewHeight);
         setInt("uShadowBase", light.shadowBase);
         setInt("uDecalBase", grid.decalBase());
-        glUniform4f(location(program, "uClusterParams"), light.cluster[0], light.cluster[1],
+        glUniform4f(location(target, "uClusterParams"), light.cluster[0], light.cluster[1],
                 light.cluster[2], light.cluster[3]);
 
         setVertex("uVolumeMin", volume.min());
@@ -933,9 +1222,32 @@ public class Renderer {
 
         setFloat("uFog", scene.fog);
         setVertex("uFogColor", scene.fogColor());
+        setVertex("uFogSun", scene.atmosphere ? scene.fogSun : ZERO);
+        setInt("uSkyAmbient", scene.atmosphere && scene.skyLight != null ? 1 : 0);
+
+        if (scene.skyLight != null) {
+            for (int i = 0; i < 4; i++) {
+                glUniform3f(location(target, SKY_LIGHT[i]), scene.skyLight[i * 3], scene.skyLight[i * 3 + 1],
+                        scene.skyLight[i * 3 + 2]);
+            }
+        }
+
+        setFloat("uClouds", scene.atmosphere ? scene.clouds : 0.0f);
+        setFloat("uTime", scene.clock);
+        setVertex("uWind", scene.wind);
+
+        if (!scene.waters().isEmpty()) {
+            Water first = scene.waters().get(0);
+            setFloat("uCaustics", 1.0f);
+            setFloat("uWaterLevel", first.height);
+            glUniform4f(location(target, "uWaterArea"), first.x1, first.z1, first.x2, first.z2);
+        } else {
+            setFloat("uCaustics", 0.0f);
+        }
+        glUniform2f(location(target, "uCloudOffset"), -scene.wind.x * scene.clock, -scene.wind.z * scene.clock);
 
         setInt("uUseSSAO", useSsao ? 1 : 0);
-        glUniform2f(location(program, "uScreenSize"), viewWidth, viewHeight);
+        glUniform2f(location(target, "uScreenSize"), viewWidth, viewHeight);
     }
 
     private void bindTextures() {
@@ -991,6 +1303,8 @@ public class Renderer {
         setFloat("uIor", material.ior);
         setFloat("uThickness", material.thickness);
         setVertex("uAbsorption", material.absorption);
+        setFloat("uSway", material.wind);
+        setFloat("uTranslucency", material.translucency);
         setInt("uDecals", material.decals && !material.transparent() && !batch.node.skinned()
                 && grid.decalCount() > 0 ? 1 : 0);
         bindBones(program, batch.node);
@@ -1025,7 +1339,7 @@ public class Renderer {
         bind(EMISSIVE_UNIT, GL_TEXTURE_2D, textures.emissive(material));
 
         setInt("uHasNormal", normal != 0 ? 1 : 0);
-        glUniform2f(location(program, "uTiling"), material.tilingU, material.tilingV);
+        glUniform2f(location(active, "uTiling"), material.tilingU, material.tilingV);
         setFloat("uTriplanar", material.triplanar);
         setFloat("uNormalStrength", material.normalStrength);
         setFloat("uCutout", material.cutout);
@@ -1046,7 +1360,7 @@ public class Renderer {
     }
 
     private void setVertex(String name, Vertex value) {
-        setVertex(program, name, value);
+        setVertex(active, name, value);
     }
 
     private void setVertex(int target, String name, Vertex value) {
@@ -1054,7 +1368,7 @@ public class Renderer {
     }
 
     private void setFloat(String name, float value) {
-        setFloat(program, name, value);
+        setFloat(active, name, value);
     }
 
     private void setFloat(int target, String name, float value) {
@@ -1062,6 +1376,6 @@ public class Renderer {
     }
 
     private void setInt(String name, int value) {
-        glUniform1i(location(program, name), value);
+        glUniform1i(location(active, name), value);
     }
 }

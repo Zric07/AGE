@@ -78,7 +78,13 @@ public class Player {
             speed *= 0.45f;
         }
 
-        float control = body.onGround ? 1.0f : airControl;
+        boolean swimming = body.submerged > 0.45f;
+
+        if (swimming) {
+            speed *= 0.55f;
+        }
+
+        float control = body.onGround || swimming ? 1.0f : airControl;
         Vertex target = wish.mul(speed);
 
         float blend = Math.min(acceleration * control * dt, 1.0f);
@@ -86,7 +92,9 @@ public class Player {
         body.velocity.x += (target.x - body.velocity.x) * blend;
         body.velocity.z += (target.z - body.velocity.z) * blend;
 
-        if (jumpWanted && body.onGround) {
+        if (jumpWanted && swimming) {
+            body.velocity.y = Math.max(body.velocity.y, 2.2f);
+        } else if (jumpWanted && body.onGround) {
             float pull = Math.max(-world.physics.gravity, 0.0f);
 
             body.velocity.y = (float) Math.sqrt(2.0 * pull * jumpHeight);

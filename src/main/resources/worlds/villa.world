@@ -11,6 +11,7 @@ shadows  3
 reflection 1.0
 exposure 1.9
 bloom    0.14
+acoustics 0.75 0.35 0.22
 probebox -22.0 0.0 -22.0   22.0 9.0 22.0
 
 probe    0.0 2.2 0.0

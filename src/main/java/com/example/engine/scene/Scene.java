@@ -5,12 +5,16 @@ import java.util.List;
 
 import com.example.engine.math.Vertex;
 import com.example.engine.mesh.Mesh;
+import com.example.engine.sky.Daylight;
+import com.example.engine.terrain.Terrain;
+import com.example.engine.terrain.Water;
 
 public class Scene {
     private final List<Node> nodes = new ArrayList<>();
     private final List<Light> lights = new ArrayList<>();
     private final List<Animated> animated = new ArrayList<>();
     private final List<Decal> decals = new ArrayList<>();
+    private final List<Water> waters = new ArrayList<>();
 
     public Vertex sun = new Vertex(-0.45f, -0.75f, -0.40f);
     public Vertex sunColor = new Vertex(3.00f, 2.85f, 2.60f);
@@ -27,6 +31,25 @@ public class Scene {
     public int pointShadows = 4;
     public float volumetric = 1.0f;
     public float view = 100.0f;
+    public Terrain terrain;
+
+    public boolean atmosphere;
+    public float time = 12.0f;
+    public float dayLength;
+    public float sunHeight = 60.0f;
+    public float sunStrength = 3.2f;
+    public float moonStrength = 0.15f;
+    public float clouds = 0.35f;
+    public Vertex wind = new Vertex(3.0f, 0.0f, 1.0f);
+    public float clock;
+
+    public Vertex sunDirection = new Vertex(0, 1, 0);
+    public Vertex moonDirection = new Vertex(0, -1, 0);
+    public Vertex sunOutside = new Vertex(3.2f, 3.2f, 3.2f);
+    public Vertex sunLight = new Vertex(3.2f, 3.2f, 3.2f);
+    public Vertex fogSun = new Vertex();
+    public float[] skyLight;
+    private float daylightTime = Float.NaN;
     public float dof;
     public float focus;
 
@@ -58,6 +81,8 @@ public class Scene {
         nodes.clear();
         lights.clear();
         decals.clear();
+        waters.clear();
+        terrain = null;
         animated.clear();
         probes.clear();
     }
@@ -71,6 +96,15 @@ public class Scene {
     }
 
     public void animate(float dt) {
+        clock += dt;
+
+        if (atmosphere) {
+            if (dayLength > 0.0f) {
+                time = (time + dt * 24.0f / dayLength) % 24.0f;
+            }
+            daylight();
+        }
+
         for (Animated one : new ArrayList<>(animated)) {
             one.update(dt);
         }
@@ -125,6 +159,25 @@ public class Scene {
         return decals;
     }
 
+    public Water addWater(float height, float x1, float z1, float x2, float z2) {
+        Water water = new Water(height, x1, z1, x2, z2);
+        waters.add(water);
+        return water;
+    }
+
+    public List<Water> waters() {
+        return waters;
+    }
+
+    public Water waterAt(Vertex point) {
+        for (Water water : waters) {
+            if (water.below(point)) {
+                return water;
+            }
+        }
+        return null;
+    }
+
     public void removeLight(Light light) {
         lights.remove(light);
     }
@@ -163,6 +216,20 @@ public class Scene {
         cascades = from.cascades;
         pointShadows = from.pointShadows;
         volumetric = from.volumetric;
+        atmosphere = from.atmosphere;
+        time = from.time;
+        dayLength = from.dayLength;
+        sunHeight = from.sunHeight;
+        sunStrength = from.sunStrength;
+        moonStrength = from.moonStrength;
+        clouds = from.clouds;
+        wind = from.wind;
+        sunDirection = from.sunDirection;
+        moonDirection = from.moonDirection;
+        sunOutside = from.sunOutside;
+        sunLight = from.sunLight;
+        fogSun = from.fogSun;
+        skyLight = from.skyLight;
         view = from.view;
         dof = from.dof;
         focus = from.focus;
@@ -174,8 +241,24 @@ public class Scene {
         probeMax = from.probeMax;
     }
 
+    public void daylight() {
+        if (atmosphere && !(Math.abs(time - daylightTime) < 1.0f / 120.0f)) {
+            Daylight.apply(this);
+            daylightTime = time;
+        }
+    }
+
+    public Scene time(float hours) {
+        atmosphere = true;
+        time = ((hours % 24.0f) + 24.0f) % 24.0f;
+        daylightTime = Float.NaN;
+        daylight();
+        return this;
+    }
+
     public void sun(float x, float y, float z) {
         sun = new Vertex(x, y, z);
+        atmosphere = false;
     }
 
     public void sun(float x, float y, float z, float strength) {

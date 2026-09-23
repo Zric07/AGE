@@ -76,32 +76,7 @@ public final class DecalAtlas {
     }
 
     public static Bitmap scaled(Bitmap source, int size) {
-        if (source.width == size && source.height == size) {
-            return source;
-        }
-
-        byte[] out = new byte[size * size * 4];
-
-        for (int y = 0; y < size; y++) {
-            float sy = Math.max((y + 0.5f) * source.height / size - 0.5f, 0.0f);
-            int y0 = Math.min((int) sy, source.height - 1);
-            int y1 = Math.min(y0 + 1, source.height - 1);
-            float fy = sy - y0;
-
-            for (int x = 0; x < size; x++) {
-                float sx = Math.max((x + 0.5f) * source.width / size - 0.5f, 0.0f);
-                int x0 = Math.min((int) sx, source.width - 1);
-                int x1 = Math.min(x0 + 1, source.width - 1);
-                float fx = sx - x0;
-
-                for (int c = 0; c < 4; c++) {
-                    float top = source.channel(x0, y0, c) * (1 - fx) + source.channel(x1, y0, c) * fx;
-                    float bottom = source.channel(x0, y1, c) * (1 - fx) + source.channel(x1, y1, c) * fx;
-                    out[(y * size + x) * 4 + c] = (byte) Math.round(top * (1 - fy) + bottom * fy);
-                }
-            }
-        }
-        return new Bitmap(size, size, out);
+        return source.scaled(size, size);
     }
 
     private static int upload(int old, List<Bitmap> images, int format) {

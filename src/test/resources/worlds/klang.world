@@ -1,0 +1,6 @@
+# Testwelt fuer Ton: Raumhall, Geraeuschquellen, Umgebung
+acoustics 0.3 0.6 0.05
+ambience  /sounds/klick.wav 0.4
+sound     /sounds/klick.wav   10 1 0   0.8 20
+sound     /sounds/klick.wav  100 1 0   0.8 20
+reverb    0 2 -20   5 3 5   0.8 0.4 0.5

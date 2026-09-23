@@ -1,0 +1,8 @@
+# Region 0 -1: Baeume in Gruppen, dazwischen Steine
+plant stamm  rinde 40   0 -128 128 0   0   0.7 1.3   6   28
+with  krone  laub
+solid 0.3 5
+plant stamm2 rinde 25   0 -128 128 0   0   0.7 1.2   6   28
+with  krone2 laub
+solid 0.3 5
+plant brocken stein 12   0 -128 128 0   -1  0.5 1.8   6   40

@@ -88,6 +88,8 @@ public class Arena extends Game {
             }
         }
 
+        audio.pause(menus.isOpen());
+
         if (clicked()) {
             shoot();
         }

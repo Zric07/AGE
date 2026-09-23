@@ -62,7 +62,8 @@ engine.database        Database, Table, Row
 engine.ui              Window, Input, Gui, Menus, Theme, Frame, Widget, Label,
                        Button, TextField, Checkbox, Radio, RadioGroup,
                        Slider, Dropdown, Bar, Text, FontAtlas
-engine.audio           Audio, Sound, Wav, Music
+engine.audio           Audio, Voice, Bus, Sound, SoundEvent, Music, Wav,
+                       SoundSpot, ReverbZone
 engine.net             Multiplayer, GameServer, Member, Room, Peer, LanGame,
                        Lan, Client, Connection, Text
 ```
@@ -232,6 +233,9 @@ scene.add(Mesh.cube(), Material.matt(0.7f, 0.7f, 0.7f))
 Merke: `scene.add` macht etwas **sichtbar**, `world.add(Collider...)`
 macht es **fest**. Eine Wand braucht beides.
 
+Fuer weite Landschaften mit Bergen, Gras, Baeumen und See gibt es
+`Terrain`, `Water` und `Planting` (Kapitel 25).
+
 ### Licht und Himmel
 
 Jede Welt hat ein Hauptlicht: tagsueber die Sonne, nachts den Mond.
@@ -261,6 +265,14 @@ lampe.aim(camera.position.add(camera.right().mul(0.2f)), camera.forward());
 if (pressed(Key.F)) {
     lampe.enabled = !lampe.enabled;
 }
+```
+
+**Echter Himmel mit Tageszeit** statt fester Sonne (Kapitel 25):
+
+```java
+scene.time(9.5f);            // 9:30 Uhr: Sonne, Himmelsfarbe und Nebelfarbe folgen daraus
+scene.dayLength = 24 * 60;   // ein ganzer Tag dauert 24 Minuten; 0 = Zeit steht
+scene.clouds = 0.4f;         // Wolken 0..1
 ```
 
 Lampen kann man beliebig viele aufstellen; Einzelheiten in Kapitel 23.
@@ -492,9 +504,11 @@ Sound sprung = audio.load("/sounds/sprung.wav");
 audio.play(sprung, 0.8f);
 audio.playAt(sprung, new Vertex(3, 0, 2), 1.0f);   // kommt von dort
 
-Music musik = new Music("/music/ruhe.wav").volume(0.4f).loop(true);
-musik.start();                                     // in stop(): musik.stop()
+Music musik = audio.music("/music/ruhe.wav").volume(0.4f).loop(true);
+audio.playMusic(musik, 1.0f);                      // in stop(): musik.stop(0.5f)
 ```
+
+Mehr in Kapitel 15: Raumklang, Hall, Varianten, Lautstaerke je Bus.
 
 ### Teilchen
 
@@ -788,6 +802,7 @@ mesh      <name> cube
 mesh      <name> rounded <groesse> <radius> <teilung>
 mesh      <name> sphere <ringe> <segmente>
 mesh      <name> obj <pfad>
+mesh      <name> trunk|crown|rock [samen]   Baumstamm, Baumkrone oder Stein, erzeugt
 model     <pfad.glb> <x y z> [name]  glTF-Modell (Kapitel 13); rotate/scale/play/collider wirken darauf
 play      <animation> [einmal]       Animation des letzten model abspielen
 object    <form> <material> <x y z> [name]
@@ -804,6 +819,30 @@ decalnormal <bild>                   Normalenbild fuer den letzten decal
 light     <x y z> <r g b> <reichweite> [schattenlos]      Laterne: etwa 25 13 5.5
 spot      <x y z> <richtung x y z> <r g b> <reichweite> <winkel> [schattenlos]
 particles <x y z> <richtung x y z> <streuung> <r g b> <groesse> [dauer] [rate]
+
+time      <stunde>                   echter Himmel mit Tageszeit (statt sky/sun/moon)
+daylength <minuten>                  so lange dauert ein ganzer Tag; ohne: Zeit steht
+clouds    <0..1>                     Wolken
+wind      <x y z>                    Wind fuer Gras, Blaetter, Wolken und Wellen (m/s)
+terrain   <punkte> <abstand> <hoehe> <samen>     Gelaende erzeugen (punkte = 129, 257, 513, 1025 ...)
+terrain   <bild.png> <abstand> <hoehe>           oder aus einem Graubild (16 Bit empfohlen)
+terrainlayer <material> <meter> [hoehe_von hoehe_bis] [neigung_von neigung_bis]
+                                     Bodenart; die erste deckt alles, jede weitere malt darueber
+grass     <bodenart> <halme je m2> [hoehe] [reichweite]
+grasscolor <r g b>
+water     <hoehe> <x1 z1> <x2 z2> [klarheit] [wellen]  See oder Meer als Rechteck
+watercolor <r g b>                   Farbe des letzten water
+sway      <staerke>                  Material wiegt sich im Wind (Stamm 0.0015, Laub 0.004)
+translucency <0..1>                  Licht scheint durch (Laub)
+plant     <form> <material> <anzahl> <x1 z1> <x2 z2> [bodenart] [groesse_min groesse_max] [abstand] [neigung]
+                                     aufs Gelaende setzen; bodenart -1 = ueberall
+with      <form> <material>          an dieselben Stellen wie das letzte plant (Krone zum Stamm)
+solid     <radius> <hoehe>           jedes Ding des letzten plant wird fest
+stream    <ordner> <regionsgroesse> [reichweite]   Regionen nachladen (Kapitel 25)
+sound     <datei.wav> <x y z> <lautstaerke> [reichweite]   Geraeusch in Schleife an einem Ort (Bach, Feuer)
+ambience  <datei.wav> <lautstaerke>                     Hintergrund ueberall (Wind, Regen)
+reverb    <x y z> <hx hy hz> <groesse> [daempfung] [anteil]   Hall in einem Kasten (Halle, Hoehle)
+acoustics <groesse> <daempfung> <anteil>              Hall ueberall sonst (0..1)
 ```
 
 Ein Material mit Texturen in der Weltdatei:
@@ -822,13 +861,43 @@ material  fels   0.40 0.40 0.42   0.0   0.85
 scatter   stein fels 3000   -150 -150   150 150   0.1   0.2 0.7
 ```
 
+Eine Landschaft mit Wald und See (ganz in `worlds/landschaft.world`):
+
+```
+time      9.5
+material  wiese 1 1 1  0 0.9
+texture   gelaende/wiese
+material  fels  1 1 1  0 0.8
+texture   gelaende/fels
+terrain      513 1.5 80 7
+terrainlayer wiese 4
+terrainlayer fels  6   -1000 1000   30 90
+grass        0 110
+water        5.0   -330 -400 -40 -20
+
+material rinde 0.7 0.65 0.6  0 0.85
+texture  pflanzen/rinde
+sway     0.0015
+material laub  1 1 1  0 0.7
+texture  pflanzen/laub
+cutout   0.45
+sway     0.004
+translucency 0.5
+mesh stamm trunk 3
+mesh krone crown 3
+plant stamm rinde 60   40 100 170 230   0   0.8 1.3   9   28
+with  krone laub
+solid 0.3 5
+```
+
 Ein unbekanntes Schluesselwort bricht mit "Weltdatei Zeile n: ..." ab.
 Der Name hinter `object` macht den Knoten auffindbar:
 `scene.find("kiste")`.
 
-Es liegen fuenf Welten bei. `dorf`, `villa` und `wald` sind die Karten
+Es liegen sechs Welten bei. `dorf`, `villa` und `wald` sind die Karten
 des Spiels; `default` und `nacht` sind Beispielwelten, die die
-Pruefungen laden.
+Pruefungen laden; `landschaft` zeigt Gelaende, Wald, See, Tageszeit und
+nachladende Regionen.
 
 ---
 
@@ -853,6 +922,10 @@ if (loader.ready()) {
     }
 }
 ```
+
+Gelaende, Wasser, Aufkleber und Regionen (`stream`) kommen mit. Ein
+Gelaende mit 1025 Punkten braucht zum Erzeugen einige Sekunden - dafuer
+ist der Hintergrund da.
 
 ---
 
@@ -1202,23 +1275,102 @@ fragt sie in jedem festen Schritt mit `emitter.due(dt)` ab.
 
 ## 15. Ton und Musik
 
-```java
-audio.start();
-Sound schritt = audio.load("/sounds/schritt.wav");
-audio.play(schritt, 0.5f);
-audio.playAt(schritt, ort, 0.5f);
-audio.listener(camera.position, camera.forward());
+Der Ton laeuft ganz in Java auf einem eigenen Faden: ein Mischer mit
+Raumklang, Hall, Musik ohne Aussetzer und Begrenzer. `Game` startet ihn,
+setzt jedes Bild den Hoerer auf die Kamera und ruft `audio.update(world, dt)`
+auf - in einem Spiel muss man nur noch abspielen.
 
-Music musik = new Music("/music/ruhe.wav").volume(0.35f).loop(true);
-musik.start();
+```java
+Sound schritt = audio.load("/sounds/schritt.wav");   // einmal laden, wird gemerkt
+audio.play(schritt, 0.5f);                           // ueberall gleich laut
+Voice tuer = audio.playAt(schritt, ort, 0.8f);       // kommt von dort
+Voice motor = audio.loopAt(brummen, auto.position, 1.0f).range(4, 200);
+motor.follow(autoKnoten);                            // wandert mit dem Ding mit
+motor.stop(1.0f);                                    // in einer Sekunde ausblenden
 ```
 
-Kurze Geraeusche mischt `Audio` selbst auf einem eigenen Faden
-(Abstand und Stereo). `Sound.noise(...)` und `Sound.tone(...)` erzeugen
-Geraeusche ohne Datei. `Music` streamt auf einem eigenen Faden. Es
-liegen drei Stuecke bei: `lobby.wav` (Startbildschirm), `nacht.wav`
-(Jagd) und `ruhe.wav`. `NightSounds` schaltet zwischen Lobby und Nacht
-um.
+### Was man hoert
+
+* **Richtung:** links, rechts, vorn, hinten. Das fernere Ohr hoert
+  etwas leiser, dumpfer und bis 0,66 ms spaeter - wie beim Menschen.
+  Von hinten klingt es dumpfer als von vorn.
+* **Entfernung:** bis `near` (Standard 1 m) volle Lautstaerke, dann
+  leiser; ab drei Vierteln von `far` (Standard 60 m) blendet es aus. Ferne
+  Geraeusche verlieren ihre Hoehen (Luft).
+* **Doppler:** was schnell naeherkommt, klingt hoeher, was sich entfernt,
+  tiefer. Die Geschwindigkeit ergibt sich aus `at(...)`; mit
+  `velocity(...)` kann man sie auch direkt setzen.
+* **Verdeckung:** Liegt eine Wand, ein festes Ding oder ein Berg
+  zwischen Hoerer und Quelle, wird es leiser und dumpf. Geprueft wird mit
+  dem Weltstrahl, 16 Quellen je Bild, weich uebergeblendet.
+* **Hall:** jeder Raum klingt anders (Kapitel 7: `reverb`, `acoustics`).
+  Nahe Geraeusche sind trocken, ferne haben mehr Raum.
+* **Unter Wasser:** alles aus der Welt wird dumpf, Musik und Oberflaeche
+  nicht.
+
+### Busse, Pause, Ducking
+
+Jedes Geraeusch gehoert zu einem Bus: `EFFECTS` (Standard),
+`AMBIENCE` (Schleifen, Umgebung), `SPEECH`, `INTERFACE` und `MUSIC`.
+
+```java
+audio.volume(Bus.MUSIC, 0.5f);          // Regler im Einstellungsmenue
+audio.mute(Bus.EFFECTS, true);
+audio.master(0.8f);
+audio.play(klick, Bus.INTERFACE, 0.6f);
+audio.pause(menus.isOpen());            // Spielgeraeusche halten an, Menue und Musik nicht
+```
+
+Laeuft etwas auf `SPEECH`, werden Musik und Umgebung von selbst leiser
+(Ducking) und kommen danach langsam zurueck.
+
+### Musik
+
+```java
+Music ruhe = audio.music("/music/ruhe.wav").volume(0.4f).loop(true);
+Music jagd = audio.music("/music/nacht.wav").volume(0.3f);
+audio.playMusic(ruhe, 1.5f);            // einblenden
+audio.playMusic(jagd, 2.5f);            // ruhe blendet aus, jagd ein
+jagd.stop(4.0f);
+```
+
+Musik wird waehrend des Spielens von der Platte gelesen (Stereo, jede
+Abtastrate), die Schleife ist nahtlos. Es liegen drei Stuecke bei:
+`lobby.wav`, `nacht.wav` und `ruhe.wav`.
+
+### Varianten statt immer gleich
+
+```java
+SoundEvent schritte = new SoundEvent(audio.load("/sounds/schritt.wav"), audio.load("/sounds/landen.wav"))
+        .pitch(0.88f, 1.12f).volume(0.8f, 1.0f).limit(4).range(1.5f, 25);
+
+schritte.play(audio, 0.3f);
+schritte.playAt(audio, gegner.position);
+```
+
+Jedes Abspielen nimmt eine andere Variante mit etwas anderer Hoehe und
+Lautstaerke - nie zweimal hintereinander dieselbe. `limit` begrenzt,
+wie viele gleichzeitig klingen, `cooldown(sekunden)` verhindert
+Dauerfeuer.
+
+### Viele Geraeusche
+
+Bis zu 256 Stimmen koennen gleichzeitig laufen; die 48 lautesten (mal
+`priority`) werden gemischt, die anderen laufen stumm im Takt weiter und
+sind sofort wieder da, wenn man naeher kommt. Kommen mehr als 256,
+fliegt die schwaechste mit der niedrigsten Prioritaet heraus. Ein
+Begrenzer am Ende verhindert Uebersteuern, feines Rauschen (Dither)
+glaettet leise Stellen. 64 Stimmen mit Raumklang, Hall und Musik
+brauchen etwa 5 % einer Prozessorkern-Zeit.
+
+### Dateien
+
+WAV mit 8, 16, 24 oder 32 bit, auch Gleitkomma, mono oder Stereo, jede
+Abtastrate. Kurze Geraeusche werden beim Laden auf Mono und 44 100 Hz
+gebracht (fuer den Raumklang), Musik bleibt Stereo. `Sound.noise(...)`
+und `Sound.tone(...)` erzeugen Geraeusche ohne Datei. Unter
+`sounds/` liegen auch `wind.wav`, `wasser.wav` und `voegel.wav` fuer
+Landschaften.
 
 ---
 
@@ -1526,8 +1678,9 @@ selbst benutzt den Beutel nicht; er ist nur Bibliothek.
 
 `Settings` verwaltet benannte Zahlenwerte: `register(name, wert)`,
 `get`, `set`, `reset`, `save(Path)`, `load(Path)`. `NightGame` meldet
-`sichtfeld`, `empfindlichkeit`, `spiegelung` und `spiegelraum` an,
-liest `agej.cfg` beim Start und schreibt die Datei beim Beenden.
+`sichtfeld`, `empfindlichkeit`, `spiegelung` sowie die
+Lautstaerken `lautstaerke`, `musik` und `effekte` an, liest `agej.cfg`
+beim Start und schreibt die Datei beim Beenden.
 
 `SaveGame` haelt Welt, Position, Blickwinkel und Spielzeit und
 schreibt sie mit `save(Path)` bzw. liest sie mit `load(Path)` - nur
@@ -1828,7 +1981,8 @@ Schatten. Die Sichtpruefung kostet den Prozessor etwa 2 ms je Bild.
    neue sofort; danach das Lampengitter (Cluster) aufbauen und
    hochladen
 3. Tiefe vorab: nur Tiefe, ohne Farbe (mit TAA jedes Bild um einen
-   Bruchteil eines Pixels versetzt)
+   Bruchteil eines Pixels versetzt); Gelaende und Gras zuerst, sie
+   verdecken am meisten
 4. Verdeckung (SSAO) aus genau dieser Tiefe
 5. Bewegung: nur Dinge, die sich seit dem letzten Bild bewegt haben,
    schreiben ihre Verschiebung (fuer TAA); alles andere ergibt sich aus
@@ -1836,8 +1990,11 @@ Schatten. Die Sichtpruefung kostet den Prozessor etwa 2 ms je Bild.
 6. Lichtstrahlen im Nebel (nur mit `fog`), halbe Aufloesung
 7. Szene: jedes Pixel wird nur einmal voll beleuchtet, weil die Tiefe
    schon feststeht; Aufkleber und Lampen aus seiner Zelle, indirektes
-   Licht aus dem Probengitter
-8. Himmel nur dort, wo nichts steht
+   Licht aus dem Probengitter; Gelaende und Gras im selben Durchgang
+8. Himmel nur dort, wo nichts steht (mit `time`: Himmel aus einer
+   kleinen Tabelle, die jedes Bild neu gerechnet wird, Wolken, Sterne)
+8b. Wasser: Wellen, Spiegelung, Brechung, Schaum; unter Wasser
+   danach ein eigener Durchgang (Farbe, Schleier)
 9. Teilchen (weich an Kanten, im Nebel)
 10. Bildkopie fuer Glas (nur wenn Glas sichtbar ist)
 11. Durchsichtiges, von hinten nach vorn
@@ -1857,8 +2014,10 @@ Hardware-Filter fuer Schatten, keine Rueckfrage an die Grafikkarte
 waehrend des Bildes. `GlError` prueft nur alle 240 Bilder.
 
 **Entfernt**, weil es Fehler machte oder nichts brachte: Spiegelung im
-Bildraum (`ssr`, machte schwarze Flecken), Streuungshimmel
-(`atmosphere`), Belichtungsautomatik (hielt die Grafikkarte an). Die
+Bildraum fuer alles (`ssr`, machte schwarze Flecken; nur das Wasser
+spiegelt jetzt so, mit Himmel als Ersatz), der alte Streuungshimmel
+(ersetzt durch den neuen, Kapitel 25), Belichtungsautomatik (hielt die
+Grafikkarte an). Die
 alte Tiefenunschaerfe ist durch die neue ersetzt (Kapitel 23).
 
 `F3` startet die Zeitmessung je Durchgang; beim naechsten `F3`
@@ -1868,7 +2027,204 @@ Dreiecke.
 
 ---
 
-## 25. Wenn etwas nicht geht
+## 25. Landschaft: Gelaende, Himmel, Wasser, Pflanzen, Regionen
+
+Alles in diesem Kapitel steht auch in der Weltdatei (Kapitel 7). Die
+Beispielwelt `landschaft` zeigt es zusammen.
+
+![Landschaft](landschafttest.png)
+
+*Oben links Wiese mit Wald am Morgen, oben rechts See am Nachmittag,
+unten links Sonnenuntergang mit Lichtstrahlen, unten rechts Nacht mit
+Mond und Sternen.*
+
+### Gelaende
+
+Ein Gelaende ist ein Hoehenbild: ein Gitter aus Hoehen, ein Punkt je
+`abstand` Meter. Es wird erzeugt oder aus einem Graubild gelesen.
+
+```java
+Heightmap map = Heightmap.generate(513, 1.5f, 80.0f, 7);   // Punkte, Abstand, Hoehe, Samen
+Terrain terrain = new Terrain(map);
+
+terrain.layer(Material.textured("gelaende/wiese")).size(4);                     // deckt alles
+terrain.layer(Material.textured("gelaende/kies")).size(3).heights(-100, 6).slopes(0, 24);
+terrain.layer(Material.textured("gelaende/fels")).size(6).slopes(30, 90);
+terrain.layer(Material.textured("gelaende/schnee")).size(5).heights(55, 1000).slopes(0, 40);
+terrain.paint(7);     // Bodenarten nach Hoehe und Neigung verteilen
+terrain.light();      // wie viel Himmel jeder Punkt sieht (dunkle Taeler)
+
+scene.terrain = terrain;
+```
+
+* Die Punktzahl je Seite muss 32 mal eine Zweierpotenz plus 1 sein:
+  129, 257, 513, 1025, 2049.
+* `generate` baut Huegel und Bergketten und laesst danach Regen darueber
+  laufen (Erosion): Rinnen, Schuttkegel, weiche Taeler. Gleicher Samen,
+  gleiche Landschaft.
+* `Heightmap.load("/worlds/insel.png", 1.0f, 120.0f)` liest ein Graubild;
+  16 Bit geben weiche Hoehen, 8 Bit Stufen.
+* Hoechstens vier Bodenarten. Jede braucht einen Texturordner (Farbe,
+  Normale, ORM, am besten auch Hoehe). Mit Hoehenbild mischen sich die
+  Arten wie in echt: Gras waechst zuerst in die Fugen zwischen Steinen.
+* Das Gelaende ist **fest**: Spieler, Gegner und Koerper stehen darauf,
+  `world.raycast` trifft es, `terrain.height(x, z)` sagt die Hoehe.
+* Es ist **endlos**: hinter dem Rand geht es gespiegelt weiter bis zur
+  Sichtweite (`terrain.endless = false` schaltet das ab).
+
+So wird gezeichnet: ein einziges Gitter aus 32 x 32 Feldern wird fuer
+jedes Stueck wiederverwendet (ein Aufruf fuer das ganze Gelaende). Nah
+sind die Stuecke klein und fein, weiter weg jeweils doppelt so gross.
+Zwischen zwei Stufen gleitet das Gitter weich hinueber - es springt
+nichts. Die Hoehen liegen in einer Textur, die Normalen rechnet die
+Grafikkarte daraus. An steilen Hangen werden die Texturen von drei
+Seiten projiziert (nicht verzerrt), in der Ferne grossflaechig
+abgewandelt (keine sichtbaren Kacheln).
+
+### Himmel und Tageszeit
+
+```java
+scene.time(17.5f);          // Uhrzeit; schaltet den echten Himmel ein
+scene.dayLength = 20 * 60;  // Sekunden fuer 24 Stunden; 0 = Zeit steht
+scene.sunHeight = 60;       // Sonnenhoehe mittags in Grad
+scene.clouds = 0.4f;        // 0 = klar, 1 = bedeckt
+scene.wind = new Vertex(3, 0, 1);
+```
+
+Der Himmel wird wie in der Natur berechnet: Licht wird in der Luft
+gestreut (blau oben, weiss am Horizont, rot und orange bei tiefer
+Sonne), die Sonne selbst wird abends rot, weil ihr Licht einen langen
+Weg durch die Luft hat. Daraus folgen von selbst:
+
+* Farbe und Staerke des Sonnenlichts,
+* die Farbe des Nebels (Dunst in der Ferne hat die Farbe des Himmels,
+  zur Sonne hin heller),
+* das Himmelslicht auf allem, was im Schatten steht,
+* Wolken, die ziehen und Schatten auf den Boden werfen,
+* nachts Mond und Sterne; unter etwa -4 Grad Sonnenhoehe uebernimmt der
+  Mond das Hauptlicht (`scene.moonStrength`).
+
+Aendert sich das Licht, rechnen sich Lichtproben und Spiegelungen von
+selbst neu - verteilt ueber mehrere Bilder, damit nichts ruckelt.
+`scene.sun(...)` oder `sky` in der Weltdatei schalten zurueck auf den
+festen Himmel.
+
+### Wasser
+
+```java
+Water see = scene.addWater(5.0f, -330, -400, -40, -20)   // Hoehe, Rechteck
+        .color(0.02f, 0.09f, 0.10f)   // Farbe der Tiefe
+        .clarity(4.0f)                // so viele Meter sieht man hinein
+        .waves(0.25f);                // Wellenhoehe in Metern
+```
+
+* Wellen laufen mit dem Wind; kleine Kraeuselung liegt darueber.
+* Das Wasser spiegelt die Szene, wo sie im Bild ist, sonst den Himmel;
+  es bricht den Grund darunter und wird mit der Tiefe dunkler.
+* Am Ufer und auf Wellenkaemmen bildet sich Schaum.
+* Unter Wasser: eigene Farbe, Schleier, tanzende Lichtflecken auf dem
+  Grund, die Oberflaeche von unten.
+* Koerper treiben auf, der Spieler schwimmt (Sprungtaste = nach oben).
+  `physics.buoyancy` und `physics.waterDrag` stellen das ein.
+
+### Gras
+
+```java
+terrain.grass(0, 110);                 // auf Bodenart 0, 110 Halme je m²
+terrain.grassHeight = 0.45f;
+terrain.grassReach = 60;               // bis hierher sieht man Halme
+terrain.grassColor = new Vertex(0.25f, 0.34f, 0.11f);
+```
+
+Die Halme kosten **keinen Speicher**: die Grafikkarte wuerfelt Ort,
+Groesse und Drehung jedes Halms selbst aus (immer gleich) und liest
+Hoehe und Bodenart aus dem Gelaende. Gezeichnet wird in Feldern von
+16 x 16 m; verdeckte und nicht sichtbare Felder fallen weg, in der
+Ferne werden die Halme duenner gesaet und dafuer breiter. Gras wiegt
+sich in Boeen und weicht vor der Kamera aus. Auf steilen Hangen und
+unter Wasser waechst keins.
+
+### Baeume, Steine und Wind
+
+```java
+Mesh stamm = Plants.trunk(3);    // Stamm mit Aesten, etwa 7 m
+Mesh krone = Plants.crown(3);    // Blaetterkarten rund um die Krone
+Mesh stein = Plants.rock(5);     // unregelmaessiger Stein
+
+Material rinde = Material.textured("pflanzen/rinde").wind(0.0015f);
+Material laub = Material.textured("pflanzen/laub").cutout(0.45f).wind(0.004f).translucency(0.5f);
+
+Planting wald = new Planting(scene.terrain, scene.waters())
+        .area(40, 100, 170, 230).on(0).size(0.8f, 1.3f).spacing(9).steepest(28);
+
+for (float[] stelle : wald.spots(60, 1)) {
+    Planting.place(scene, stelle, stamm, rinde);
+    Planting.place(scene, stelle, krone, laub);
+}
+```
+
+* `wind(...)` laesst alles mit diesem Material im Wind wiegen - je
+  hoeher ueber dem Fuss, desto mehr. Die Schatten wiegen mit.
+* `translucency(...)` laesst Sonne durch Blaetter scheinen.
+* `Planting` setzt nur auf die gewuenschte Bodenart, nicht zu steil,
+  nicht ins Wasser und mit Mindestabstand. Gleicher Samen, gleicher Wald.
+* Jede Stelle ist `{x, y, z, drehung, groesse}`; eigene Modelle kann man
+  genauso setzen.
+* Viele gleiche Baeume werden gebuendelt und bekommen Detailstufen
+  (Kapitel 24) - die Beispielwelt hat rund 2000 Baeume.
+
+### Regionen nachladen
+
+Fuer Welten, die zu gross sind, um alles auf einmal zu laden, wird die
+Welt in quadratische Regionen geteilt. Jede Region ist eine eigene
+Weltdatei:
+
+```
+worlds/landschaft.world          Gelaende, Himmel, Wasser, Materialien, Formen
+worlds/landschaft/0_0.world      Region x 0..128, z 0..128
+worlds/landschaft/-1_0.world     Region x -128..0, z 0..128
+...
+```
+
+In der Hauptdatei:
+
+```
+stream landschaft 128 320        Ordner, Regionsgroesse in m, Reichweite in m
+```
+
+* Regionen im Umkreis der Kamera werden auf einem eigenen Faden gelesen:
+  Zeilen, Formen, Detailstufen und Texturbilder. Der Hauptfaden haengt
+  nur noch das fertige Ergebnis ein, hoechstens eine Region je Bild -
+  es gibt kein Ruckeln.
+* Regionen weiter weg als Reichweite plus halbe Regionsgroesse werden
+  wieder entfernt (samt Lampen, Aufklebern und festen Koerpern). Der
+  Puffer verhindert staendiges Laden und Entladen an der Grenze.
+* Eine Region darf `object`, `plant`/`with`/`solid`, `scatter`, `mesh`,
+  `material`, `light`, `decal`, `collider` und `model` enthalten. Sie
+  kennt alle Formen und Materialien der Hauptdatei. Modelle werden in
+  Regionen fest (ohne Animation); Figuren gehoeren in die Hauptdatei.
+* Fehlt eine Datei, bleibt die Region leer - kein Fehler. Kaputte
+  Regionen stehen in `world.streaming().errors()` und auf der Konsole.
+* `Game` ruft `world.stream(camera.position)` jedes Bild selbst auf.
+  Fuer einen Ladebildschirm: `world.streaming().finish(world)` wartet,
+  bis alle angeforderten Regionen da sind.
+
+### Was Leistung spart
+
+* Gelaende: ein Gitter fuer alles, ein Aufruf, feine Stuecke nur nah,
+  unsichtbare Stuecke fallen weg, Normalen und Hoehen aus Texturen.
+* Gras: kein Speicher, kein Hochladen, Felder mit Sichtpruefung und
+  Verdeckung, ausgeduennt in der Ferne.
+* Himmel: kleine Tabellen (256 x 64 und 192 x 108) statt Streuung fuer
+  jedes Pixel; die Wolken kosten eine Rechnung je Himmelspixel.
+* Wasser: nahe Stuecke fein, ferne grob; die Spiegelung nutzt das
+  schon gezeichnete Bild.
+* Proben und Spiegelungen bei Lichtwechsel verteilt: 8 Proben je Bild.
+* Regionen: alles Teure im Hintergrund, eingehaengt eine je Bild.
+
+---
+
+## 26. Wenn etwas nicht geht
 
 * **Zu dunkel oder zu hell**: `exposure` in der Weltdatei.
 * **Schatten zu grob**: `cascades 3` verwenden; mit `cascades 1`
@@ -1922,5 +2278,31 @@ Dreiecke.
   Konsole meldet "Aufkleber nicht ladbar: ...".
 * **Alles unscharf**: `dof` steht in der Weltdatei oder `scene.dof > 0`;
   mit `0` aus.
+* **"Gelaende braucht 32*2^n+1 Punkte"**: Punktzahl auf 129, 257, 513,
+  1025 oder 2049 setzen (auch beim Graubild).
+* **Gelaende treppig**: Graubild mit 8 Bit - 16 Bit nehmen oder das Bild
+  vorher weichzeichnen.
+* **Kein Gras**: `grass` braucht eine Dichte ueber 0 und eine Bodenart,
+  die dort wirklich liegt; auf steilen Hangen und unter Wasser waechst
+  keins.
+* **Baeume schweben oder stecken tief**: die Form muss bei y = 0 anfangen
+  (Fuss). `Planting.sink(...)` versenkt den Fuss etwas.
+* **Himmel bleibt wie frueher**: `time` fehlt, oder spaeter in der Datei
+  steht noch `sky`/`sun`/`moon` - das schaltet zurueck.
+* **Nachts alles schwarz**: `scene.moonStrength` oder `exposure` erhoehen.
+* **Region fehlt**: Dateiname `x_z.world` (Regionsnummer, nicht Meter)
+  im Ordner unter `worlds/`; Fehler stehen in `world.streaming().errors()`.
 * **Kein Ton**: `audio.load` gibt `null` zurueck, wenn die Datei fehlt;
   `NightSounds` weicht beim Schritt auf ein erzeugtes Geraeusch aus.
+  "Kein Tonausgang" heisst: kein Geraet gefunden - das Spiel laeuft
+  trotzdem, der Mischer laeuft stumm im Takt weiter.
+* **Geraeusch fehlt, obwohl es spielt**: weiter weg als `far` (Standard
+  60 m, `range(near, far)`), der Bus ist leise oder stumm, oder
+  `audio.pause(true)` ist noch aktiv.
+* **Klingt verwaschen**: zu viel Hall - `acoustics`/`reverb` mit
+  kleinerem Anteil (drittes Zahl) oder mehr Daempfung.
+* **Musik setzt aus**: WAV liegt nicht unter `src/main/resources/music/`
+  oder ist komprimiert (MP3/OGG wird nicht gelesen; als WAV speichern).
+* **Doppler klingt komisch**: `at(...)` nur einmal je Bild aufrufen.
+  Spruenge schneller als 150 m/s gelten als Versetzen und machen keinen
+  Doppler.

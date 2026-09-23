@@ -12,6 +12,7 @@ public class Tests {
         section("Licht: Lampen, Gitter, Schattenatlas, Lichtproben", LightTest::run);
         section("Grosse Welten: Detailstufen, Buendeln, Verdeckung, Zellen", SpeedTest::run);
         section("Bildqualitaet: TAA, Tiefenunschaerfe, Aufkleber", ImageTest::run);
+        section("Landschaft: Gelaende, Himmel, Wasser, Pflanzen, Regionen", LandTest::run);
         section("Netz und Mehrspieler", NetTest::run);
         section("Datenbank", DatabaseTest::run);
         section("Ton", AudioTest::run);

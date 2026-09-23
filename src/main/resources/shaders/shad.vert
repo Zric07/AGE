@@ -7,6 +7,9 @@ layout(location = 6) in mat4 aModel;
 
 uniform mat4 uLightSpaceMatrix;
 uniform int  uSkinned;
+uniform float uSway;
+uniform vec3  uWind;
+uniform float uTime;
 uniform samplerBuffer uBones;
 
 mat4 bone(float index) {
@@ -29,6 +32,18 @@ void main() {
         local = skinMatrix() * local;
     }
 
+    vec4 world = aModel * local;
+
+    if (uSway > 0.0) {
+        float lift = max(world.y - aModel[3].y, 0.0);
+        float strength = length(uWind.xz);
+        vec2 dir = strength > 0.001 ? uWind.xz / strength : vec2(1.0, 0.0);
+        float phase = dot(aModel[3].xz, vec2(0.37, 0.61));
+        float sway = (0.6 + 0.4 * sin(uTime * 1.1 + phase)) * min(strength * 0.05, 1.0);
+        float flutter = sin(uTime * 5.3 + dot(world.xyz, vec3(1.7, 2.3, 1.1))) * 0.15;
+        world.xz += dir * uSway * lift * lift * sway + vec2(flutter) * uSway * lift * 0.2;
+    }
+
     vUV = aUV;
-    gl_Position = uLightSpaceMatrix * aModel * local;
+    gl_Position = uLightSpaceMatrix * world;
 }

@@ -106,7 +106,8 @@ public final class TextureFolder {
             case "arm", "orm" -> "orm";
             case "emission", "emissive", "emit", "leucht" -> "leucht";
             case "opacity", "alpha", "mask", "deckkraft" -> "deckkraft";
-            case "displacement", "disp", "height", "bump", "preview", "idmask", "specular", "gloss" -> "";
+            case "displacement", "disp", "height", "bump", "hoehe" -> "hoehe";
+            case "preview", "idmask", "specular", "gloss" -> "";
             default -> null;
         };
     }

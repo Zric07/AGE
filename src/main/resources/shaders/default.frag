@@ -3,6 +3,7 @@ in vec3 vWorldPos;
 in vec3 vNormal;
 in vec2 vUV;
 in vec4 vTangent;
+in vec3 vTint;
 
 uniform sampler2DArrayShadow uShadowMap;
 uniform sampler2DArray uShadowDepth;
@@ -22,10 +23,24 @@ uniform float uAlpha;
 uniform float uClearcoat;
 uniform float uClearcoatRoughness;
 
+#ifdef TERRAIN
+uniform sampler2D uGround;
+uniform sampler2D uSplat;
+uniform sampler2DArray uLayerColor;
+uniform sampler2DArray uLayerNormal;
+uniform sampler2DArray uLayerSurface;
+uniform vec4  uArea;
+uniform vec2  uHeightRange;
+uniform vec4  uLayerScale;
+uniform vec4  uLayerRoughness;
+uniform vec3  uLayerTint[4];
+uniform int   uLayers;
+#else
 uniform sampler2D uColorMap;
 uniform sampler2D uNormalMap;
 uniform sampler2D uSurfaceMap;
 uniform sampler2D uEmissiveMap;
+#endif
 uniform int   uHasNormal;
 uniform vec2  uTiling;
 uniform float uTriplanar;
@@ -64,7 +79,9 @@ uniform vec3  uProbePos;
 
 uniform mat4  uView;
 uniform mat4  uProj;
+#ifndef TERRAIN
 uniform sampler2D uSceneColor;
+#endif
 uniform int   uRefract;
 uniform float uIor;
 uniform float uThickness;
@@ -76,6 +93,16 @@ uniform int   uUseSSAO;
 
 uniform float uFog;
 uniform vec3  uFogColor;
+uniform vec3  uFogSun;
+uniform int   uSkyAmbient;
+uniform vec3  uSkyLight[4];
+uniform float uClouds;
+uniform vec2  uCloudOffset;
+uniform float uTranslucency;
+uniform float uCaustics;
+uniform float uWaterLevel;
+uniform vec4  uWaterArea;
+uniform float uTime;
 
 out vec4 FragColor;
 
@@ -152,6 +179,123 @@ vec3 unpackNormal(vec4 texel) {
     return n;
 }
 
+#ifdef TERRAIN
+vec2 groundUV(vec2 xz) {
+    return ((xz - uArea.xy) / uArea.z * (uArea.w - 1.0) + 0.5) / uArea.w;
+}
+
+float groundHeight(vec2 xz) {
+    return texture(uGround, groundUV(xz)).r * uHeightRange.y;
+}
+
+float hash2(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+float valueNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash2(i), hash2(i + vec2(1, 0)), f.x), mix(hash2(i + vec2(0, 1)), hash2(i + vec2(1, 1)), f.x), f.y);
+}
+
+vec3 layerNormal(int layer, vec3 uvX, vec3 uvY, vec3 uvZ, vec3 w, vec3 N) {
+    vec3 nY = texture(uLayerNormal, uvY).xyz * 2.0 - 1.0;
+    nY = vec3(nY.xy + N.xz, abs(nY.z) * N.y);
+
+    if (w.y > 0.97) {
+        return normalize(nY.xzy);
+    }
+
+    vec3 nX = texture(uLayerNormal, uvX).xyz * 2.0 - 1.0;
+    vec3 nZ = texture(uLayerNormal, uvZ).xyz * 2.0 - 1.0;
+    nX = vec3(nX.xy + N.zy, abs(nX.z) * N.x);
+    nZ = vec3(nZ.xy + N.xy, abs(nZ.z) * N.z);
+    return normalize(nX.zyx * w.x + nY.xzy * w.y + nZ.xyz * w.z);
+}
+
+vec4 layerSample(sampler2DArray maps, vec3 uvX, vec3 uvY, vec3 uvZ, vec3 w) {
+    vec4 top = texture(maps, uvY);
+
+    if (w.y > 0.97) {
+        return top;
+    }
+    return texture(maps, uvX) * w.x + top * w.y + texture(maps, uvZ) * w.z;
+}
+
+Surface sampleTerrain(inout vec3 N) {
+    float step = uArea.z / (uArea.w - 1.0);
+    vec2 xz = vWorldPos.xz;
+    float dx = groundHeight(xz + vec2(step, 0.0)) - groundHeight(xz - vec2(step, 0.0));
+    float dz = groundHeight(xz + vec2(0.0, step)) - groundHeight(xz - vec2(0.0, step));
+    N = normalize(vec3(-dx, 2.0 * step, -dz));
+
+    vec4 weights = texture(uSplat, groundUV(xz));
+    float visible = texture(uGround, groundUV(xz)).g;
+    vec3 tri = pow(abs(N), vec3(6.0));
+    tri /= tri.x + tri.y + tri.z;
+
+    float far = smoothstep(15.0, 60.0, length(uViewPos - vWorldPos));
+    float macro = mix(0.82, 1.14, valueNoise(xz * 0.021) * 0.65 + valueNoise(xz * 0.093) * 0.35);
+
+    vec4 color[4];
+    vec4 surface[4];
+    float lift[4];
+    float best = 0.0;
+
+    for (int i = 0; i < 4; i++) {
+        lift[i] = -1.0;
+
+        if (i >= uLayers || weights[i] < 0.01) {
+            continue;
+        }
+
+        vec3 p = vWorldPos / uLayerScale[i];
+        vec3 uvX = vec3(p.zy, float(i));
+        vec3 uvY = vec3(p.xz, float(i));
+        vec3 uvZ = vec3(p.xy, float(i));
+
+        color[i] = layerSample(uLayerColor, uvX, uvY, uvZ, tri);
+
+        if (far > 0.0) {
+            vec3 wide = vec3(p.xz * 0.21, float(i));
+            color[i] = mix(color[i], texture(uLayerColor, wide), far * 0.45);
+        }
+
+        surface[i] = layerSample(uLayerSurface, uvX, uvY, uvZ, tri);
+        lift[i] = surface[i].a + weights[i];
+        best = max(best, lift[i]);
+    }
+
+    Surface s;
+    s.color = vec4(0.0);
+    s.orm = vec3(0.0);
+    s.glow = vec3(0.0);
+    vec3 normal = vec3(0.0);
+    float total = 0.0;
+
+    for (int i = 0; i < 4; i++) {
+        float share = max(lift[i] - (best - 0.25), 0.0);
+
+        if (share <= 0.0) {
+            continue;
+        }
+
+        vec3 p = vWorldPos / uLayerScale[i];
+        normal += layerNormal(i, vec3(p.zy, float(i)), vec3(p.xz, float(i)), vec3(p.xy, float(i)), tri, N) * share;
+        s.color += vec4(color[i].rgb * uLayerTint[i], 1.0) * share;
+        s.orm += vec3(surface[i].r, surface[i].g * uLayerRoughness[i], surface[i].b) * share;
+        total += share;
+    }
+
+    s.color /= max(total, 0.0001);
+    s.color.rgb *= macro;
+    s.orm /= max(total, 0.0001);
+    s.orm.r *= mix(0.35, 1.0, visible);
+    s.normal = total > 0.0 ? normalize(normal) : N;
+    return s;
+}
+#else
 Surface sampleUV(vec3 N) {
     vec2 uv = vUV * uTiling;
     Surface s;
@@ -206,6 +350,8 @@ Surface sampleWorld(vec3 N) {
     }
     return s;
 }
+
+#endif
 
 float cascadeShadow(int level, vec3 N, vec3 L, float ndotl, float turn) {
     float texel = uCascadeTexel[level];
@@ -441,6 +587,66 @@ vec3 localLights(vec3 N, vec3 geometric, vec3 V, vec3 diffuse, vec3 F0, float ro
     return sum;
 }
 
+float cloudHash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+float cloudNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(cloudHash(i), cloudHash(i + vec2(1, 0)), f.x),
+               mix(cloudHash(i + vec2(0, 1)), cloudHash(i + vec2(1, 1)), f.x), f.y);
+}
+
+float cloudShadow(vec3 L) {
+    if (uClouds <= 0.0 || L.y < 0.05) {
+        return 1.0;
+    }
+
+    vec2 xz = vWorldPos.xz + L.xz * ((1600.0 - vWorldPos.y) / L.y);
+    vec2 p = (xz + uCloudOffset) * 0.00055;
+    float sum = 0.0;
+    float amplitude = 0.5;
+
+    for (int i = 0; i < 4; i++) {
+        sum += cloudNoise(p) * amplitude;
+        p = mat2(1.6, 1.2, -1.2, 1.6) * p + 3.7;
+        amplitude *= 0.5;
+    }
+
+    float edge = 1.0 - uClouds;
+    return 1.0 - 0.8 * smoothstep(edge, edge + 0.28, sum / 0.97);
+}
+
+float caustics(vec2 xz) {
+    vec2 p = mod(xz * 0.7, 62.831853) - 250.0;
+    vec2 i = p;
+    float c = 1.0;
+    float t = uTime * 0.5 + 23.0;
+
+    for (int n = 0; n < 4; n++) {
+        float tt = t * (1.0 - 3.5 / float(n + 1));
+        i = p + vec2(cos(tt - i.x) + sin(tt + i.y), sin(tt - i.y) + cos(tt + i.x));
+        c += 1.0 / length(vec2(p.x / (sin(i.x + tt) / 0.005), p.y / (cos(i.y + tt) / 0.005)));
+    }
+
+    c = 1.17 - pow(c / 4.0, 1.4);
+    return pow(abs(c), 8.0);
+}
+
+float underwater() {
+    if (uCaustics <= 0.0 || vWorldPos.y >= uWaterLevel || vWorldPos.x < uWaterArea.x || vWorldPos.z < uWaterArea.y
+            || vWorldPos.x > uWaterArea.z || vWorldPos.z > uWaterArea.w) {
+        return -1.0;
+    }
+    return uWaterLevel - vWorldPos.y;
+}
+
+vec3 skyIrradiance(vec3 N) {
+    return max(uSkyLight[0] + uSkyLight[1] * N.x + uSkyLight[2] * N.y + uSkyLight[3] * N.z, vec3(0.0));
+}
+
 vec3 volumeIrradiance(vec3 N, vec3 position) {
     vec3 grid = clamp((position + N * uVolumeStep * 0.35 - uVolumeMin) / uVolumeStep, vec3(0.0), uVolumeCount - 1.0);
     vec3 size = vec3(textureSize(uVolume, 0));
@@ -452,7 +658,16 @@ vec3 volumeIrradiance(vec3 N, vec3 position) {
     vec3 ey = texture(uVolume, base + vec3(block * 2.0, 0.0, 0.0)).rgb;
     vec3 ez = texture(uVolume, base + vec3(block * 3.0, 0.0, 0.0)).rgb;
 
-    return max(e0 + ex * N.x + ey * N.y + ez * N.z, vec3(0.0));
+    vec3 local = max(e0 + ex * N.x + ey * N.y + ez * N.z, vec3(0.0));
+
+    if (uSkyAmbient == 0) {
+        return local;
+    }
+
+    vec3 high = uVolumeMin + uVolumeStep * (uVolumeCount - 1.0);
+    vec3 outside = max(max(uVolumeMin - position, position - high), vec3(0.0));
+    float away = smoothstep(0.0, 10.0, length(outside));
+    return mix(local, skyIrradiance(N), away);
 }
 
 vec3 multiScatter(vec3 F0, vec2 ab) {
@@ -474,15 +689,19 @@ vec3 probeDirection(vec3 R) {
 
 void main() {
     vec3 N = length(vNormal) > 0.0001 ? normalize(vNormal) : vec3(0.0, 1.0, 0.0);
-    N = gl_FrontFacing ? N : -N;
+    N = gl_FrontFacing || uTranslucency > 0.0 ? N : -N;
 
+#ifdef TERRAIN
+    Surface surface = sampleTerrain(N);
+#else
     Surface surface = uTriplanar > 0.0 ? sampleWorld(N) : sampleUV(N);
+#endif
 
     if (surface.color.a < uCutout) {
         discard;
     }
 
-    vec3 albedo = pow(uAlbedo, vec3(2.2)) * surface.color.rgb;
+    vec3 albedo = pow(uAlbedo, vec3(2.2)) * surface.color.rgb * vTint;
     float alphaMap = uCutout > 0.0 ? 1.0 : surface.color.a;
 
     vec3 geometric = N;
@@ -526,11 +745,22 @@ void main() {
 
     float widened = clamp(roughness + uSunAngularRadius * 0.5, 0.0, 1.0);
     float normalisation = (roughness / widened) * (roughness / widened);
-    float sun = sunShadow(geometric, L, dot(geometric, L));
+    float sun = sunShadow(geometric, L, dot(geometric, L)) * cloudShadow(L);
 
     vec3 direct = shade(N, V, Lsun, diffuse, F0, roughness, scatter * normalisation) * uLightColor * sun;
+    float submerged = underwater();
+
+    if (submerged > 0.0) {
+        vec3 fade = exp(-vec3(0.45, 0.09, 0.06) * submerged);
+        float light = caustics(vWorldPos.xz + L.xz * submerged / max(L.y, 0.2)) * uCaustics;
+        direct = direct * fade * (0.55 + light * 2.2);
+    }
 
     direct += localLights(N, geometric, V, diffuse, F0, roughness, scatter);
+
+    if (uTranslucency > 0.0) {
+        direct += diffuse * uLightColor * sun * uTranslucency * (0.25 + pow(max(dot(-V, L), 0.0), 4.0) * 1.5);
+    }
 
     vec3 Fa = fresnelRoughness(ndotv, F0, roughness);
 
@@ -562,7 +792,11 @@ void main() {
         vec4 clip = uProj * uView * vec4(vWorldPos + bent * uThickness, 1.0);
         vec2 screen = clamp(clip.xy / max(clip.w, 0.0001) * 0.5 + 0.5, vec2(0.001), vec2(0.999));
 
+#ifdef TERRAIN
+        vec3 behind = vec3(0.0);
+#else
         vec3 behind = textureLod(uSceneColor, screen, roughness * 5.0).rgb;
+#endif
         vec3 tint = albedo * exp(-uAbsorption * uThickness);
 
         color += behind * tint * (vec3(1.0) - Fa);
@@ -571,7 +805,9 @@ void main() {
 
     if (uFog > 0.0) {
         float fog = exp(-length(uViewPos - vWorldPos) * uFog);
-        color = mix(pow(uFogColor, vec3(2.2)), color, fog);
+        float toward = dot(normalize(vWorldPos - uViewPos), L);
+        float glow = 0.12 / pow(1.36 - 1.2 * toward, 1.5);
+        color = mix(pow(uFogColor, vec3(2.2)) + uFogSun * glow, color, fog);
     }
 
     if (any(isnan(color)) || any(isinf(color))) {

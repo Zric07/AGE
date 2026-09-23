@@ -15,3 +15,6 @@ mvn compile exec:java -Dexec.mainClass=com.example.game.night.NightServer
 
 Eigenes Spiel bauen, Aufbau, Weltdateien und alle Bausteine:
 [docs/HANDBUCH.md](docs/HANDBUCH.md)
+
+Offene Landschaften mit Gelaende, Gras, Wald, Wasser, Tageszeit und
+nachladenden Regionen: Kapitel 25 im Handbuch, Beispielwelt `landschaft`.

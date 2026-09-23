@@ -7,6 +7,7 @@ import java.util.Map;
 import com.example.engine.audio.Audio;
 import com.example.engine.audio.Music;
 import com.example.engine.audio.Sound;
+import com.example.engine.audio.SoundEvent;
 import com.example.engine.world.Player;
 import com.example.engine.math.Vertex;
 
@@ -21,6 +22,8 @@ class NightSounds {
     private Music nightMusic;
     private Sound hit;
     private Sound step;
+    private SoundEvent steps;
+    private SoundEvent landing;
     private Sound heart;
 
     private boolean wasOnGround = true;
@@ -40,28 +43,29 @@ class NightSounds {
             step = Sound.noise(Audio.RATE, 0.10f, 200.0f, 80.0f, 11.0f);
         }
 
-        lobbyMusic = new Music("/music/lobby.wav").volume(0.34f).loop(true);
-        nightMusic = new Music("/music/nacht.wav").volume(0.30f).loop(true);
+        steps = new SoundEvent(step).pitch(0.88f, 1.12f).volume(0.8f, 1.0f).limit(4).range(1.5f, HEAR_RANGE);
+        landing = new SoundEvent(audio.load("/sounds/landen.wav"), step).pitch(0.9f, 1.05f).limit(2);
+
+        lobbyMusic = audio.music("/music/lobby.wav").volume(0.34f).loop(true);
+        nightMusic = audio.music("/music/nacht.wav").volume(0.30f).loop(true);
     }
 
     void stop() {
-        lobbyMusic.stop();
-        nightMusic.stop();
+        lobbyMusic.stop(0.3f);
+        nightMusic.stop(0.3f);
     }
 
     void lobby() {
-        nightMusic.stop();
-        lobbyMusic.start();
+        audio.playMusic(lobbyMusic, 1.5f);
     }
 
     void night() {
         lastSeen.clear();
-        lobbyMusic.stop();
-        nightMusic.start();
+        audio.playMusic(nightMusic, 2.5f);
     }
 
     void dawn() {
-        nightMusic.stop();
+        nightMusic.stop(4.0f);
     }
 
     void hit(float volume) {
@@ -70,7 +74,7 @@ class NightSounds {
 
     void steps(Player player, float dt) {
         if (player.body.onGround && !wasOnGround) {
-            audio.play(step, 0.45f);
+            landing.play(audio, 0.45f);
         }
         wasOnGround = player.body.onGround;
 
@@ -82,7 +86,7 @@ class NightSounds {
 
         if (walking && footTimer <= 0.0f) {
             footTimer = pace;
-            audio.play(step, player.crouching ? 0.10f : 0.26f);
+            steps.play(audio, player.crouching ? 0.10f : 0.26f);
         }
     }
 
@@ -97,7 +101,7 @@ class NightSounds {
             float distance = other.position.subtract(me).length();
 
             if (moved > 0.04f && distance < HEAR_RANGE && Math.random() < dt * 3.0) {
-                audio.playAt(step, other.position, 0.5f);
+                steps.playAt(audio, other.position, 0.5f);
             }
         }
     }
