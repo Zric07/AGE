@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import com.example.engine.math.Vertex;
+import com.example.engine.render.Modern;
 
 import static org.lwjgl.opengl.GL33.*;
 
@@ -212,6 +213,21 @@ public class Mesh {
     }
 
     public void draw(int level, int instances, int buffer, int first) {
+        drawAt(level, instances, buffer, (long) first * INSTANCE_FLOATS * Float.BYTES);
+    }
+
+    public void drawAt(int level, int instances, int buffer, long offset) {
+        bindInstances(buffer, offset);
+        glDrawElementsInstanced(GL_TRIANGLES, levelCount[level], GL_UNSIGNED_INT,
+                (long) levelStart[level] * Integer.BYTES, instances);
+    }
+
+    public void drawIndirect(int buffer, long offset, long command) {
+        bindInstances(buffer, offset);
+        Modern.drawElementsIndirect(command);
+    }
+
+    private void bindInstances(int buffer, long offset) {
         if (vao == 0) {
             upload();
         }
@@ -219,15 +235,10 @@ public class Mesh {
         glBindVertexArray(vao);
         glBindBuffer(GL_ARRAY_BUFFER, buffer);
 
-        long base = (long) first * INSTANCE_FLOATS * Float.BYTES;
-
         for (int i = 0; i < 7; i++) {
             glVertexAttribPointer(6 + i, 4, GL_FLOAT, false, INSTANCE_FLOATS * Float.BYTES,
-                    base + i * 4L * Float.BYTES);
+                    offset + i * 4L * Float.BYTES);
         }
-
-        glDrawElementsInstanced(GL_TRIANGLES, levelCount[level], GL_UNSIGNED_INT,
-                (long) levelStart[level] * Integer.BYTES, instances);
     }
 
     public boolean skinned() {

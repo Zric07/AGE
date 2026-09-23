@@ -21,6 +21,9 @@ final class TerrainRenderer {
     static final int MOST_NODES = 4096;
     private static final int LAYER_SIZE = 1024;
 
+    private boolean compress;
+    private TextureCache cache;
+
     private int litProgram;
     private int depthProgram;
 
@@ -107,6 +110,11 @@ final class TerrainRenderer {
 
     Terrain terrain() {
         return terrain;
+    }
+
+    void compress(TextureCache cache) {
+        this.compress = true;
+        this.cache = cache;
     }
 
     void prepare(Terrain wanted) {
@@ -282,6 +290,7 @@ final class TerrainRenderer {
         Bitmap[] color = new Bitmap[count];
         Bitmap[] normal = new Bitmap[count];
         Bitmap[] surface = new Bitmap[count];
+        String[][] sources = new String[count * 3][];
         int size = 64;
 
         for (int i = 0; i < layers.size(); i++) {
@@ -298,6 +307,10 @@ final class TerrainRenderer {
             surface[i] = withHeight(orm == null ? Bitmap.solid(255, 255, 255, 255) : orm,
                     read(m.heightMap, null), color[i]);
             size = Math.max(size, Math.max(color[i].width, surface[i].width));
+            sources[i] = new String[] { m.albedoMap };
+            sources[count + i] = new String[] { m.normalMap, m.normalFlipGreen ? "dx" : "gl" };
+            sources[count * 2 + i] = new String[] { m.ormMap, m.occlusionMap, m.roughnessMap, m.metallicMap,
+                    m.heightMap, m.heightMap == null ? m.albedoMap : null };
         }
 
         if (layers.isEmpty()) {
@@ -309,6 +322,12 @@ final class TerrainRenderer {
         size = Integer.highestOneBit(Math.min(size, LAYER_SIZE));
 
         destroyLayers();
+        if (compress && !layers.isEmpty()) {
+            colors = packed(color, size, TextureData.Kind.COLOR, sources, 0);
+            normals = packed(normal, size, TextureData.Kind.NORMAL, sources, count);
+            surfaces = packed(surface, size, TextureData.Kind.DATA, sources, count * 2);
+            return;
+        }
         colors = array(color, size, GL_SRGB8_ALPHA8);
         normals = array(normal, size, GL_RGBA8);
         surfaces = array(surface, size, GL_RGBA8);
@@ -349,6 +368,66 @@ final class TerrainRenderer {
             System.err.println("Bodentextur nicht ladbar: " + path + " (" + failure.getMessage() + ")");
             return fallback;
         }
+    }
+
+    private int packed(Bitmap[] images, int size, TextureData.Kind kind, String[][] sources, int from) {
+        TextureData[] layers = new TextureData[images.length];
+        Bitmap[] scaled = new Bitmap[images.length];
+        int format = kind == TextureData.Kind.NORMAL ? BlockCompress.BC5 : BlockCompress.BC1;
+
+        for (int i = 0; i < images.length; i++) {
+            scaled[i] = images[i].scaled(size, size);
+
+            if (kind != TextureData.Kind.NORMAL && !TextureData.opaque(scaled[i])) {
+                format = BlockCompress.BC3;
+            }
+        }
+
+        for (int i = 0; i < images.length; i++) {
+            String key = TextureCache.fingerprint("gelaende|" + size + "|" + format, kind, true, sources[from + i]);
+            layers[i] = cache == null ? null : cache.load(key);
+
+            if (layers[i] == null) {
+                layers[i] = TextureData.prepare(scaled[i], kind, format);
+
+                if (cache != null) {
+                    cache.save(key, layers[i]);
+                }
+            }
+        }
+
+        int texture = glGenTextures();
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, texture);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        int internal = TextureStreamer.internal(format, layers[0].srgb);
+
+        for (int level = 0; level < layers[0].levels.length; level++) {
+            int bytes = layers[0].levels[level].length;
+            ByteBuffer data = BufferUtils.createByteBuffer(bytes * layers.length);
+
+            for (TextureData layer : layers) {
+                data.put(layer.levels[level]);
+            }
+            data.flip();
+            glCompressedTexImage3D(GL_TEXTURE_2D_ARRAY, level, internal, layers[0].levelWidth(level),
+                    layers[0].levelHeight(level), layers.length, 0, data);
+        }
+
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAX_LEVEL, layers[0].levels.length - 1);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_REPEAT);
+
+        if (GL.getCapabilities().GL_EXT_texture_filter_anisotropic) {
+            glTexParameterf(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAX_ANISOTROPY_EXT,
+                    Math.min(glGetFloat(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT), 8.0f));
+        }
+
+        glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+        return texture;
     }
 
     private static int array(Bitmap[] images, int size, int format) {

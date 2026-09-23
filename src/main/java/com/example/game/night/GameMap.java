@@ -16,7 +16,7 @@ public class GameMap {
     public static List<GameMap> all() {
         return List.of(
                 new GameMap("dorf", "Altes Dorf", "Enge Gassen, wenige Laternen."),
-                new GameMap("villa", "Verlassene Villa", "Saeulen, Glas, lange Flure."),
+                new GameMap("landschaft", "Landschaft", "Saeulen, Glas, lange Flure."),
                 new GameMap("wald", "Schwarzer Wald", "Weite Sicht, kein Versteck."));
     }
 

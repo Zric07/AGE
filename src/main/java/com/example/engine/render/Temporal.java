@@ -94,6 +94,10 @@ public final class Temporal {
         reset = true;
     }
 
+    int velocityTexture() {
+        return velocity;
+    }
+
     void beginVelocity() {
         glBindFramebuffer(GL_FRAMEBUFFER, velocityFbo);
         glViewport(0, 0, width, height);

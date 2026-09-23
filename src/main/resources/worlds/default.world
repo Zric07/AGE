@@ -30,7 +30,10 @@
 #
 #   zone      <name> <x y z> <hx hy hz>
 #   light     <x y z> <r g b> <reichweite>
-#   particles <x y z> <richtung x y z> <streuung> <r g b> <groesse> [dauer] [rate]
+#   particles <x y z> <richtung x y z> <streuung> <r g b> <groesse> [dauer] [rate] [glut|funken|feuer|rauch]
+#   fire      <x y z> [groesse] [licht]          Feuer mit Rauch und flackerndem Licht
+#   smoke     <x y z> [groesse] [rate] [r g b]   Rauchsaeule
+#   sparks    <x y z> [richtung x y z] [rate]    Funken
 #   item      <name> [trefferradius] [reichweite]     Strahl auf das letzte object
 #
 #   specular  <wert>                    auf das letzte material

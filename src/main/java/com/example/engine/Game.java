@@ -145,9 +145,10 @@ public abstract class Game {
 
         for (Emitter emitter : world.emitters()) {
             int count = emitter.due(dt);
+            emitter.flicker(dt);
 
             if (count > 0) {
-                renderer.particles().spawn(emitter.position, emitter.direction, emitter.spread,
+                renderer.particles().spawn(emitter.kind, emitter.position, emitter.direction, emitter.spread,
                         emitter.color, emitter.size, emitter.life, count);
             }
         }

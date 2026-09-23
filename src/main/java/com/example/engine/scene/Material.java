@@ -42,6 +42,7 @@ public class Material {
     public boolean decals = true;
     public float wind;
     public float translucency;
+    public float wetness;
 
     public Material(Vertex albedo, float metallic, float roughness) {
         this.albedo = albedo;
@@ -55,6 +56,11 @@ public class Material {
 
     public static Material textured(String folder) {
         return new Material(new Vertex(1.0f, 1.0f, 1.0f), 0.0f, 1.0f).textures(folder);
+    }
+
+    public Material wet(float amount) {
+        wetness = Math.min(Math.max(amount, 0.0f), 1.0f);
+        return this;
     }
 
     public Material translucency(float amount) {

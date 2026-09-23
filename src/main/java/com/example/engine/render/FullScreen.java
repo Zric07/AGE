@@ -11,6 +11,8 @@ public class FullScreen {
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
         GlError.requireComplete(name);
+        Modern.label(Modern.FRAMEBUFFER, fbo, name);
+        Modern.label(Modern.TEXTURE, texture, name);
 
         return fbo;
     }

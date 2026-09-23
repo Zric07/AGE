@@ -11,9 +11,9 @@ uniform vec3  uSunDir;
 uniform vec3  uSunColor;
 uniform sampler2DArrayShadow uShadowMap;
 uniform int   uCascadeCount;
-uniform mat4  uCascadeMatrix[3];
-uniform vec3  uCascadeCentre[3];
-uniform float uCascadeEnd[3];
+uniform mat4  uCascadeMatrix[4];
+uniform vec3  uCascadeCentre[4];
+uniform float uCascadeEnd[4];
 
 uniform samplerBuffer  uLights;
 uniform usamplerBuffer uClusters;
@@ -38,7 +38,7 @@ float phase(float cosTheta, float g) {
 }
 
 float sunShadow(vec3 p) {
-    for (int level = 0; level < 3; level++) {
+    for (int level = 0; level < 4; level++) {
         if (level >= uCascadeCount) {
             break;
         }

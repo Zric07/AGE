@@ -76,7 +76,7 @@ public final class TextureFolder {
         String name = file.toLowerCase(Locale.ROOT);
         int dot = name.lastIndexOf('.');
 
-        if (dot < 0 || !Stream.of("png", "jpg", "jpeg", "bmp").anyMatch(name.substring(dot + 1)::equals)) {
+        if (dot < 0 || !Stream.of("png", "jpg", "jpeg", "bmp", "ktx2").anyMatch(name.substring(dot + 1)::equals)) {
             return null;
         }
 
@@ -93,7 +93,7 @@ public final class TextureFolder {
     }
 
     private static String word(String token) {
-        if (token.matches("\\d+k|jpg|png|gl|dx")) {
+        if (token.matches("\\d+k|jpg|png|ktx2|gl|dx")) {
             return null;
         }
 

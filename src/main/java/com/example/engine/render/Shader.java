@@ -9,27 +9,95 @@ import static org.lwjgl.opengl.GL33.*;
 public class Shader {
     private static final String FOLDER = "/shaders/";
 
+    private ShaderCache cache;
+
+    void cache(ShaderCache cache) {
+        this.cache = cache;
+    }
+
+    ShaderCache cache() {
+        return cache;
+    }
+
     public int load(String name) {
         return load(name, name);
     }
 
     public int load(String vertexName, String fragmentName, String... defines) {
-        int vertex = compile(define(read(vertexName + ".vert"), defines), GL_VERTEX_SHADER, vertexName);
-        int fragment = compile(define(read(fragmentName + ".frag"), defines), GL_FRAGMENT_SHADER, fragmentName);
+        String vertexSource = define(read(vertexName + ".vert"), defines);
+        String fragmentSource = define(read(fragmentName + ".frag"), defines);
+        String key = cache == null ? null : cache.key(vertexSource, fragmentSource);
+        int known = key == null ? 0 : cache.load(key);
+
+        if (known != 0) {
+            return named(known, vertexName + "/" + fragmentName);
+        }
+
+        int vertex = compile(vertexSource, GL_VERTEX_SHADER, vertexName);
+        int fragment = compile(fragmentSource, GL_FRAGMENT_SHADER, fragmentName);
 
         int program = glCreateProgram();
         glAttachShader(program, vertex);
         glAttachShader(program, fragment);
-        glLinkProgram(program);
+        link(program, fragmentName, key);
         glDeleteShader(vertex);
         glDeleteShader(fragment);
+        return named(program, vertexName + "/" + fragmentName);
+    }
 
-        if (glGetProgrami(program, GL_LINK_STATUS) == GL_FALSE) {
-            throw new RuntimeException("Shader " + fragmentName + " nicht gelinkt:\n"
-                    + glGetProgramInfoLog(program));
+    private void link(int program, String name, String key) {
+        if (key != null) {
+            ShaderCache.prepare(program);
         }
 
+        glLinkProgram(program);
+
+        if (glGetProgrami(program, GL_LINK_STATUS) == GL_FALSE) {
+            throw new RuntimeException("Shader " + name + " nicht gelinkt:\n" + glGetProgramInfoLog(program));
+        }
+        if (key != null) {
+            cache.save(key, program);
+        }
+    }
+
+    private static int named(int program, String name) {
+        Modern.label(Modern.PROGRAM, program, name);
         return program;
+    }
+
+    public int feedback(String name, String... varyings) {
+        String source = read(name + ".vert");
+        String key = cache == null ? null : cache.key(source, String.join(",", varyings));
+        int known = key == null ? 0 : cache.load(key);
+
+        if (known != 0) {
+            return named(known, name);
+        }
+
+        int vertex = compile(source, GL_VERTEX_SHADER, name);
+        int program = glCreateProgram();
+        glAttachShader(program, vertex);
+        glTransformFeedbackVaryings(program, varyings, GL_INTERLEAVED_ATTRIBS);
+        link(program, name, key);
+        glDeleteShader(vertex);
+        return named(program, name);
+    }
+
+    public int compute(String name) {
+        String source = read(name + ".comp");
+        String key = cache == null ? null : cache.key(source, "compute");
+        int known = key == null ? 0 : cache.load(key);
+
+        if (known != 0) {
+            return named(known, name);
+        }
+
+        int program = Modern.compute(source, name, key != null);
+
+        if (key != null) {
+            cache.save(key, program);
+        }
+        return named(program, name);
     }
 
     static String define(String source, String... defines) {

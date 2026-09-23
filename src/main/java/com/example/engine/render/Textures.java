@@ -21,18 +21,21 @@ import static org.lwjgl.opengl.GL33.*;
 public class Textures {
     private static final float MAX_ANISOTROPY = 8.0f;
     private static final int MISSING = -1;
+    private static final long SETTLE_NANOS = 20_000_000_000L;
 
     private static final Map<String, Bitmap> PREFETCHED = new ConcurrentHashMap<>();
     private static final Set<String> SEEN = ConcurrentHashMap.newKeySet();
+    private static volatile boolean streaming;
 
     private final Map<String, Integer> loaded = new HashMap<>();
     private int white;
+    private TextureStreamer streamer;
 
     public int color(Material m) {
         if (m.albedoMap == null && m.opacityMap == null) {
             return white();
         }
-        return get(colorKey(m), () -> withOpacity(m), true);
+        return get(colorKey(m), () -> withOpacity(m), true, TextureData.Kind.COLOR, m.albedoMap, m.opacityMap);
     }
 
     public int normal(Material m) {
@@ -42,25 +45,29 @@ public class Textures {
         return get(normalKey(m), () -> {
             Bitmap map = Bitmap.read(m.normalMap);
             return m.normalFlipGreen ? map.flipGreen() : map;
-        }, false);
+        }, false, TextureData.Kind.NORMAL, m.normalMap);
     }
 
     public int surface(Material m) {
         if (m.ormMap != null) {
-            return get(m.ormMap, () -> Bitmap.read(m.ormMap), false);
+            return get(m.ormMap, () -> Bitmap.read(m.ormMap), false, TextureData.Kind.DATA, m.ormMap);
         }
         if (m.occlusionMap == null && m.roughnessMap == null && m.metallicMap == null) {
             return white();
         }
         return get(surfaceKey(m), () -> Bitmap.pack(read(m.occlusionMap), read(m.roughnessMap),
-                read(m.metallicMap)), false);
+                read(m.metallicMap)), false, TextureData.Kind.DATA, m.occlusionMap, m.roughnessMap, m.metallicMap);
     }
 
     public int emissive(Material m) {
-        return m.emissiveMap == null ? white() : get(m.emissiveMap, () -> Bitmap.read(m.emissiveMap), true);
+        return m.emissiveMap == null ? white()
+                : get(m.emissiveMap, () -> Bitmap.read(m.emissiveMap), true, TextureData.Kind.GLOW, m.emissiveMap);
     }
 
     public static void prefetch(Material m) {
+        if (streaming) {
+            return;
+        }
         if (m.albedoMap != null || m.opacityMap != null) {
             early(colorKey(m), () -> withOpacity(m));
         }
@@ -103,6 +110,10 @@ public class Textures {
             used.add(m.emissiveMap);
         }
 
+        if (streamer != null) {
+            streamer.keepOnly(used);
+        }
+
         loaded.entrySet().removeIf(entry -> {
             if (used.contains(entry.getKey())) {
                 return false;
@@ -116,10 +127,57 @@ public class Textures {
     }
 
     public int count() {
-        return loaded.size();
+        return streamer != null ? streamer.size() : loaded.size();
+    }
+
+    void stream(TextureStreamer streamer) {
+        this.streamer = streamer;
+        streaming = streamer != null;
+        PREFETCHED.clear();
+    }
+
+    void request(Scene scene) {
+        if (streamer == null) {
+            return;
+        }
+        for (Node node : scene.nodes()) {
+            Material m = node.material;
+            color(m);
+            normal(m);
+            surface(m);
+            emissive(m);
+        }
+        streamer.settle(SETTLE_NANOS);
+    }
+
+    void update(long now) {
+        if (streamer != null) {
+            streamer.update(now);
+        }
+    }
+
+    String report() {
+        if (streamer == null) {
+            return String.valueOf(loaded.size());
+        }
+        return String.format("%d (%.1f MB von %d MB, %d laden%s)", streamer.size(),
+                streamer.resident() / (double) TextureStreamer.MB,
+                streamer.budget() / TextureStreamer.MB, streamer.loading(), streamer.compressing() ? ", komprimiert" : "");
+    }
+
+    void budget(long bytes) {
+        if (streamer != null) {
+            streamer.budget(bytes);
+        }
     }
 
     public void destroy() {
+        if (streamer != null) {
+            streamer.destroy();
+            streamer = null;
+            streaming = false;
+        }
+
         for (int texture : loaded.values()) {
             if (texture > 0) {
                 glDeleteTextures(texture);
@@ -177,14 +235,30 @@ public class Textures {
         return white;
     }
 
-    private int get(String key, Supplier<Bitmap> source, boolean srgb) {
+    private int get(String key, Supplier<Bitmap> source, boolean srgb, TextureData.Kind kind, String... resources) {
+        if (streamer != null) {
+            SEEN.add(key);
+            Supplier<Bitmap> early = () -> {
+                Bitmap ready = PREFETCHED.remove(key);
+                return ready != null ? ready : source.get();
+            };
+            return streamer.request(key, kind, early, resources);
+        }
+
         Integer known = loaded.get(key);
 
         if (known == null) {
             try {
                 Bitmap ready = PREFETCHED.remove(key);
                 SEEN.add(key);
-                known = upload(ready != null ? ready : source.get(), srgb);
+
+                String ktx2 = TextureStreamer.ktx2(resources);
+
+                if (ktx2 != null) {
+                    known = upload(Ktx2.read(ktx2));
+                } else {
+                    known = upload(ready != null ? ready : source.get(), srgb);
+                }
             } catch (RuntimeException failure) {
                 System.err.println("Textur nicht ladbar: " + key + " (" + failure.getMessage() + ")");
                 known = MISSING;
@@ -193,6 +267,35 @@ public class Textures {
         }
 
         return known > 0 ? known : white();
+    }
+
+    private static int upload(TextureData data) {
+        int texture = glGenTextures();
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, texture);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+
+        for (int level = 0; level < data.levels.length; level++) {
+            ByteBuffer buffer = BufferUtils.createByteBuffer(data.levels[level].length);
+            buffer.put(data.levels[level]).flip();
+
+            if (data.format == TextureData.RAW) {
+                glTexImage2D(GL_TEXTURE_2D, level, data.srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8, data.levelWidth(level),
+                        data.levelHeight(level), 0, GL_RGBA, GL_UNSIGNED_BYTE, buffer);
+            } else {
+                glCompressedTexImage2D(GL_TEXTURE_2D, level, TextureStreamer.internal(data.format, data.srgb),
+                        data.levelWidth(level), data.levelHeight(level), 0, buffer);
+            }
+        }
+
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, data.levels.length - 1);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        return texture;
     }
 
     private static int upload(Bitmap bitmap, boolean srgb) {

@@ -22,6 +22,7 @@ import com.example.engine.scene.Decal;
 import com.example.engine.scene.Light;
 import com.example.engine.scene.Material;
 import com.example.engine.scene.Node;
+import com.example.engine.scene.ParticleKind;
 import com.example.engine.scene.Scene;
 import com.example.engine.terrain.Heightmap;
 import com.example.engine.terrain.Planting;
@@ -179,6 +180,9 @@ public class WorldFile {
             case "light": light(word); break;
             case "spot": spot(word); break;
             case "particles": particles(word); break;
+            case "fire": fire(word); break;
+            case "smoke": smoke(word); break;
+            case "sparks": sparks(word); break;
             case "item": item(word); break;
             case "spawn": world.addSpawn(vertex(word, 1)); break;
             case "terrain": terrain(word); break;
@@ -193,6 +197,12 @@ public class WorldFile {
             case "wind": need(word, 4); world.scene.wind = vertex(word, 1); break;
             case "sway": material().wind(number(word, 1)); break;
             case "translucency": material().translucency(number(word, 1)); break;
+            case "wet": material().wet(number(word, 1)); break;
+            case "rain": world.scene.wetness = number(word, 1); break;
+            case "autoexposure": autoExposure(word); break;
+            case "grade": grade(word); break;
+            case "lut": need(word, 2); world.scene.lut = word[1].startsWith("/") ? word[1] : "/textures/" + word[1]; break;
+            case "motionblur": world.scene.motionBlur = number(word, 1); break;
             case "plant": plant(word); break;
             case "with": with(word); break;
             case "solid": solid(word); break;
@@ -540,6 +550,26 @@ public class WorldFile {
         world.add(new ReverbZone(vertex(word, 1), vertex(word, 4), number(word, 7), damping, wet));
     }
 
+    private void autoExposure(String[] word) {
+        world.scene.autoExposure = word.length < 2 || !List.of("off", "aus", "0").contains(word[1]);
+
+        if (word.length > 1 && !List.of("on", "an", "off", "aus").contains(word[1])) {
+            number(word, 1);
+        }
+
+        if (word.length > 2) world.scene.adaptBrighter = number(word, 2);
+        if (word.length > 3) world.scene.adaptDarker = number(word, 3);
+    }
+
+    private void grade(String[] word) {
+        need(word, 3);
+        world.scene.saturation = number(word, 1);
+        world.scene.contrast = number(word, 2);
+
+        if (word.length > 3) world.scene.warmth = number(word, 3);
+        if (word.length > 4) world.scene.tint = number(word, 4);
+    }
+
     private void stream(String[] word) {
         need(word, 3);
         paintTerrain();
@@ -705,10 +735,53 @@ public class WorldFile {
         emitter.color = vertex(word, 8);
         emitter.size = number(word, 11);
 
-        if (word.length > 12) emitter.life = number(word, 12);
-        if (word.length > 13) emitter.rate = number(word, 13);
+        int end = word.length;
+        ParticleKind kind = ParticleKind.named(word[end - 1]);
+
+        if (kind != null) {
+            emitter.kind = kind;
+            end--;
+        }
+        if (end > 12) emitter.life = number(word, 12);
+        if (end > 13) emitter.rate = number(word, 13);
 
         world.add(emitter);
+    }
+
+    private void fire(String[] word) {
+        need(word, 4);
+        Vertex at = vertex(word, 1);
+        float size = word.length > 4 ? number(word, 4) : 1.0f;
+        float strength = word.length > 5 ? number(word, 5) : 1.0f;
+
+        world.add(Emitter.fire(at, size));
+        world.add(Emitter.smoke(at.add(new Vertex(0.0f, size * 0.9f, 0.0f)), size));
+
+        if (strength > 0.0f) {
+            Emitter glow = new Emitter();
+            glow.rate = 0.0f;
+            glow.position = at;
+            glow.brightness = strength * 3.0f;
+            glow.light = world.scene.addLight(at.x, at.y + size * 0.5f, at.z, 1.0f, 0.5f, 0.18f, 7.0f * size);
+            glow.light.intensity = glow.brightness;
+            world.add(glow);
+        }
+    }
+
+    private void smoke(String[] word) {
+        need(word, 4);
+        Emitter smoke = Emitter.smoke(vertex(word, 1), word.length > 4 ? number(word, 4) : 1.0f);
+
+        if (word.length > 5) smoke.rate = number(word, 5);
+        if (word.length > 8) smoke.color = vertex(word, 6);
+
+        world.add(smoke);
+    }
+
+    private void sparks(String[] word) {
+        need(word, 4);
+        Vertex direction = word.length > 6 ? vertex(word, 4) : new Vertex(0.0f, 3.0f, 0.0f);
+        world.add(Emitter.sparks(vertex(word, 1), direction, word.length > 7 ? number(word, 7) : 20.0f));
     }
 
     private Node object() {

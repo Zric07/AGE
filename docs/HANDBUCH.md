@@ -1,6 +1,7 @@
 # AGEJ - Handbuch
 
-AGEJ ist eine kleine 3D-Engine in Java mit OpenGL 3.3 (LWJGL).
+AGEJ ist eine kleine 3D-Engine in Java mit OpenGL (LWJGL). Sie laeuft ab
+OpenGL 3.3 und nutzt bis OpenGL 4.6, was die Grafikkarte kann (Kapitel 24).
 Das Projekt ist in zwei Teile getrennt:
 
 * **Engine** (`com.example.engine`) - die Bibliothek. Fenster, Bild,
@@ -48,10 +49,14 @@ AGEJ/
 engine                 Game (Grundklasse fuer Spiele), Key (Tastennamen)
 engine.math            Vertex, Matrix
 engine.mesh            Mesh (Formen, OBJ laden), Rig (gewichtete Gliedmasse)
-engine.scene           Scene, Node, Material, Light
+engine.scene           Scene, Node, Material, Light, ParticleKind
 engine.render          Renderer, Camera, Cascades, ShadowMap, PointShadow,
                        Ssao, Sky, EnvMap, Particles, PostProcess, Frustum,
-                       FullScreen, Shader, GlError, Profiler
+                       FullScreen, Shader, GlError, Profiler, Gpu, GpuCulling,
+                       Modern (OpenGL 4.3+), StreamRing, ShaderCache, IrradianceVolume,
+                       ProbeSchedule, SceneWatch, Reflections, AutoExposure,
+                       ColorGrade, MotionBlur, Textures, TextureStreamer,
+                       TextureData, TextureCache, BlockCompress, Ktx2
 engine.model           Model (glTF laden), Actor (Figur in der Szene, Animationen)
 engine.anim            Bone, Skeleton, BoneTrack, Clip (Skelett von Hand)
 engine.world           World, WorldFile, WorldLoader, Player, Body, Physics,
@@ -513,13 +518,13 @@ Mehr in Kapitel 15: Raumklang, Hall, Varianten, Lautstaerke je Bus.
 ### Teilchen
 
 ```java
-Emitter feuer = world.add(new Emitter());
-feuer.position = new Vertex(0, 0.2f, 0);
-feuer.color = new Vertex(2.0f, 0.8f, 0.2f);
-feuer.rate = 30;
+world.add(Emitter.fire(new Vertex(0, 0.1f, 0), 1.0f));     // Flammen
+world.add(Emitter.smoke(new Vertex(0, 1.0f, 0), 1.0f));    // Rauch darueber
+world.add(Emitter.sparks(new Vertex(2, 1, 0), new Vertex(1, 3, 0), 40));
 ```
 
-`simulate(dt)` laesst sie aufsteigen.
+`simulate(dt)` gibt die neuen Teilchen aus, alles Weitere rechnet die
+Grafikkarte (Kapitel 14).
 
 ### Zeit, Runden, Punkte
 
@@ -787,6 +792,12 @@ dof       <staerke 0..1> [fokus]     Tiefenunschaerfe; ohne Fokus stellt sie sel
 reflection <wert>                    Staerke der Spiegelung
 exposure  <wert>                     Belichtung
 bloom     <wert>                     Staerke des Ueberstrahlens
+autoexposure [on|off] [heller dunkler]   Belichtung passt sich an wie ein Auge;
+                                     Tempo je Sekunde, Standard 3 (heller) und 1 (dunkler)
+grade     <saettigung> <kontrast> [waerme] [toenung]   Farbabstimmung, 1 1 0 0 = neutral
+lut       <bild.png>                 Farbtabelle (Breite = Hoehe x Hoehe, etwa 1024 x 32)
+motionblur <0..1>                    Bewegungsunschaerfe
+rain      <0..1>                     die ganze Welt nass: dunkler, glaenzend, spiegelt
 
 material  <name> <r g b> <metallisch> <rauheit> [leucht r g b]
 specular  <0..1>                     auf das zuletzt genannte material
@@ -796,6 +807,7 @@ texture   <ordner>                   Texturen aus textures/<ordner>/ auf das mat
 tiling    <u> [v]                    Wiederholungen der Texturen
 triplanar <meter>                    Texturen weltbezogen, ein Bild je <meter>
 cutout    <0..1>                     Ausschneiden nach Deckkraft (Blaetter, Zaeune)
+wet       <0..1>                     nur dieses material nass (Pfuetze, nasse Strasse)
 
 mesh      <name> plane <groesse> <teilung>
 mesh      <name> cube
@@ -818,7 +830,11 @@ decal     <bild> <x y z> <breite tiefe laenge> [drehung x y z] [deckkraft] [rauh
 decalnormal <bild>                   Normalenbild fuer den letzten decal
 light     <x y z> <r g b> <reichweite> [schattenlos]      Laterne: etwa 25 13 5.5
 spot      <x y z> <richtung x y z> <r g b> <reichweite> <winkel> [schattenlos]
-particles <x y z> <richtung x y z> <streuung> <r g b> <groesse> [dauer] [rate]
+particles <x y z> <richtung x y z> <streuung> <r g b> <groesse> [dauer] [rate] [art]
+                                     art: glut (Standard), funken, feuer, rauch
+fire      <x y z> [groesse] [licht]  Feuer mit Rauch und flackerndem Licht (licht 0 = ohne)
+smoke     <x y z> [groesse] [rate] [r g b]   Rauchsaeule
+sparks    <x y z> [richtung x y z] [rate]    Funken, prallen an Boden und Waenden ab
 
 time      <stunde>                   echter Himmel mit Tageszeit (statt sky/sun/moon)
 daylength <minuten>                  so lange dauert ein ganzer Tag; ohne: Zeit steht
@@ -1260,16 +1276,71 @@ Hoechstens 32 Knochen. Fuer alles Ernsthafte ist glTF der bessere Weg.
 
 ## 14. Teilchen
 
-Aus der Weltdatei ueber `particles`, oder von Hand:
+Teilchen leben ganz auf der Grafikkarte. Der Prozessor schreibt nur
+neue Teilchen in einen Ring (bis 32 768 gleichzeitig); Bewegung, Licht
+und Zeichnen rechnet die Grafikkarte. Das laeuft schon mit OpenGL 3.3
+(Transform Feedback), also auf jeder Stufe. Sind keine Teilchen mehr
+am Leben, kostet das System nichts.
+
+| Art | Weltdatei | wie es aussieht |
+|-----|-----------|-----------------|
+| `GLOW` | `glut` | leuchtender Punkt, faellt leicht (wie frueher) |
+| `SPARK` | `funken` | gluehender Strich in Flugrichtung, faellt, kuehlt von weiss nach rot ab, prallt an Boden und Waenden ab |
+| `FIRE` | `feuer` | Flamme: steigt auf, wirbelt, Farbe von gelb ueber orange nach dunkelrot |
+| `SMOKE` | `rauch` | Rauch: waechst, steigt, treibt mit dem Wind (`wind`), ist beleuchtet |
+
+**Beleuchteter Rauch.** Jedes Rauchteilchen wird wie ein kleines
+Wolkenstueck beleuchtet: Sonne mit ihrem Schatten (Rauch im Schatten
+einer Wand ist dunkler), Umgebungslicht aus dem Gitter der Lichtproben
+(Kapitel 23) und die Lampen in der Naehe mit ihren Schatten - ein
+Lagerfeuer faerbt seinen eigenen Rauch orange. Jedes Teilchen ist eine
+Kugel mit Dichte: in der Mitte dicker als am Rand, zur Sonne hin
+heller, von hinten durchleuchtet. Ein Rauschbild zerfranst den Rand.
+
+**Weich.** Wo ein Teilchen Boden oder Wand schneidet, blendet es weich
+aus; direkt vor der Kamera ebenfalls; im Nebel verschwindet es wie
+alles andere.
+
+**Funken prallen ab.** Funken pruefen die Tiefe des letzten Bildes:
+treffen sie eine Flaeche, springen sie mit weniger Schwung zurueck. Das
+geht nur fuer Flaechen, die man sieht - hinter einer Wand fallen sie
+durch den Boden, was man aber nicht sieht.
+
+Von Hand:
 
 ```java
-renderer.particles().spawn(ort, new Vertex(0, 1, 0), 0.5f,
-                           new Vertex(1.0f, 0.6f, 0.2f), 0.05f, 0.9f, 20);
-// ort, richtung, streuung, farbe, groesse, dauer, anzahl
+renderer.particles().spawn(ParticleKind.SMOKE, ort, new Vertex(0, 0.8f, 0), 0.3f,
+                           new Vertex(0.35f, 0.34f, 0.33f), 0.3f, 5.0f, 4);
+// art, ort, richtung, streuung, farbe, groesse, dauer, anzahl
+renderer.particles().spawn(ort, richtung, 0.5f, farbe, 0.05f, 0.9f, 20);  // ohne Art: GLOW
 ```
 
-`World.emitters()` liefert die Quellen aus der Weltdatei; `NightGame`
-fragt sie in jedem festen Schritt mit `emitter.due(dt)` ab.
+Fertige Quellen fuer die Welt:
+
+```java
+world.add(Emitter.fire(ort, 1.0f));                         // Flammen
+world.add(Emitter.smoke(ort.add(new Vertex(0, 0.9f, 0)), 1.0f));
+world.add(Emitter.sparks(ort, new Vertex(1, 3, 0), 40));    // 40 je Sekunde
+
+Emitter glut = new Emitter();                               // Licht, das flackert
+glut.rate = 0;
+glut.light = scene.addLight(0, 0.6f, 0, 1.0f, 0.5f, 0.18f, 7.0f);
+glut.brightness = 3.0f;
+world.add(glut);
+```
+
+`fire` in der Weltdatei legt alle drei an: Flammen, Rauch und ein
+flackerndes Licht. `World.emitters()` liefert die Quellen; `Game`
+fragt sie in `simulate(dt)` mit `emitter.due(dt)` ab und laesst das
+Licht mit `emitter.flicker(dt)` flackern. Das Flackern ist klein genug,
+dass das indirekte Licht nicht staendig neu gerechnet wird.
+
+**Leistung.** Viele kleine Teilchen sind billig (30 000 Funken sind fuer
+die Grafikkarte nichts). Teuer ist grosser Rauch direkt vor der Kamera,
+weil jedes Teilchen viele Pixel bedeckt - lieber weniger, groessere
+Teilchen weiter weg. Rauch wird nicht sortiert; bei aehnlich gefaerbtem
+Rauch sieht man das nicht, bei sehr unterschiedlichen Farben
+uebereinander kann es auffallen.
 
 ---
 
@@ -1704,13 +1775,27 @@ scene.moon(-0.3f, -0.6f, -0.7f, 0.3f);   // Nacht
 Die Richtung zeigt, wohin das Licht faellt (y negativ = von oben).
 
 **Schatten der Sonne.** Drei Stufen (`cascades`) liegen als Kugeln um
-die Kamera: 8, 24 und 75 Meter, je eine 2048er Karte. Die Kanten
+die Kamera: 8, 24 und 75 Meter, je eine 2048er Karte. Ist die Sicht
+(`view`) weiter als 150 m, kommt eine vierte, ferne Stufe dazu, die bis
+zur Sichtweite reicht (hoechstens 1200 m): Berge werfen dann Schatten
+ueber das ganze Tal. Sie wird nur jedes achte Bild neu gezeichnet. Alle
+Stufen liegen etwas nach vorn verschoben, dorthin, wo man hinschaut.
+Die Kanten
 werden weich, je weiter der Schatten vom Werfer entfernt ist, und
 bleiben am Fuss eines Objekts scharf (kontaktabhaengig). Die
 Weichheit rechnet in Metern, deshalb sieht ein Schatten in jeder Stufe
 gleich aus; an der Grenze zweier Stufen wird ueberblendet. Die
-Stufen haengen nur an der Kameraposition, nicht an der Blickrichtung -
-Drehen aendert keinen Schatten.
+Stufen springen nur in ganzen Kartenpixeln mit, so flimmern die
+Schattenkanten beim Gehen nicht.
+
+**Kontaktschatten.** Feine Schatten, fuer die jede Karte zu grob ist
+(Fuss auf dem Boden, Tasse auf dem Tisch, Fugen), werden im Bild
+selbst gesucht: vom Pixel aus ein kurzes Stueck zur Sonne, trifft der
+Strahl etwas, ist es dort dunkler. Sie wirken bis etwa 45 m.
+
+```java
+renderer.contactShadows(0.3f);   // Suchlaenge in Metern, 0 = aus
+```
 
 **Lampen und ihre Kugel.** Steckt das Licht in einem Ding (Gluehbirne,
 Laternenkugel), wirft dieses Ding keinen Schatten fuer seine eigene
@@ -1726,7 +1811,9 @@ Damit nichts nachzieht, wird das alte Bild dorthin geschoben, wo die
 Dinge jetzt sind - aus Tiefe und Kamera, und fuer bewegte Dinge aus
 ihrer eigenen Bewegung. Was nicht mehr passt (etwas taucht hinter einer
 Wand auf), wird an die Farben der Nachbarpixel angeglichen. Springt die
-Kamera um mehr als 3 m, beginnt die Glaettung neu.
+Kamera um mehr als 3 m, beginnt die Glaettung neu. Auch die Knochen von
+Figuren gehoeren dazu: ein winkender Arm schreibt seine eigene
+Bewegung, deshalb zieht er keine Schlieren.
 
 TAA ist Standard. Es ersetzt das alte vierfache MSAA und ist schneller,
 weil nur ein Bild statt vier Proben je Pixel gespeichert wird. Wer lieber
@@ -1859,14 +1946,60 @@ Wand stecken, werden erkannt und durch ihre Nachbarn ersetzt; so
 leuchtet nichts durch Waende.
 
 Jedes Pixel liest das Gitter weich ueberblendet aus (keine Spruenge
-zwischen Proben). Gebacken wird in `bake()` - also beim Laden einer
-Welt. Bewegte Lampen und Figuren aendern das indirekte Licht nicht, nur
-das direkte.
+zwischen Proben).
+
+**Es bleibt lebendig.** Gebacken wird beim Laden, danach rechnet die
+Engine jedes Bild einige Proben neu - so viele, wie in das Zeitbudget
+passen (Standard 1 ms). Was sich aendert, kommt zuerst dran:
+
+* Eine Lampe wird bewegt, an- oder ausgeschaltet oder heller: die
+  Proben um sie herum werden sofort neu gerechnet, die naechsten
+  zuerst. Ausgeschaltetes Licht verschwindet in wenigen Bildern.
+* Eine Wand wird eingerissen oder neu gebaut (ein Ding kommt dazu,
+  verschwindet oder bewegt sich deutlich): ebenso.
+* Die Tageszeit laeuft oder die Sonne dreht sich: alle Proben werden
+  nach und nach weich ueberblendet, ohne Sprung.
+* Sonst wird reihum nachgerechnet, damit nichts veraltet.
+
+Kleinigkeiten loesen nichts aus: laufende Figuren, kleine Steine,
+leichtes Flackern von Feuer. Ohne `probebox` wandert das Gitter mit der
+Kamera mit (12 x 4 x 12 Proben, etwa alle 3 m); Proben, die neu ins
+Gitter kommen, werden zuerst gerechnet und bis dahin aus dem Himmel
+geschaetzt. Mit `probebox` bleibt es fest im Kasten.
+
+```java
+renderer.lightBudget(1.0f);            // Millisekunden je Bild, 0 = nur beim Laden
+renderer.lightProbesWaiting();         // wie viele noch warten
+```
 
 **Spiegelung.** Sie kommt aus den Sonden (`probe`, hoechstens 4; ohne
 Angabe eine bei 0 1 0). Jedes Ding nimmt die naechste Sonde. Mit
 Kasten (`probebox`) wird der Strahl auf den Raum gebrochen und bleibt
-an seinem Platz. Gebacken wird nur in `renderer.bake(scene)`.
+an seinem Platz. Gebacken wird in `renderer.bake(scene)`; aendert sich
+in der Naehe einer Sonde etwas (Lampe, Wand), wird sie neu fotografiert.
+
+**Spiegelung im Bild.** Glatte Flaechen - nasser Asphalt, Glasfassaden,
+polierter Boden, Lack - spiegeln zusaetzlich, was gerade im Bild zu
+sehen ist: Den Strahl verfolgt die Engine in halber Aufloesung durch
+die Tiefe des Bildes. Wo er etwas trifft, ersetzt dieses Bild die
+Sonde; wo er aus dem Bild laeuft oder hinter etwas verschwindet, blendet
+er weich zur Sonde zurueck. Raue Flaechen (Rauheit ueber 0.6) spiegeln
+nur ueber die Sonden.
+
+```java
+renderer.screenReflections(false);    // aus (zum Vergleichen oder fuer schwache Karten)
+```
+
+**Naesse.** `rain` macht die ganze Welt nass, `wet` nur ein Material.
+Nass heisst: dunkler (Wasser in den Poren) und viel glatter - nasse
+Strassen spiegeln Laternen und Himmel. Regen macht nur Flaechen nass,
+die nach oben zeigen (Waende bleiben trocken), `wet` dagegen das ganze
+Material. Metall wird davon nicht dunkler.
+
+```java
+scene.wetness = 0.6f;          // Regen
+material.wet(0.8f);            // Pfuetze
+```
 Die Sonnen- und Mondscheibe kommt dabei nicht mit in die Sonden: ihr
 Glanzpunkt entsteht schon direkt, sonst gaebe es ihn doppelt.
 
@@ -1911,6 +2044,91 @@ alle gleich, ist der Himmel eine einzige Flaeche.
 
 **Teilchen** verblassen weich, wo sie Boden oder Wand beruehren (keine
 harten Schnittkanten), und verschwinden im Nebel wie alles andere.
+Rauch ist beleuchtet und liegt im Schatten wie alles andere (Kapitel 14).
+
+### Kamera: Belichtung, Farbe, Bewegung
+
+**Belichtungsautomatik.** Wie ein Auge: kommt man aus der Nacht ins
+Licht, ist es kurz zu hell und wird dann normal; nachts wird aufgehellt,
+aber nicht zum Tag - Nacht bleibt dunkel. Gemessen wird die mittlere
+Helligkeit des Bildes ganz auf der Grafikkarte (kein Warten, kein
+Zuruecklesen). `exposure` wirkt weiter als Feinabstimmung obendrauf.
+
+```java
+scene.autoExposure = true;
+scene.adaptBrighter = 3.0f;    // wie schnell es heller wird (je Sekunde)
+scene.adaptDarker = 1.0f;      // wie schnell es dunkler wird
+```
+
+**Farbabstimmung.** Saettigung, Kontrast, Waerme (orange gegen blau) und
+Toenung (gruen gegen violett) werden einmal in eine kleine 3D-Tabelle
+gerechnet, die jedes Pixel nur nachschlaegt - kostet nichts. Wer den
+Look lieber in einem Bildprogramm baut, speichert eine Farbtabelle als
+PNG (32 Felder nebeneinander, 1024 x 32) und gibt sie mit `lut` an.
+
+```java
+scene.saturation = 1.1f;
+scene.contrast = 1.05f;
+scene.warmth = 0.2f;
+scene.lut = "/textures/abend.png";
+```
+
+**Bewegungsunschaerfe.** Schnelle Drehungen und schnelle Dinge
+verwischen in Bewegungsrichtung, wie bei einer echten Kamera (12 Proben
+je Pixel). Sie kennt die Bewegung von Kamera, Dingen und Figuren.
+Springt die Kamera, gibt es keinen Schleier.
+
+```java
+scene.motionBlur = 0.5f;       // 0 = aus
+```
+
+### Texturen: Kompression und Nachladen
+
+Texturen werden auf der Grafikkarte **komprimiert** gespeichert
+(BC1/BC3 fuer Farbe, BC5 fuer Normalen, BC1 fuer Rauheit und Co.). Eine
+4K-Farbtextur braucht so statt 85 MB nur rund 11 MB, eine 4K-Normale
+21 MB - bei gleichem Aussehen (im Test kein sichtbarer Unterschied).
+Die Mipstufen werden sauber im linearen Farbraum gerechnet, Normalen
+bleiben auf jeder Stufe Einheitslaenge. Auch die Bodenarten des
+Gelaendes werden so gespeichert.
+
+Das Komprimieren kostet beim ersten Laden Zeit (etwa 15 ms fuer ein
+512er Bild). Das Ergebnis landet deshalb in einem Zwischenspeicher
+unter `~/.agej/texturen/`; ab dem zweiten Start wird es nur noch gelesen.
+Aendert sich das Bild, wird neu komprimiert. Den Ordner darf man jederzeit
+loeschen.
+
+**Fertig komprimiert (KTX2).** Wer seine Texturen schon mit einem
+Werkzeug (etwa `toktx` oder dem Khronos-KTX-Werkzeug) als `.ktx2`
+speichert, legt sie einfach statt der PNG in den Materialordner
+(`ziegel_farbe.ktx2`). Unterstuetzt: BC1, BC3, BC4, BC5, BC7 (BC7 ab
+OpenGL 4.2) und unkomprimiertes RGBA - ohne Zusatzkompression
+(Basis/Zstd); das meldet die Konsole klar.
+
+**Nachladen (Streaming).** Texturen werden im Hintergrund geladen,
+das Spiel wartet nicht darauf. Bis eine Textur da ist, steht ein
+neutraler Platzhalter an ihrer Stelle; dann kommen die Stufen von klein
+nach gross dazu (je Bild hoechstens 24 MB, damit nichts ruckelt). Beim
+Laden einer Welt wartet `bake()`, bis alle Texturen der Welt da sind.
+Wird der Grafikspeicher knapp (Standard 1024 MB fuer Texturen), bekommen
+Texturen, die lange nicht gebraucht wurden, ihre groessten Stufen
+weggenommen; schaut man wieder hin, kommen sie zurueck.
+
+```java
+renderer.textureBudget(2048);          // MB fuer Texturen
+renderer.texturesCompressed();         // laeuft die Kompression?
+```
+
+Start-Schalter:
+
+```
+-Dagej.kompression=false       ohne Kompression (zum Vergleichen)
+-Dagej.texturstreaming=false   alles sofort und ohne Streaming laden
+-Dagej.texturen=<ordner>       anderer Ordner fuer den Zwischenspeicher
+```
+
+`F3` zeigt in der Zeile `Texturen` Anzahl, belegten Speicher, Budget,
+wie viele noch laden, und ob komprimiert wird.
 
 **Verdeckung (SSAO)** dunkelt Ecken und Fugen im Umgebungslicht ab.
 Sie wird beim Glaetten nur mit Nachbarn gleicher Tiefe gemischt, so
@@ -1971,19 +2189,105 @@ Steine), Blick die Strasse entlang: 198 000 statt 2,9 Millionen
 Dreiecke, 1776 Dinge verdeckt, 69 Aufrufe fuer das ganze Bild samt
 Schatten. Die Sichtpruefung kostet den Prozessor etwa 2 ms je Bild.
 
+### Grafikkarte: Grundstufe und moderne Stufe
+
+Die Engine laeuft auf jeder Grafikkarte mit OpenGL 3.3. Kann die Karte
+mehr, nutzt sie das von selbst - beim Start steht auf der Konsole, was
+gefunden wurde:
+
+```
+Grafik: NVIDIA GeForce ... | OpenGL 4.6 | Stufe: voll (OpenGL 4.4 oder neuer) | ...
+```
+
+| Stufe | braucht | was dazukommt |
+|-------|---------|---------------|
+| Grundstufe | OpenGL 3.3 | alles aus diesem Kapitel, Verdeckung auf dem Prozessor, Teilchen auf der Grafikkarte |
+| GPU-Verdeckung | OpenGL 4.3 | Rechenshader: Tiefenpyramide und Verdeckung auf der Grafikkarte, indirektes Zeichnen, OpenGL meldet Fehler selbst |
+| voll | OpenGL 4.4 | dazu dauerhaft abgebildete Puffer: die Lagen aller Dinge werden ohne Kopie und ohne Warten hochgeladen |
+
+Unabhaengig von der Stufe nimmt die Engine mit, was die Karte kann:
+
+| Faehigkeit | braucht | wozu |
+|------------|---------|------|
+| Shaderspeicher | OpenGL 4.1 | fertig uebersetzte Shader werden gespeichert, der naechste Start ueberspringt das Uebersetzen |
+| Texturkompression | S3TC (fast jede Karte) | Texturen brauchen ein Viertel bis ein Achtel des Speichers (Kapitel 23) |
+| BC7 aus KTX2 | OpenGL 4.2 | beste Bildqualitaet bei fertig komprimierten Texturen |
+| Namen fuer Werkzeuge | OpenGL 4.3 | Durchgaenge, Shader und Puffer tragen ihre Namen in RenderDoc und Nsight |
+| Anisotrope Filterung | OpenGL 4.6 oder Erweiterung | schraege Boeden bleiben scharf |
+
+Macs bleiben bei OpenGL 4.1 stehen: dort laeuft die Grundstufe mit
+Shaderspeicher. Vulkan, DirectX 12 und Metal nutzt die Engine nicht -
+dafuer muesste sie neu geschrieben werden; was die modernen Schnittstellen
+schneller macht (Verdeckung und Befehle auf der Grafikkarte, Puffer ohne
+Kopie), holt die volle Stufe mit OpenGL 4.4 so weit wie moeglich nach.
+
+**Verdeckung auf der Grafikkarte.** Zuerst wird nur das Gelaende in die
+Tiefe gezeichnet. Daraus baut ein Rechenshader eine Tiefenpyramide
+(jede Stufe halb so gross, jedes Pixel das fernste der vier darunter).
+Ein zweiter Rechenshader prueft dann jedes Ding einzeln gegen diese
+Pyramide: steht es ganz hinter einem Berg, faellt es weg; die anderen
+schreibt er in eine Liste, und die Grafikkarte zeichnet genau diese -
+der Prozessor muss nicht warten und nichts zuruecklesen. Das ergaenzt
+die Verdeckung durch grosse Dinge auf dem Prozessor (oben). Das Bild
+bleibt gleich (verglichen mit und ohne). In der Beispielwelt
+`landschaft` fallen je nach Blick 70 bis 890 von rund 1100 Dingen weg.
+
+**Shaderspeicher.** Beim ersten Start uebersetzt der Treiber jeden
+Shader - bei grossen Shadern kann das Sekunden dauern. Danach legt die
+Engine das Ergebnis unter `~/.agej/shader/` ab und laedt es beim
+naechsten Start direkt (im Test dreimal so schnell). Der Schluessel
+enthaelt Quelltext, Grafikkarte und Treiberversion: nach einem
+Treiber-Update oder einer Shader-Aenderung wird einfach neu uebersetzt,
+eine kaputte Datei wird ignoriert. Den Ordner darf man jederzeit
+loeschen.
+
+**Namen fuer Werkzeuge.** Wer einen Frame mit RenderDoc oder Nsight
+aufnimmt, sieht jeden Durchgang als benannte Gruppe (`Schatten`,
+`Szene`, `Post` ...), dazu die Namen der Shader und Bildpuffer.
+
+**Dauerhafte Puffer.** Statt jedes Bild neuen Speicher anzufordern,
+liegt ein grosser Ring bereit, in den der Prozessor direkt schreibt.
+Zaeune (Fences) sorgen dafuer, dass nie ueberschrieben wird, was die
+Grafikkarte noch liest. Wird der Ring zu klein, waechst er von selbst.
+
+```java
+renderer.gpu().tier();          // welche Stufe laeuft
+renderer.gpuCulling(false);     // Verdeckung auf der Grafikkarte aus (zum Vergleichen)
+```
+
+Start-Schalter (hinter `java`):
+
+```
+-Dagej.gl=33                Grundstufe erzwingen, auch auf neuer Karte (zum Testen)
+-Dagej.debug=true           Fehlerkontext: jede OpenGL-Warnung mit der Stelle im Code
+-Dagej.shaderspeicher=false Shader jedes Mal neu uebersetzen
+-Dagej.shader=<ordner>      anderer Ordner fuer den Shaderspeicher
+```
+
+`F3` zeigt in der Zeile `GPU` die Stufe und wie viele Dinge die
+Grafikkarte weggelassen hat, in der Zeile `Shader`, wie viele aus dem
+Speicher kamen.
+
 ### Die Durchgaenge
 
 0. Sichtpruefung auf dem Prozessor: Zellen, Blickfeld, zu klein,
    Verdeckung, Detailstufe, Buendel
+0b. Licht nachfuehren: einige Lichtproben im Zeitbudget neu rechnen
+   (zuerst, wo sich etwas geaendert hat), Sonden in der Naehe von
+   Aenderungen neu fotografieren; Texturen nachladen (hoechstens 24 MB
+   je Bild); Teilchen einen Schritt weiter (auf der Grafikkarte)
 1. Sonnenschatten: die naechste Stufe jedes Bild, die mittlere jedes
-   zweite, die ferne jedes vierte (dreht sich die Sonne, alle sofort)
+   zweite, die dritte jedes vierte, die ferne jedes achte (dreht sich
+   die Sonne, alle sofort)
 2. Lampenschatten im Atlas: Kegel jedes Bild, ein Punktlicht je Bild,
    neue sofort; danach das Lampengitter (Cluster) aufbauen und
    hochladen
 3. Tiefe vorab: nur Tiefe, ohne Farbe (mit TAA jedes Bild um einen
    Bruchteil eines Pixels versetzt); Gelaende und Gras zuerst, sie
-   verdecken am meisten
-4. Verdeckung (SSAO) aus genau dieser Tiefe
+   verdecken am meisten. Ab OpenGL 4.3 danach Tiefenpyramide und
+   Verdeckung auf der Grafikkarte
+4. Verdeckung (SSAO) und Kontaktschatten aus genau dieser Tiefe, in
+   einem Durchgang
 5. Bewegung: nur Dinge, die sich seit dem letzten Bild bewegt haben,
    schreiben ihre Verschiebung (fuer TAA); alles andere ergibt sich aus
    Tiefe und Kamera
@@ -1991,17 +2295,25 @@ Schatten. Die Sichtpruefung kostet den Prozessor etwa 2 ms je Bild.
 7. Szene: jedes Pixel wird nur einmal voll beleuchtet, weil die Tiefe
    schon feststeht; Aufkleber und Lampen aus seiner Zelle, indirektes
    Licht aus dem Probengitter; Gelaende und Gras im selben Durchgang
+   Nebenbei schreibt jedes Pixel Glanz, Rauheit und Richtung fuer die
+   Spiegelung im Bild.
 8. Himmel nur dort, wo nichts steht (mit `time`: Himmel aus einer
    kleinen Tabelle, die jedes Bild neu gerechnet wird, Wolken, Sterne)
+8a. Spiegelung im Bild: Strahlen in halber Aufloesung, dann
+   eingeblendet, wo sie besser sind als die Sonde
 8b. Wasser: Wellen, Spiegelung, Brechung, Schaum; unter Wasser
    danach ein eigener Durchgang (Farbe, Schleier)
-9. Teilchen (weich an Kanten, im Nebel)
+9. Teilchen: ein einziger Aufruf fuer alle, Licht je Teilchen (Sonne mit
+   Schatten, Lichtproben, Lampen), weich an Kanten, im Nebel
 10. Bildkopie fuer Glas (nur wenn Glas sichtbar ist)
 11. Durchsichtiges, von hinten nach vorn
 12. Nachbearbeitung: Lichtstrahlen dazu, TAA (oder MSAA aufloesen),
-    Tiefenunschaerfe (nur mit `dof`), Ueberstrahlen ueber fuenf Stufen,
-    leichtes Nachschaerfen, ACES, Gamma, feines Rauschen gegen
-    Farbstufen in dunklen Flaechen
+    Bewegungsunschaerfe (nur mit `motionblur`), Tiefenunschaerfe (nur
+    mit `dof`), Helligkeit messen und Belichtung anpassen (nur mit
+    `autoexposure`), Ueberstrahlen ueber fuenf Stufen, leichtes
+    Nachschaerfen (nur der Helligkeit, so gibt es keine Farbsaeume),
+    ACES, Gamma, Farbtabelle, feines Rauschen gegen Farbstufen in
+    dunklen Flaechen
 
 **Was Leistung spart:** Verdecktes und Winziges gar nicht erst
 zeichnen, Detailstufen, gebuendelte Aufrufe, Zellen statt jedes Ding
@@ -2009,16 +2321,19 @@ einzeln pruefen, Tiefe vorab (keine teure Beleuchtung fuer verdeckte
 Pixel), 2048er statt 4096er Schattenkarten, gestaffelte
 Schattenstufen, Schattenwerfer nur im Lichtfeld, Lampenschatten nur fuer
 Dinge in Reichweite, im Kegel und je Wuerfelseite, Lampen je Zelle statt je Pixel alle,
-Lichtproben einmal beim Backen, zwischengespeicherte Matrizen je Knoten,
+Lichtproben mit festem Zeitbudget statt alle auf einmal, komprimierte
+Texturen, Teilchen ganz auf der Grafikkarte, Spiegelung im Bild in halber
+Aufloesung, zwischengespeicherte Matrizen je Knoten,
 Hardware-Filter fuer Schatten, keine Rueckfrage an die Grafikkarte
 waehrend des Bildes. `GlError` prueft nur alle 240 Bilder.
 
-**Entfernt**, weil es Fehler machte oder nichts brachte: Spiegelung im
-Bildraum fuer alles (`ssr`, machte schwarze Flecken; nur das Wasser
-spiegelt jetzt so, mit Himmel als Ersatz), der alte Streuungshimmel
-(ersetzt durch den neuen, Kapitel 25), Belichtungsautomatik (hielt die
-Grafikkarte an). Die
-alte Tiefenunschaerfe ist durch die neue ersetzt (Kapitel 23).
+**Neu gebaut**: Spiegelung im Bild und Belichtungsautomatik gab es schon
+einmal; die alte Spiegelung machte schwarze Flecken, die alte
+Automatik las die Helligkeit zurueck und hielt dabei die Grafikkarte
+an. Die neue Spiegelung blendet weich zur Sonde zurueck, die neue
+Automatik bleibt ganz auf der Grafikkarte. **Entfernt**: der alte
+Streuungshimmel (ersetzt durch den neuen, Kapitel 25). Die alte
+Tiefenunschaerfe ist durch die neue ersetzt (Kapitel 23).
 
 `F3` startet die Zeitmessung je Durchgang; beim naechsten `F3`
 stehen die Zeiten auf der Konsole, dazu: Zeit der Sichtpruefung,
@@ -2251,8 +2566,8 @@ stream landschaft 128 320        Ordner, Regionsgroesse in m, Reichweite in m
 * **"Keine Texturen gefunden in ..."**: Ordner liegt nicht unter
   `src/main/resources/textures/` oder die Dateinamen enthalten keine der
   erkannten Arten (Kapitel 6). Die Form bleibt dann einfarbig.
-* **"Textur nicht ladbar: ..."**: Bildformat pruefen (PNG oder JPG,
-  kein EXR/TGA). Statt des Bildes wird Weiss genommen.
+* **"Textur nicht ladbar: ..."**: Bildformat pruefen (PNG, JPG oder
+  KTX2, kein EXR/TGA). Statt des Bildes bleibt der Platzhalter stehen.
 * **Oberflaeche wirkt "falsch herum" beleuchtet**: DirectX-Normalen, die
   nicht `DX` im Namen tragen - umbenennen oder `normalFlipGreen = true`.
 * **Glas bleibt schwarz**: das Material auf `refracting = false` setzen;
@@ -2270,9 +2585,37 @@ stream landschaft 128 320        Ordner, Regionsgroesse in m, Reichweite in m
   erhoehen (Standard 100 m).
 * **Erstes Laden dauert laenger**: die Detailstufen werden beim Backen
   einmal berechnet (eine Kugel mit 12 000 Dreiecken etwa 0,1 s).
-* **Etwas zieht Schlieren**: TAA kennt die Bewegung jedes Dings, aber
-  nicht die der Knochen einer Figur (winkende Arme); dort gleicht es an
-  die Nachbarfarben an. Zum Vergleich `renderer.temporalAntialiasing(false)`.
+* **Etwas zieht Schlieren**: TAA kennt die Bewegung jedes Dings und
+  der Knochen jeder Figur. Zieht trotzdem etwas nach, zum Vergleich
+  `renderer.temporalAntialiasing(false)`; mit `motionblur` ist ein
+  leichter Schleier bei schneller Bewegung gewollt.
+* **Licht aendert sich nicht, nachdem eine Lampe ausgeschaltet wurde**:
+  `renderer.lightBudget(...)` steht auf 0, oder die Lampe ist schwaecher
+  als die Schwelle (sehr kleine Aenderungen loesen nichts aus).
+  `F3` zeigt unter `Lichtproben`, wie viele noch warten.
+* **Spiegelung flackert an Bildrand oder Kanten**: das ist die Grenze
+  der Spiegelung im Bild - was nicht im Bild ist, kann sie nicht zeigen.
+  Dort blendet sie zur Sonde; `renderer.screenReflections(false)` zum
+  Vergleich.
+* **Strasse wirkt nass, soll aber trocken sein**: `rain` oder `wet`
+  steht noch in der Weltdatei.
+* **Bild pumpt hell und dunkel**: `autoexposure` mit kleineren Werten
+  (`autoexposure on 1 0.5`) oder abschalten und `exposure` setzen.
+* **Farben wirken falsch**: `grade 1 1 0 0` ist neutral; eine `lut` muss
+  1024 x 32 gross sein (32 Felder nebeneinander) und aus einer neutralen
+  Tabelle entstanden sein.
+* **Erster Start dauert laenger als die folgenden**: die Texturen
+  werden einmal komprimiert und dann aus `~/.agej/texturen/` gelesen.
+* **Texturen erscheinen erst grau, dann scharf**: sie werden
+  nachgeladen; bei knappem Budget auch mit kleinerer Stufe.
+  `renderer.textureBudget(...)` erhoehen.
+* **"KTX2 mit Zusatzkompression ... wird nicht unterstuetzt"**: die
+  Datei ohne Basis/Zstd speichern (in `toktx` ohne `--encode` und ohne
+  `--zcmp`), oder PNG nehmen.
+* **Rauch verschwindet vor der Kamera**: gewollt - Teilchen blenden
+  direkt vor der Kamera aus, damit nichts das Bild zudeckt.
+* **Funken fallen durch den Boden**: nur hinter Waenden oder am
+  Bildrand, wo die Tiefe fehlt; man sieht es dort nicht.
 * **Aufkleber fehlt**: Kasten zu duenn (`size`-Tiefe mindestens 0.2),
   falsche Richtung (Boden: ohne Drehung, Wand: `onWall`) oder die
   Konsole meldet "Aufkleber nicht ladbar: ...".
@@ -2292,6 +2635,18 @@ stream landschaft 128 320        Ordner, Regionsgroesse in m, Reichweite in m
 * **Nachts alles schwarz**: `scene.moonStrength` oder `exposure` erhoehen.
 * **Region fehlt**: Dateiname `x_z.world` (Regionsnummer, nicht Meter)
   im Ordner unter `worlds/`; Fehler stehen in `world.streaming().errors()`.
+* **Stufe bleibt "Grundstufe", obwohl die Karte neu ist**: Treiber
+  aktualisieren; Laptops mit zwei Grafikkarten starten Java oft auf der
+  schwachen - in den Grafikeinstellungen von Windows `java.exe` auf
+  "Hohe Leistung" stellen. `-Dagej.gl=33` darf nicht gesetzt sein.
+* **Erster Start nach einem Treiber-Update dauert laenger**: die Shader
+  werden einmal neu uebersetzt und gespeichert; danach geht es wieder
+  schnell.
+* **"Shader ... nicht gelinkt" nur auf einem Rechner**: zum Vergleich
+  `-Dagej.shaderspeicher=false`; hilft das, den Ordner
+  `~/.agej/shader/` loeschen.
+* **Etwas fehlt nur mit moderner Stufe**: `renderer.gpuCulling(false)`
+  zum Vergleich, dann `-Dagej.gl=33`; aendert sich etwas, bitte melden.
 * **Kein Ton**: `audio.load` gibt `null` zurueck, wenn die Datei fehlt;
   `NightSounds` weicht beim Schritt auf ein erzeugtes Geraeusch aus.
   "Kein Tonausgang" heisst: kein Geraet gefunden - das Spiel laeuft

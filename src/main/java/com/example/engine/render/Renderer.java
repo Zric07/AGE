@@ -46,15 +46,15 @@ public class Renderer {
     private static final int DECAL_NORMAL_UNIT = 16;
     private static final int GRASS_GROUND_UNIT = 17;
     private static final int GRASS_SPLAT_UNIT = 18;
+    private static final int PREVIOUS_BONE_UNIT = 19;
     private static final float CUT_DISTANCE = 3.0f;
     private static final float SHARPEN = 0.2f;
-    private static final int PROBES_PER_FRAME = 8;
 
-    private static final String[] CASCADE_MATRIX = names("uCascadeMatrix[", 3);
-    private static final String[] CASCADE_CENTRE = names("uCascadeCentre[", 3);
-    private static final String[] CASCADE_END = names("uCascadeEnd[", 3);
-    private static final String[] CASCADE_TEXEL = names("uCascadeTexel[", 3);
-    private static final String[] CASCADE_DEPTH = names("uCascadeDepth[", 3);
+    private static final String[] CASCADE_MATRIX = names("uCascadeMatrix[", Cascades.MAX);
+    private static final String[] CASCADE_CENTRE = names("uCascadeCentre[", Cascades.MAX);
+    private static final String[] CASCADE_END = names("uCascadeEnd[", Cascades.MAX);
+    private static final String[] CASCADE_TEXEL = names("uCascadeTexel[", Cascades.MAX);
+    private static final String[] CASCADE_DEPTH = names("uCascadeDepth[", Cascades.MAX);
     private static final String[] SKY_LIGHT = names("uSkyLight[", 4);
     private static final Vertex ZERO = new Vertex();
 
@@ -107,14 +107,26 @@ public class Renderer {
     private final TerrainRenderer ground = new TerrainRenderer();
     private final WaterRenderer waters = new WaterRenderer();
     private final GrassRenderer grass = new GrassRenderer();
+    private final Reflections reflections = new Reflections();
+    private final AutoExposure exposure = new AutoExposure();
+    private final ColorGrade grade = new ColorGrade();
+    private final MotionBlur blur = new MotionBlur();
+    private boolean mirrors = true;
+    private Gpu gpu = Gpu.basic();
+    private StreamRing ring;
+    private GpuCulling culler;
+    private boolean gpuCulling = true;
+    private int gpuTested;
+    private int gpuShown = -1;
     private final Material blades = Material.matt(0.25f, 0.34f, 0.11f);
     private Matrix previousViewProjection;
     private Vertex lastEye;
     private boolean smooth = true;
     private Vertex skyLight;
     private Vertex skyDirection;
-    private int refreshProbes;
-    private int refreshMirrors;
+    private final SceneWatch watch = new SceneWatch();
+    private final boolean[] mirrorsDirty = new boolean[8];
+    private float giBudget = 1.0f;
     private final List<Node> found = new ArrayList<>();
     private final List<Node> nearby = new ArrayList<>();
     private final List<Node> glassy = new ArrayList<>();
@@ -132,6 +144,10 @@ public class Renderer {
     private boolean culling = true;
     private boolean occluding;
     private long frame;
+    private TextureStreamer streamer;
+    public static final String STREAMING = "agej.texturstreaming";
+    public static final String COMPRESSION = "agej.kompression";
+    public static final String SHADER_CACHE = "agej.shaderspeicher";
     private int width = 1;
     private int height = 1;
 
@@ -144,6 +160,7 @@ public class Renderer {
 
     public void init(Scene scene) {
         glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
+        detect();
 
         program = shader.load("default");
         depthProgram = shader.load("default", "depth");
@@ -152,6 +169,7 @@ public class Renderer {
         ground.init(shader);
         waters.init(shader);
         grass.init(shader);
+        modernize();
 
         rawSampler = glGenSamplers();
         glSamplerParameteri(rawSampler, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -171,12 +189,71 @@ public class Renderer {
         shafts.init(shader);
         temporal.init(shader);
         dof.init(shader);
+        reflections.init(shader);
+        exposure.init(shader);
+        blur.init(shader);
 
-        cascades.create(scene.cascades, FAR_PLANE, SHADOW_RANGE);
+        cascades.create(Cascades.levels(scene.cascades, scene.view), Cascades.reach(scene.view, FAR_PLANE), SHADOW_RANGE);
         atlas.create();
         lightBuffers = new LightBuffers();
 
         bake(scene);
+    }
+
+    private void detect() {
+        gpu = Gpu.detect();
+        System.out.println(gpu.describe());
+
+        if (gpu.debug) {
+            Modern.listen(Boolean.getBoolean("agej.debug"));
+            Modern.labels(true);
+        }
+        if (gpu.programBinary && !"false".equals(System.getProperty(SHADER_CACHE))) {
+            shader.cache(ShaderCache.standard(gpu.driver()));
+        }
+    }
+
+    private void modernize() {
+        if (!"false".equals(System.getProperty(STREAMING))) {
+            boolean compress = gpu.compression && !"false".equals(System.getProperty(COMPRESSION));
+            float anisotropy = gpu.anisotropy ? Math.min(glGetFloat(0x84FF), 8.0f) : 1.0f;
+            streamer = new TextureStreamer(TextureCache.standard(), compress, gpu.bptc, anisotropy);
+            textures.stream(streamer);
+
+            if (compress) {
+                ground.compress(TextureCache.standard());
+            }
+        }
+
+        if (gpu.bufferStorage) {
+            ring = new StreamRing();
+
+            for (Batches batches : new Batches[] { solid, transparent, shadows, captured, moving }) {
+                batches.stream(ring);
+            }
+        }
+
+        if (gpu.gpuDriven() && Modern.storageAlignment() <= 256) {
+            try {
+                culler = new GpuCulling();
+                culler.init(shader);
+            } catch (RuntimeException failure) {
+                System.err.println("GPU-Verdeckung aus: " + failure.getMessage());
+                culler = null;
+            }
+        }
+    }
+
+    public Gpu gpu() {
+        return gpu;
+    }
+
+    public void gpuCulling(boolean on) {
+        gpuCulling = on;
+    }
+
+    public boolean gpuCulling() {
+        return gpuCulling && culler != null;
     }
 
     public void bake(Scene scene) {
@@ -184,6 +261,7 @@ public class Renderer {
 
         resetState();
         textures.keepOnly(scene);
+        textures.request(scene);
         boneBuffers.keepOnly(scene);
 
         for (Node node : scene.nodes()) {
@@ -213,12 +291,14 @@ public class Renderer {
 
         scene.daylight();
         sky.update(scene, centre);
-        volume.bake(this, scene);
+        volume.fallback(fallbackLight());
+        volume.bake(this, scene, centre);
         env.capture(this, scene.probes());
         skyLight = scene.sunColor;
         skyDirection = scene.sun;
-        refreshProbes = 0;
-        refreshMirrors = 0;
+        java.util.Arrays.fill(mirrorsDirty, false);
+        watch.reset();
+        watch.watch(scene.nodes(), scene.lights(), this::changed);
 
         shadowSun = null;
         temporal.reset();
@@ -232,8 +312,13 @@ public class Renderer {
     }
 
     void captureScene(Matrix view, Matrix projection, Vertex eye, int size) {
+        captureScene(view, projection, eye, size, 1.0f);
+    }
+
+    void captureScene(Matrix view, Matrix projection, Vertex eye, int size, float feedback) {
         setFrameUniforms(eye, projection, view, false, size, size);
         setInt("uCapture", 1);
+        setFloat("uFeedback", feedback);
         lightFrustum.update(projection.multiply(view));
 
         found.clear();
@@ -250,10 +335,15 @@ public class Renderer {
         drawBatches(captured);
         setInt("uCapture", 0);
 
+        if (ring != null) {
+            ring.endFrame();
+        }
+
         if (ground.terrain() != null) {
             int count = ground.selectOther(eye, lightFrustum, FAR_PLANE);
             setFrameUniforms(ground.litProgram(), eye, projection, view, false, size, size);
             setInt("uCapture", 1);
+            setFloat("uFeedback", feedback);
             drawGround(1, count, eye, projection.multiply(view));
             setInt("uCapture", 0);
         }
@@ -341,10 +431,32 @@ public class Renderer {
                 + String.format("%-14s %6d%n", "zu klein", tiny)
                 + String.format("%-14s %6d%n", "Zeichnungen", drawCalls)
                 + String.format("%-14s %6d%n", "Dreiecke", triangles)
-                + String.format("%-14s %6d%n", "Texturen", textures.count())
+                + String.format("%-14s %s%n", "Texturen", textures.report())
                 + String.format("%-14s %6d%n", "Lichter", grid.lightCount())
                 + String.format("%-14s %6d%n", "Aufkleber", grid.decalCount())
-                + String.format("%-14s %6d", "Lichtproben", volume.probes());
+                + String.format("%-14s %6d (%d neu, %d offen%s)%n", "Lichtproben", volume.probes(), volume.updated(),
+                        volume.pending(), volume.follows() ? ", folgt der Kamera" : "")
+                + shaderReport()
+                + String.format("%-14s %s", "GPU", gpuReport());
+    }
+
+    private String shaderReport() {
+        ShaderCache cache = shader.cache();
+
+        if (cache == null) {
+            return "";
+        }
+        return String.format("%-14s %6d aus dem Speicher, %d neu uebersetzt%n", "Shader", cache.hits(), cache.misses());
+    }
+
+    private String gpuReport() {
+        if (culler == null || gpuTested == 0) {
+            return gpu.tier();
+        }
+        if (gpuShown < 0) {
+            gpuShown = culler.survivors();
+        }
+        return gpu.tier() + ", Gelaende verdeckt " + (gpuTested - gpuShown) + " von " + gpuTested;
     }
 
     public void detail(float pixels) {
@@ -364,6 +476,11 @@ public class Renderer {
         this.width = width;
         this.height = height;
         frame++;
+        textures.update(frame);
+
+        if (culler != null) {
+            culler.forget();
+        }
 
         post.resize(width, height, smooth ? 0 : PostProcess.MSAA);
         ssao.resize(width, height);
@@ -383,12 +500,14 @@ public class Renderer {
             boneBuffers.keepOnly(scene);
         }
 
-        if (lastEye == null || camera.position.subtract(lastEye).length() > CUT_DISTANCE) {
+        boolean cut = lastEye == null || camera.position.subtract(lastEye).length() > CUT_DISTANCE;
+
+        if (cut) {
             temporal.reset();
         }
         lastEye = new Vertex(camera.position.x, camera.position.y, camera.position.z);
 
-        particles.update(dt);
+        particles.update(dt, scene);
         drawCalls = 0;
         triangles = 0;
 
@@ -412,7 +531,7 @@ public class Renderer {
         resetState();
 
         profiler.begin("Schatten");
-        drawSunShadows(camera.position);
+        drawSunShadows(camera.position, camera.forward());
         done("Schatten");
 
         profiler.begin("Lampenschatten");
@@ -422,12 +541,12 @@ public class Renderer {
         lightBuffers.upload(grid, atlas);
         done("Lampenschatten");
 
+        profiler.begin("Indirektes Licht");
         if (scene.atmosphere) {
-            profiler.begin("Himmelslicht");
             sky.update(scene, camera.position);
-            refreshSky();
-            done("Himmelslicht");
         }
+        updateLight(camera.position);
+        done("Indirektes Licht");
 
         post.begin();
         glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
@@ -439,7 +558,7 @@ public class Renderer {
 
         profiler.begin("Verdeckung");
         ssao.copyDepth(post.sceneFbo());
-        ssao.drawOcclusion(lens);
+        ssao.drawOcclusion(lens, view, scene.sun.negate());
         done("Verdeckung");
 
         if (smooth && !movers.isEmpty()) {
@@ -459,6 +578,7 @@ public class Renderer {
         post.begin();
 
         profiler.begin("Szene");
+        post.surfaces(true);
         glDepthFunc(GL_LEQUAL);
         glDepthMask(false);
         setFrameUniforms(camera.position, lens, view, true, width, height);
@@ -472,11 +592,21 @@ public class Renderer {
         if (grass.blades() > 0) {
             drawGrass(camera.position, lens, view, lensViewProjection);
         }
+        post.surfaces(false);
         done("Szene");
 
         profiler.begin("Himmel");
         sky.draw(scene, Matrix.inverse(lensViewProjection), camera.position, true);
         done("Himmel");
+
+        if (mirrors && scene.reflection > 0.0f) {
+            profiler.begin("Spiegelungen");
+            post.resolveSurfaces();
+            post.grab();
+            reflections.apply(post, ssao.depthTexture(), lens, view);
+            post.begin();
+            done("Spiegelungen");
+        }
 
         if (!scene.waters().isEmpty()) {
             profiler.begin("Wasser");
@@ -485,7 +615,7 @@ public class Renderer {
         }
 
         profiler.begin("Teilchen");
-        particles.draw(view, lens, ssao.depthTexture(), width, height, scene.fog);
+        particles.draw(scene, camera.position, view, lens, ssao.depthTexture(), width, height, lightInputs(width, height), volume);
         done("Teilchen");
 
         profiler.begin("Durchsichtiges");
@@ -501,18 +631,36 @@ public class Renderer {
                     ambientUp(), scene.clock);
         }
 
+        Matrix reproject = (previousViewProjection == null ? viewProjection : previousViewProjection)
+                .multiply(Matrix.inverse(lensViewProjection));
+
         if (smooth) {
-            Matrix reproject = (previousViewProjection == null ? viewProjection : previousViewProjection)
-                    .multiply(Matrix.inverse(lensViewProjection));
             color = temporal.resolve(color, reproject, !movers.isEmpty());
         }
         previousViewProjection = viewProjection;
+
+        if (scene.motionBlur > 0.0f && !cut) {
+            color = blur.apply(color, ssao.depthTexture(), temporal.velocityTexture(), smooth && !movers.isEmpty(),
+                    reproject, lens, width, height, scene.motionBlur);
+        }
 
         if (DepthOfField.wanted(scene)) {
             color = dof.apply(scene, color, ssao.depthTexture(), lens, dt);
         }
 
+        if (scene.autoExposure) {
+            exposure.measure(color, dt, scene.adaptBrighter, scene.adaptDarker);
+        }
+
+        boolean graded = !ColorGrade.neutral(scene.saturation, scene.contrast, scene.warmth, scene.tint, scene.lut);
+        post.camera(exposure.texture(), scene.autoExposure,
+                graded ? grade.update(scene.saturation, scene.contrast, scene.warmth, scene.tint, scene.lut) : 0);
+
         post.finish(scene, color, smooth ? SHARPEN : 0.0f);
+
+        if (ring != null) {
+            ring.endFrame();
+        }
         resetState();
         done("Post");
     }
@@ -588,7 +736,7 @@ public class Renderer {
         return env.probeCount() > 1 ? env.nearest(position) : 0;
     }
 
-    private void refreshSky() {
+    private void updateLight(Vertex eye) {
         boolean turned = skyDirection == null
                 || skyDirection.normalize().dot(scene.sun.normalize()) < (float) Math.cos(Math.toRadians(1.0));
         boolean tinted = skyLight == null || scene.sunColor.subtract(skyLight).length()
@@ -597,19 +745,76 @@ public class Renderer {
         if (turned || tinted) {
             skyDirection = scene.sun;
             skyLight = scene.sunColor;
-            refreshProbes = volume.probes();
-            refreshMirrors = env.probeCount();
+            volume.markAll();
+            java.util.Arrays.fill(mirrorsDirty, true);
         }
 
-        if (refreshProbes > 0) {
-            volume.refresh(this, PROBES_PER_FRAME);
-            refreshProbes -= PROBES_PER_FRAME;
-        } else if (refreshMirrors > 0 && frame % 4 == 0) {
-            env.refresh(this, --refreshMirrors);
+        volume.fallback(fallbackLight());
+        watch.watch(scene.nodes(), scene.lights(), this::changed);
+        volume.follow(eye);
+        volume.update(this, eye, (long) (giBudget * 1_000_000L));
+
+        if (frame % 4 == 0) {
+            for (int i = 0; i < Math.min(env.probeCount(), mirrorsDirty.length); i++) {
+                if (mirrorsDirty[i]) {
+                    mirrorsDirty[i] = false;
+                    env.refresh(this, i);
+                    break;
+                }
+            }
         }
 
         resetState();
         backToScreen();
+    }
+
+    private void changed(Vertex center, float radius) {
+        volume.markAround(center, radius);
+
+        for (int i = 0; i < Math.min(env.probeCount(), mirrorsDirty.length); i++) {
+            if (env.position(i).subtract(center).length() < radius + 20.0f) {
+                mirrorsDirty[i] = true;
+            }
+        }
+    }
+
+    private float[] fallbackLight() {
+        if (scene.atmosphere && scene.skyLight != null) {
+            return scene.skyLight;
+        }
+
+        float[] up = ambientUp();
+        return new float[] { up[0] * 0.5f, up[1] * 0.5f, up[2] * 0.5f, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    }
+
+    public void contactShadows(float meters) {
+        ssao.contact(meters);
+    }
+
+    public void screenReflections(boolean on) {
+        mirrors = on;
+    }
+
+    public void textureBudget(int megabytes) {
+        if (streamer != null) {
+            streamer.budget(megabytes * TextureStreamer.MB);
+        }
+    }
+
+    public boolean texturesCompressed() {
+        return streamer != null && streamer.compressing();
+    }
+
+    public void lightBudget(float milliseconds) {
+        giBudget = Math.max(milliseconds, 0.0f);
+    }
+
+    public int lightProbesUpdated() {
+        return volume.updated();
+    }
+
+    public int lightProbesWaiting() {
+        return volume.pending();
     }
 
     public void temporalAntialiasing(boolean on) {
@@ -640,6 +845,9 @@ public class Renderer {
 
         for (Batches.Batch batch : moving.list()) {
             bindBones(velocityProgram, batch.node);
+            glActiveTexture(GL_TEXTURE0 + PREVIOUS_BONE_UNIT);
+            glBindTexture(GL_TEXTURE_BUFFER, batch.node.skinned()
+                    ? boneBuffers.previous(batch.node.skeleton, frame) : boneBuffers.empty());
             submit(moving, batch);
         }
 
@@ -650,18 +858,20 @@ public class Renderer {
     }
 
     public void shadowLevels(int count) {
-        int wanted = Math.min(Math.max(count, 1), Cascades.MAX);
+        float view = scene != null ? scene.view : FAR_PLANE;
+        int wanted = Cascades.levels(count, view);
+        float reach = Cascades.reach(view, FAR_PLANE);
 
-        if (wanted == cascades.count()) {
+        if (wanted == cascades.count() && Math.abs(reach - cascades.reach()) < 1.0f) {
             return;
         }
 
         cascades.destroy();
-        cascades.create(wanted, FAR_PLANE, SHADOW_RANGE);
+        cascades.create(wanted, reach, SHADOW_RANGE);
         shadowSun = null;
 
         if (scene != null) {
-            scene.cascades = wanted;
+            scene.cascades = Math.min(count, Cascades.MAX - 1);
         }
         GlError.check("Schattenstufen wechseln");
     }
@@ -686,6 +896,19 @@ public class Renderer {
         ground.destroy();
         waters.destroy();
         grass.destroy();
+        reflections.destroy();
+        exposure.destroy();
+        grade.destroy();
+        blur.destroy();
+
+        if (culler != null) {
+            culler.destroy();
+        }
+        if (ring != null) {
+            ring.destroy();
+        }
+        Modern.silence();
+        Modern.labels(false);
 
         particles.destroy();
         profiler.destroy();
@@ -733,6 +956,7 @@ public class Renderer {
             glUseProgram(depth);
             glUniform1i(location(depth, "uColorMap"), COLOR_UNIT);
             glUniform1i(location(depth, "uBones"), BONE_UNIT);
+            glUniform1i(location(depth, "uBonesBefore"), PREVIOUS_BONE_UNIT);
             glUniform1i(location(depth, "uGround"), COLOR_UNIT);
         }
 
@@ -830,7 +1054,7 @@ public class Renderer {
             } else {
                 solid.add(node, level(node, eye, pixelsPerUnit, detail), probeOf(node));
 
-                if (smooth && node.moving(frame)) {
+                if (smooth && (node.moving(frame) || node.skinned() && boneBuffers.changing(node.skeleton))) {
                     movers.add(node);
                 }
             }
@@ -947,17 +1171,24 @@ public class Renderer {
         return occlusion.visible(sphere);
     }
 
-    private void drawSunShadows(Vertex eye) {
-        boolean sunMoved = shadowSun == null || shadowSun.subtract(scene.sun).length() > 0.0001f;
+    private void drawSunShadows(Vertex eye, Vertex forward) {
+        if (Cascades.levels(scene.cascades, scene.view) != cascades.count()
+                || Math.abs(Cascades.reach(scene.view, FAR_PLANE) - cascades.reach()) >= 1.0f) {
+            shadowLevels(scene.cascades);
+        }
+
+        boolean sunMoved = shadowSun == null || shadowSun.normalize().dot(scene.sun.normalize()) < 0.9999985f;
 
         for (int level = 0; level < cascades.count(); level++) {
             if (sunMoved || cascades.due(level, frame)) {
-                cascades.aim(level, scene.sun, eye);
+                cascades.aim(level, scene.sun, eye, forward);
                 drawCascade(level);
             }
         }
 
-        shadowSun = new Vertex(scene.sun.x, scene.sun.y, scene.sun.z);
+        if (sunMoved) {
+            shadowSun = new Vertex(scene.sun.x, scene.sun.y, scene.sun.z);
+        }
     }
 
     private void drawCascade(int level) {
@@ -1087,11 +1318,31 @@ public class Renderer {
         glColorMask(false, false, false, false);
         setMatrix(depthProgram, "uView", view);
         setMatrix(depthProgram, "uProj", projection);
-        drawDepthBatches(depthProgram, solid);
 
-        if (ground.cameraCount() > 0) {
+        gpuTested = 0;
+        gpuShown = -1;
+        boolean early = culler != null && gpuCulling && ground.cameraCount() > 0 && solid.instances() > 0;
+
+        if (early) {
             glEnable(GL_CULL_FACE);
             drawGroundDepth(0, ground.cameraCount(), eye, projection.multiply(view));
+
+            solid.upload();
+            ssao.copyDepth(post.sceneFbo());
+            culler.pyramid(ssao.depthTexture(), width, height);
+            culler.cull(solid, view, projection, NEAR_PLANE, true);
+            gpuTested = culler.tested();
+            post.begin();
+
+            glUseProgram(depthProgram);
+            drawDepthBatches(depthProgram, solid);
+        } else {
+            drawDepthBatches(depthProgram, solid);
+
+            if (ground.cameraCount() > 0) {
+                glEnable(GL_CULL_FACE);
+                drawGroundDepth(0, ground.cameraCount(), eye, projection.multiply(view));
+            }
         }
 
         if (grass.blades() > 0) {
@@ -1134,7 +1385,11 @@ public class Renderer {
     }
 
     private void submit(Batches batches, Batches.Batch batch) {
-        batch.mesh.draw(batch.level, batch.count, batches.buffer(), batch.first);
+        if (culler != null && culler.ready(batches)) {
+            culler.draw(batch, batch.index);
+        } else {
+            batch.mesh.drawAt(batch.level, batch.count, batches.buffer(), batches.offset(batch));
+        }
         drawCalls++;
         triangles += (long) batch.mesh.triangles(batch.level) * batch.count;
     }
@@ -1212,6 +1467,7 @@ public class Renderer {
         setVertex("uVolumeMin", volume.min());
         setVertex("uVolumeStep", volume.step());
         setVertex("uVolumeCount", volume.count());
+        setInt("uLightCount", grid.lightCount());
 
         setFloat("uPrefilterMaxLod", env.maxLod());
         setFloat("uReflection", scene.reflection);
@@ -1235,6 +1491,7 @@ public class Renderer {
         setFloat("uClouds", scene.atmosphere ? scene.clouds : 0.0f);
         setFloat("uTime", scene.clock);
         setVertex("uWind", scene.wind);
+        setFloat("uRain", scene.wetness);
 
         if (!scene.waters().isEmpty()) {
             Water first = scene.waters().get(0);
@@ -1305,6 +1562,7 @@ public class Renderer {
         setVertex("uAbsorption", material.absorption);
         setFloat("uSway", material.wind);
         setFloat("uTranslucency", material.translucency);
+        setFloat("uWetness", material.wetness);
         setInt("uDecals", material.decals && !material.transparent() && !batch.node.skinned()
                 && grid.decalCount() > 0 ? 1 : 0);
         bindBones(program, batch.node);

@@ -15,7 +15,7 @@ float distanceAt(vec2 uv) {
 void main() {
     float centre = distanceAt(vUV);
     float tolerance = 0.03 * centre + 0.02;
-    float sum = 0.0;
+    vec2 sum = vec2(0.0);
     float weight = 0.0;
 
     for (int x = -2; x <= 2; x++) {
@@ -23,10 +23,10 @@ void main() {
             vec2 uv = vUV + vec2(x, y) * uTexel;
             float w = exp(-abs(distanceAt(uv) - centre) / tolerance);
 
-            sum += texture(uSource, uv).r * w;
+            sum += texture(uSource, uv).rg * w;
             weight += w;
         }
     }
 
-    FragColor = vec4(sum / max(weight, 0.0001));
+    FragColor = vec4(sum / max(weight, 0.0001), 0.0, 1.0);
 }

@@ -100,6 +100,10 @@ public class EnvMap {
         }
     }
 
+    public Vertex position(int probe) {
+        return probes[probe];
+    }
+
     public int probeCount() {
         return probeCount;
     }

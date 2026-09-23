@@ -100,6 +100,11 @@ public class LightTest {
         }
 
         LightGrid grid = new LightGrid();
+
+        for (int round = 0; round < 20; round++) {
+            grid.build(lights, camera.position, null, view, projection, NEAR, FAR, null, false);
+        }
+
         long start = System.nanoTime();
 
         for (int round = 0; round < 20; round++) {

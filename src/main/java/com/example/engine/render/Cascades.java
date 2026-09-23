@@ -4,7 +4,9 @@ import com.example.engine.math.Matrix;
 import com.example.engine.math.Vertex;
 
 public class Cascades {
-    public static final int MAX = 3;
+    public static final int MAX = 4;
+    public static final float FAR_SHADOWS = 150.0f;
+    public static final float FARTHEST = 1200.0f;
 
     private static final float NEAR_PLANE = 0.1f;
 
@@ -14,6 +16,16 @@ public class Cascades {
 
     private float[] radii = new float[0];
     private int count;
+    private float reach;
+
+    public static int levels(int wanted, float view) {
+        int near = Math.min(Math.max(wanted, 1), MAX - 1);
+        return view > FAR_SHADOWS ? near + 1 : near;
+    }
+
+    public static float reach(float view, float far) {
+        return Math.min(Math.max(view, far), FARTHEST);
+    }
 
     public static float[] radii(int count, float far, float firstRange) {
         float[] radii = new float[count];
@@ -69,9 +81,14 @@ public class Cascades {
 
     public void create(int count, float far, float firstRange) {
         this.count = Math.min(Math.max(count, 1), MAX);
+        this.reach = far;
         radii = radii(this.count, far, firstRange);
 
         map.create(this.count);
+    }
+
+    public float reach() {
+        return reach;
     }
 
     public int count() {
@@ -95,7 +112,11 @@ public class Cascades {
     }
 
     public boolean due(int level, long frame) {
-        return level == 0 || frame % (2L * level) == level;
+        if (level == 0) {
+            return true;
+        }
+        long every = level >= 3 ? 8L : 2L * level;
+        return frame % every == level % every;
     }
 
     public Vertex centre(int level) {
@@ -111,7 +132,16 @@ public class Cascades {
     }
 
     public void aim(int level, Vertex sun, Vertex eye) {
-        centres[level] = snap(eye, sun, span(level));
+        aim(level, sun, eye, null);
+    }
+
+    public void aim(int level, Vertex sun, Vertex eye, Vertex forward) {
+        Vertex centre = eye;
+
+        if (forward != null) {
+            centre = eye.add(forward.normalize().mul(radii[level] * 0.45f));
+        }
+        centres[level] = snap(centre, sun, span(level));
         matrices[level] = lightMatrix(sun, radii[level], centres[level]);
     }
 

@@ -1,0 +1,46 @@
+#version 430
+layout(local_size_x = 8, local_size_y = 8) in;
+
+uniform sampler2D uSource;
+layout(r32f, binding = 0) writeonly uniform image2D uTarget;
+
+uniform int   uFirst;
+uniform int   uLevel;
+uniform ivec2 uSourceSize;
+uniform ivec2 uTargetSize;
+
+float fetch(ivec2 p) {
+    return texelFetch(uSource, clamp(p, ivec2(0), uSourceSize - 1), uLevel).r;
+}
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+
+    if (p.x >= uTargetSize.x || p.y >= uTargetSize.y) {
+        return;
+    }
+
+    float depth;
+
+    if (uFirst == 1) {
+        depth = fetch(p);
+    } else {
+        ivec2 s = p * 2;
+        depth = max(max(fetch(s), fetch(s + ivec2(1, 0))), max(fetch(s + ivec2(0, 1)), fetch(s + ivec2(1, 1))));
+
+        bool wide = (uSourceSize.x & 1) == 1 && p.x == uTargetSize.x - 1;
+        bool tall = (uSourceSize.y & 1) == 1 && p.y == uTargetSize.y - 1;
+
+        if (wide) {
+            depth = max(depth, max(fetch(s + ivec2(2, 0)), fetch(s + ivec2(2, 1))));
+        }
+        if (tall) {
+            depth = max(depth, max(fetch(s + ivec2(0, 2)), fetch(s + ivec2(1, 2))));
+        }
+        if (wide && tall) {
+            depth = max(depth, fetch(s + ivec2(2, 2)));
+        }
+    }
+
+    imageStore(uTarget, p, vec4(depth));
+}

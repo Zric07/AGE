@@ -3,7 +3,7 @@ package com.example.engine.render;
 import static org.lwjgl.opengl.GL33.*;
 
 public class Profiler {
-    private static final int MAX_SECTIONS = 12;
+    private static final int MAX_SECTIONS = 16;
 
     private final String[] names = new String[MAX_SECTIONS];
     private final int[] queries = new int[MAX_SECTIONS];
@@ -26,6 +26,8 @@ public class Profiler {
     }
 
     public void begin(String name) {
+        Modern.group(name);
+
         if (!enabled) {
             return;
         }
@@ -41,6 +43,8 @@ public class Profiler {
     }
 
     public void end() {
+        Modern.ungroup();
+
         if (active < 0) {
             return;
         }

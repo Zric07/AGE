@@ -40,6 +40,16 @@ public class Scene {
     public float sunStrength = 3.2f;
     public float moonStrength = 0.15f;
     public float clouds = 0.35f;
+    public float wetness;
+    public boolean autoExposure;
+    public float adaptBrighter = 3.0f;
+    public float adaptDarker = 1.0f;
+    public float saturation = 1.0f;
+    public float contrast = 1.0f;
+    public float warmth;
+    public float tint;
+    public String lut;
+    public float motionBlur;
     public Vertex wind = new Vertex(3.0f, 0.0f, 1.0f);
     public float clock;
 
@@ -223,6 +233,16 @@ public class Scene {
         sunStrength = from.sunStrength;
         moonStrength = from.moonStrength;
         clouds = from.clouds;
+        wetness = from.wetness;
+        autoExposure = from.autoExposure;
+        adaptBrighter = from.adaptBrighter;
+        adaptDarker = from.adaptDarker;
+        saturation = from.saturation;
+        contrast = from.contrast;
+        warmth = from.warmth;
+        tint = from.tint;
+        lut = from.lut;
+        motionBlur = from.motionBlur;
         wind = from.wind;
         sunDirection = from.sunDirection;
         moonDirection = from.moonDirection;

@@ -8,11 +8,11 @@ wind      3.0 0.0 1.2
 fog       0.0015
 view      1200
 exposure  1.0
+autoexposure
 cascades  3
 
 player    85.0 0.0 160.0
 probe     85.0 14.0 160.0
-probebox  65.0 4.0 140.0   105.0 30.0 180.0
 
 material wiese  1 1 1   0.0 0.9
 texture gelaende/wiese

@@ -4,6 +4,7 @@ import java.nio.ByteBuffer;
 import java.util.Random;
 
 import com.example.engine.math.Matrix;
+import com.example.engine.math.Vertex;
 
 import static org.lwjgl.opengl.GL33.*;
 
@@ -31,6 +32,7 @@ public class Ssao {
     private int halfHeight;
 
     private final float[] kernel = new float[KERNEL_SIZE * 3];
+    private float contact = 0.3f;
     private final FullScreen quad = new FullScreen();
 
     public void init(Shader shader) {
@@ -38,6 +40,10 @@ public class Ssao {
         blurProgram = shader.load("post", "ssaoBlur");
 
         buildKernel();
+    }
+
+    public void contact(float meters) {
+        contact = Math.max(meters, 0.0f);
     }
 
     public int texture() {
@@ -68,10 +74,10 @@ public class Ssao {
         glReadBuffer(GL_NONE);
         GlError.requireComplete("Tiefenpuffer");
 
-        ssaoTexture = texture(GL_R8, halfWidth, halfHeight, GL_RED, GL_UNSIGNED_BYTE, GL_LINEAR);
+        ssaoTexture = texture(GL_RG8, halfWidth, halfHeight, GL_RG, GL_UNSIGNED_BYTE, GL_LINEAR);
         ssaoFbo = FullScreen.target(ssaoTexture, "Verdeckungspuffer");
 
-        blurTexture = texture(GL_R8, halfWidth, halfHeight, GL_RED, GL_UNSIGNED_BYTE, GL_LINEAR);
+        blurTexture = texture(GL_RG8, halfWidth, halfHeight, GL_RG, GL_UNSIGNED_BYTE, GL_LINEAR);
         blurFbo = FullScreen.target(blurTexture, "Glaettungspuffer");
 
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -86,6 +92,10 @@ public class Ssao {
     }
 
     public void drawOcclusion(Matrix projection) {
+        drawOcclusion(projection, null, null);
+    }
+
+    public void drawOcclusion(Matrix projection, Matrix view, Vertex towardLight) {
         glBindFramebuffer(GL_FRAMEBUFFER, ssaoFbo);
         glViewport(0, 0, halfWidth, halfHeight);
         glDisable(GL_DEPTH_TEST);
@@ -102,6 +112,19 @@ public class Ssao {
         glUniform1f(glGetUniformLocation(ssaoProgram, "uRadius"), RADIUS);
         glUniform1f(glGetUniformLocation(ssaoProgram, "uBias"), BIAS);
         glUniform1f(glGetUniformLocation(ssaoProgram, "uStrength"), STRENGTH);
+        glUniform2f(glGetUniformLocation(ssaoProgram, "uDepthParams"), projection.m[10], projection.m[14]);
+
+        if (view != null && towardLight != null && contact > 0.0f) {
+            float[] m = view.m;
+            float x = m[0] * towardLight.x + m[4] * towardLight.y + m[8] * towardLight.z;
+            float y = m[1] * towardLight.x + m[5] * towardLight.y + m[9] * towardLight.z;
+            float z = m[2] * towardLight.x + m[6] * towardLight.y + m[10] * towardLight.z;
+            float length = (float) Math.sqrt(x * x + y * y + z * z);
+            glUniform3f(glGetUniformLocation(ssaoProgram, "uLightView"), x / length, y / length, z / length);
+            glUniform1f(glGetUniformLocation(ssaoProgram, "uContact"), contact);
+        } else {
+            glUniform1f(glGetUniformLocation(ssaoProgram, "uContact"), 0.0f);
+        }
 
         quad.draw();
 

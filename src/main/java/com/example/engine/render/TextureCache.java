@@ -1,0 +1,133 @@
+package com.example.engine.render;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+
+public final class TextureCache {
+    private static final int MAGIC = 0x41475431;
+    private static final int VERSION = 1;
+
+    private final Path folder;
+
+    public TextureCache(Path folder) {
+        this.folder = folder;
+    }
+
+    public static TextureCache standard() {
+        String wanted = System.getProperty("agej.texturen");
+        Path path = wanted != null ? Paths.get(wanted) : Paths.get(System.getProperty("user.home"), ".agej", "texturen");
+        return new TextureCache(path);
+    }
+
+    public Path folder() {
+        return folder;
+    }
+
+    public static String fingerprint(String key, TextureData.Kind kind, boolean compress, String... resources) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-1");
+            digest.update((VERSION + "|" + kind + "|" + compress + "|" + key).getBytes(StandardCharsets.UTF_8));
+
+            for (String resource : resources) {
+                if (resource == null) {
+                    continue;
+                }
+                digest.update(resource.getBytes(StandardCharsets.UTF_8));
+
+                try (InputStream in = TextureCache.class.getResourceAsStream(resource)) {
+                    if (in != null) {
+                        byte[] buffer = new byte[65536];
+                        int read;
+
+                        while ((read = in.read(buffer)) > 0) {
+                            digest.update(buffer, 0, read);
+                        }
+                    }
+                } catch (IOException ignored) {
+                    digest.update((byte) 0);
+                }
+            }
+
+            StringBuilder hex = new StringBuilder();
+
+            for (byte b : digest.digest()) {
+                hex.append(String.format("%02x", b));
+            }
+            return hex.toString();
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    public TextureData load(String fingerprint) {
+        Path file = folder.resolve(fingerprint + ".tex");
+
+        if (!Files.isRegularFile(file)) {
+            return null;
+        }
+
+        try (DataInputStream in = new DataInputStream(new BufferedInputStream(Files.newInputStream(file), 1 << 16))) {
+            if (in.readInt() != MAGIC) {
+                return null;
+            }
+
+            int format = in.readInt();
+            boolean srgb = in.readBoolean();
+            int width = in.readInt();
+            int height = in.readInt();
+            int count = in.readInt();
+
+            if (count <= 0 || count > 20 || width <= 0 || height <= 0) {
+                return null;
+            }
+
+            byte[][] levels = new byte[count][];
+
+            for (int i = 0; i < count; i++) {
+                levels[i] = new byte[in.readInt()];
+                in.readFully(levels[i]);
+            }
+            return new TextureData(format, srgb, width, height, levels);
+        } catch (IOException | RuntimeException broken) {
+            return null;
+        }
+    }
+
+    public boolean save(String fingerprint, TextureData data) {
+        try {
+            Files.createDirectories(folder);
+            Path temporary = Files.createTempFile(folder, fingerprint, ".part");
+
+            try (DataOutputStream out = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(temporary), 1 << 16))) {
+                out.writeInt(MAGIC);
+                out.writeInt(data.format);
+                out.writeBoolean(data.srgb);
+                out.writeInt(data.width);
+                out.writeInt(data.height);
+                out.writeInt(data.levels.length);
+
+                for (byte[] level : data.levels) {
+                    out.writeInt(level.length);
+                    out.write(level);
+                }
+            }
+
+            Files.move(temporary, folder.resolve(fingerprint + ".tex"), StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE);
+            return true;
+        } catch (IOException | RuntimeException failure) {
+            return false;
+        }
+    }
+}

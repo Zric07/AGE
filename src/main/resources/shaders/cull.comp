@@ -1,0 +1,101 @@
+#version 430
+layout(local_size_x = 64) in;
+
+const uint FLOATS = 28u;
+
+layout(std430, binding = 0) readonly buffer Source { float source[]; };
+layout(std430, binding = 1) writeonly buffer Target { float target[]; };
+layout(std430, binding = 2) readonly buffer Owners { uint owner[]; };
+layout(std430, binding = 3) readonly buffer Spheres { vec4 sphere[]; };
+layout(std430, binding = 4) buffer Commands { uint command[]; };
+layout(std430, binding = 5) readonly buffer Firsts { uint first[]; };
+
+uniform sampler2D uHiZ;
+uniform mat4  uView;
+uniform mat4  uViewProj;
+uniform vec2  uDepthParams;
+uniform ivec2 uSize;
+uniform int   uLevels;
+uniform uint  uCount;
+uniform float uNear;
+uniform int   uTest;
+
+float farthest(ivec2 p, int level) {
+    ivec2 size = max(uSize >> level, ivec2(1));
+    return texelFetch(uHiZ, clamp(p, ivec2(0), size - 1), level).r;
+}
+
+bool hidden(vec3 center, float radius) {
+    vec4 view = uView * vec4(center, 1.0);
+
+    if (-view.z - radius < uNear) {
+        return false;
+    }
+
+    vec2 low = vec2(1.0e9);
+    vec2 high = vec2(-1.0e9);
+
+    for (int k = 0; k < 8; k++) {
+        vec3 corner = center + radius * vec3((k & 1) == 0 ? -1.0 : 1.0, (k & 2) == 0 ? -1.0 : 1.0,
+                                             (k & 4) == 0 ? -1.0 : 1.0);
+        vec4 clip = uViewProj * vec4(corner, 1.0);
+
+        if (clip.w <= 0.0) {
+            return false;
+        }
+
+        vec2 ndc = clip.xy / clip.w;
+        low = min(low, ndc);
+        high = max(high, ndc);
+    }
+
+    low = clamp(low * 0.5 + 0.5, 0.0, 1.0) * vec2(uSize);
+    high = clamp(high * 0.5 + 0.5, 0.0, 1.0) * vec2(uSize);
+
+    if (high.x <= low.x || high.y <= low.y) {
+        return false;
+    }
+
+    float span = max(high.x - low.x, high.y - low.y);
+    int level = clamp(int(ceil(log2(max(span, 1.0)))), 0, uLevels - 1);
+    ivec2 a = ivec2(low) >> level;
+    ivec2 b = ivec2(high) >> level;
+
+    float wall = max(max(farthest(a, level), farthest(ivec2(b.x, a.y), level)),
+                     max(farthest(ivec2(a.x, b.y), level), farthest(b, level)));
+
+    float z = view.z + radius;
+    float depth = (uDepthParams.x * z + uDepthParams.y) / -z * 0.5 + 0.5;
+    return depth > wall;
+}
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+
+    if (i >= uCount) {
+        return;
+    }
+
+    uint batch = owner[i];
+    uint base = i * FLOATS;
+    vec4 bounds = sphere[batch];
+
+    mat4 model = mat4(source[base + 0u], source[base + 1u], source[base + 2u], source[base + 3u],
+                      source[base + 4u], source[base + 5u], source[base + 6u], source[base + 7u],
+                      source[base + 8u], source[base + 9u], source[base + 10u], source[base + 11u],
+                      source[base + 12u], source[base + 13u], source[base + 14u], source[base + 15u]);
+
+    vec3 center = (model * vec4(bounds.xyz, 1.0)).xyz;
+    float scale = max(length(model[0].xyz), max(length(model[1].xyz), length(model[2].xyz)));
+
+    if (uTest == 1 && hidden(center, bounds.w * scale)) {
+        return;
+    }
+
+    uint slot = atomicAdd(command[batch * 5u + 1u], 1u);
+    uint to = (first[batch] + slot) * FLOATS;
+
+    for (uint k = 0u; k < FLOATS; k++) {
+        target[to + k] = source[base + k];
+    }
+}

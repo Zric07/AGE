@@ -2,6 +2,7 @@
 uniform sampler2D uStaging;
 uniform ivec3 uCount;
 uniform int   uLayer;
+uniform vec3  uFallback[4];
 
 out vec4 FragColor;
 
@@ -41,5 +42,5 @@ void main() {
         }
     }
 
-    FragColor = vec4(count > 0.0 ? sum / count : probe(at, block).rgb, 1.0);
+    FragColor = vec4(count > 0.0 ? sum / count : uFallback[block], 1.0);
 }

@@ -8,11 +8,11 @@ in vec3 vTint;
 uniform sampler2DArrayShadow uShadowMap;
 uniform sampler2DArray uShadowDepth;
 uniform int   uCascadeCount;
-uniform mat4  uCascadeMatrix[3];
-uniform vec3  uCascadeCentre[3];
-uniform float uCascadeEnd[3];
-uniform float uCascadeTexel[3];
-uniform float uCascadeDepth[3];
+uniform mat4  uCascadeMatrix[4];
+uniform vec3  uCascadeCentre[4];
+uniform float uCascadeEnd[4];
+uniform float uCascadeTexel[4];
+uniform float uCascadeDepth[4];
 
 uniform vec3  uAlbedo;
 uniform float uMetallic;
@@ -68,6 +68,10 @@ uniform vec3  uVolumeMin;
 uniform vec3  uVolumeStep;
 uniform vec3  uVolumeCount;
 uniform int   uCapture;
+uniform int   uLightCount;
+uniform float uFeedback;
+uniform float uWetness;
+uniform float uRain;
 uniform samplerCube uPrefilter;
 uniform sampler2D   uBrdfLut;
 uniform float uPrefilterMaxLod;
@@ -104,7 +108,10 @@ uniform float uWaterLevel;
 uniform vec4  uWaterArea;
 uniform float uTime;
 
-out vec4 FragColor;
+layout(location = 0) out vec4 FragColor;
+layout(location = 1) out vec4 Mirror;
+layout(location = 2) out vec4 Gloss;
+layout(location = 3) out vec2 Facing;
 
 const float PI = 3.14159265359;
 const float LIGHT_SIZE = 0.015;
@@ -173,8 +180,13 @@ struct Surface {
     vec3 glow;
 };
 
+vec3 normalTexel(vec4 texel) {
+    vec2 xy = texel.xy * 2.0 - 1.0;
+    return vec3(xy, sqrt(max(1.0 - dot(xy, xy), 0.0)));
+}
+
 vec3 unpackNormal(vec4 texel) {
-    vec3 n = texel.xyz * 2.0 - 1.0;
+    vec3 n = normalTexel(texel);
     n.xy *= uNormalStrength;
     return n;
 }
@@ -200,15 +212,15 @@ float valueNoise(vec2 p) {
 }
 
 vec3 layerNormal(int layer, vec3 uvX, vec3 uvY, vec3 uvZ, vec3 w, vec3 N) {
-    vec3 nY = texture(uLayerNormal, uvY).xyz * 2.0 - 1.0;
+    vec3 nY = normalTexel(texture(uLayerNormal, uvY));
     nY = vec3(nY.xy + N.xz, abs(nY.z) * N.y);
 
     if (w.y > 0.97) {
         return normalize(nY.xzy);
     }
 
-    vec3 nX = texture(uLayerNormal, uvX).xyz * 2.0 - 1.0;
-    vec3 nZ = texture(uLayerNormal, uvZ).xyz * 2.0 - 1.0;
+    vec3 nX = normalTexel(texture(uLayerNormal, uvX));
+    vec3 nZ = normalTexel(texture(uLayerNormal, uvZ));
     nX = vec3(nX.xy + N.zy, abs(nX.z) * N.x);
     nZ = vec3(nZ.xy + N.xy, abs(nZ.z) * N.z);
     return normalize(nX.zyx * w.x + nY.xzy * w.y + nZ.xyz * w.z);
@@ -402,7 +414,7 @@ float sunShadow(vec3 N, vec3 L, float ndotl) {
 
     float turn = noise() * 6.2831853;
 
-    for (int level = 0; level < 3; level++) {
+    for (int level = 0; level < 4; level++) {
         if (level >= uCascadeCount) {
             break;
         }
@@ -537,7 +549,7 @@ void applyDecals(inout vec3 albedo, inout vec3 N, inout float metallic, inout fl
         }
 
         if (info.y >= 0.0) {
-            vec3 n = textureGrad(uDecalNormals, vec3(uv, info.y), gx, gy).xyz * 2.0 - 1.0;
+            vec3 n = normalTexel(textureGrad(uDecalNormals, vec3(uv, info.y), gx, gy));
             vec3 bent = normalize(normalize(r0.xyz) * n.x - normalize(r2.xyz) * n.y + N * n.z);
             N = normalize(mix(N, bent, amount));
         }
@@ -545,11 +557,11 @@ void applyDecals(inout vec3 albedo, inout vec3 N, inout float metallic, inout fl
 }
 
 vec3 localLights(vec3 N, vec3 geometric, vec3 V, vec3 diffuse, vec3 F0, float roughness, vec3 scatter) {
-    uvec2 range = cluster();
+    uvec2 range = uCapture == 1 ? uvec2(0u, uint(min(uLightCount, 32))) : cluster();
     vec3 sum = vec3(0.0);
 
     for (uint i = 0u; i < range.y; i++) {
-        int index = int(texelFetch(uClusters, int(range.x + i)).r) * 4;
+        int index = (uCapture == 1 ? int(i) : int(texelFetch(uClusters, int(range.x + i)).r)) * 4;
         vec4 a = texelFetch(uLights, index);
         vec4 b = texelFetch(uLights, index + 1);
         vec4 c = texelFetch(uLights, index + 2);
@@ -670,6 +682,12 @@ vec3 volumeIrradiance(vec3 N, vec3 position) {
     return mix(local, skyIrradiance(N), away);
 }
 
+vec2 encodeNormal(vec3 n) {
+    n /= abs(n.x) + abs(n.y) + abs(n.z);
+    vec2 folded = (1.0 - abs(n.zx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.z >= 0.0 ? 1.0 : -1.0);
+    return n.y >= 0.0 ? n.xz : folded;
+}
+
 vec3 multiScatter(vec3 F0, vec2 ab) {
     float energy = ab.x + ab.y;
     return vec3(1.0) + F0 * (1.0 - energy) / max(energy, 0.001);
@@ -711,8 +729,16 @@ void main() {
     float mapOcclusion = surface.orm.r;
     float surfaceRoughness = uRoughness * surface.orm.g;
 
-    if (uDecals == 1) {
+    if (uDecals == 1 && uCapture == 0) {
         applyDecals(albedo, N, metallic, surfaceRoughness, geometric);
+    }
+
+    float wet = clamp(uWetness + uRain * smoothstep(0.3, 0.9, geometric.y), 0.0, 1.0) * (1.0 - metallic);
+
+    if (wet > 0.0) {
+        albedo *= mix(1.0, 0.45, wet);
+        surfaceRoughness = mix(surfaceRoughness, 0.06, wet);
+        N = normalize(mix(N, geometric, wet * 0.7));
     }
 
     vec3 V = normalize(uViewPos - vWorldPos);
@@ -745,7 +771,8 @@ void main() {
 
     float widened = clamp(roughness + uSunAngularRadius * 0.5, 0.0, 1.0);
     float normalisation = (roughness / widened) * (roughness / widened);
-    float sun = sunShadow(geometric, L, dot(geometric, L)) * cloudShadow(L);
+    float contact = uUseSSAO == 1 && uCapture == 0 ? texture(uSSAO, gl_FragCoord.xy / uScreenSize).g : 1.0;
+    float sun = sunShadow(geometric, L, dot(geometric, L)) * cloudShadow(L) * contact;
 
     vec3 direct = shade(N, V, Lsun, diffuse, F0, roughness, scatter * normalisation) * uLightColor * sun;
     float submerged = underwater();
@@ -771,8 +798,10 @@ void main() {
     vec3 reflection = textureLod(uPrefilter, probeDirection(R), roughness * (2.0 - roughness) * uPrefilterMaxLod).rgb
                     * uReflection * horizon * horizon;
 
-    vec3 ambient = (vec3(1.0) - Fa) * diffuse * volumeIrradiance(N, vWorldPos) * occlusion
-                 + reflection * (F0 * ab.x + ab.y) * scatter * specOcclusion;
+    float bounce = uCapture == 1 ? uFeedback : 1.0;
+    vec3 glossWeight = (F0 * ab.x + ab.y) * scatter * specOcclusion;
+    vec3 ambient = (vec3(1.0) - Fa) * diffuse * volumeIrradiance(N, vWorldPos) * occlusion * bounce
+                 + reflection * glossWeight;
 
     vec3 color = ambient + direct + uEmissive * surface.glow;
 
@@ -803,8 +832,11 @@ void main() {
         alpha = 1.0;
     }
 
+    float keep = 1.0;
+
     if (uFog > 0.0) {
         float fog = exp(-length(uViewPos - vWorldPos) * uFog);
+        keep = fog;
         float toward = dot(normalize(vWorldPos - uViewPos), L);
         float glow = 0.12 / pow(1.36 - 1.2 * toward, 1.5);
         color = mix(pow(uFogColor, vec3(2.2)) + uFogSun * glow, color, fog);
@@ -819,4 +851,9 @@ void main() {
     }
 
     FragColor = vec4(color, alpha);
+
+    float mirror = uRefract == 1 || uClearcoat > 0.99 ? 0.0 : keep * alpha;
+    Mirror = vec4(reflection * glossWeight * mirror, roughness);
+    Gloss = vec4(glossWeight * uReflection * horizon * horizon * mirror, 1.0);
+    Facing = encodeNormal(N);
 }

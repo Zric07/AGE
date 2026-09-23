@@ -21,9 +21,9 @@ uniform float uPrefilterMaxLod;
 
 uniform vec3  uLightDir;
 uniform vec3  uLightColor;
-uniform mat4  uCascadeMatrix[3];
-uniform float uCascadeEnd[3];
-uniform vec3  uCascadeCentre[3];
+uniform mat4  uCascadeMatrix[4];
+uniform float uCascadeEnd[4];
+uniform vec3  uCascadeCentre[4];
 uniform int   uCascadeCount;
 
 uniform vec4  uArea;
@@ -45,7 +45,7 @@ float linearDepth(float raw) {
 }
 
 float sunShadow() {
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 4; i++) {
         if (i >= uCascadeCount) {
             break;
         }

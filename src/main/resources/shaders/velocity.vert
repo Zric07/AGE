@@ -13,6 +13,7 @@ uniform mat4 uCurrent;
 uniform mat4 uPrevious;
 uniform int  uSkinned;
 uniform samplerBuffer uBones;
+uniform samplerBuffer uBonesBefore;
 
 out vec4 vNow;
 out vec4 vBefore;
@@ -25,13 +26,23 @@ mat4 bone(float index) {
                 texelFetch(uBones, base + 2), texelFetch(uBones, base + 3));
 }
 
+mat4 boneBefore(float index) {
+    int base = int(index) * 4;
+    return mat4(texelFetch(uBonesBefore, base), texelFetch(uBonesBefore, base + 1),
+                texelFetch(uBonesBefore, base + 2), texelFetch(uBonesBefore, base + 3));
+}
+
 void main() {
     vec3 localPos = aPos;
+    vec3 localBefore = aPos;
 
     if (uSkinned == 1) {
         mat4 skin = bone(aJoints.x) * aWeights.x + bone(aJoints.y) * aWeights.y
                   + bone(aJoints.z) * aWeights.z + bone(aJoints.w) * aWeights.w;
+        mat4 skinBefore = boneBefore(aJoints.x) * aWeights.x + boneBefore(aJoints.y) * aWeights.y
+                        + boneBefore(aJoints.z) * aWeights.z + boneBefore(aJoints.w) * aWeights.w;
         localPos = (skin * vec4(aPos, 1.0)).xyz;
+        localBefore = (skinBefore * vec4(aPos, 1.0)).xyz;
     }
 
     vec4 world = aModel * vec4(localPos, 1.0);
@@ -39,5 +50,5 @@ void main() {
 
     gl_Position = uProj * uView * world;
     vNow = uCurrent * world;
-    vBefore = uPrevious * (before * vec4(localPos, 1.0));
+    vBefore = uPrevious * (before * vec4(localBefore, 1.0));
 }

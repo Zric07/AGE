@@ -1,6 +1,6 @@
 # AGEJ
 
-3D-Engine in Java (LWJGL, OpenGL 3.3). Die Engine liegt in
+3D-Engine in Java (LWJGL, OpenGL 3.3 bis 4.6). Die Engine liegt in
 `com.example.engine`, die Spiele in `com.example.game`:
 *Ueberlebe die Nacht*, *Kristalle sammeln* und *Arena*.
 Welches Spiel startet, steht in `com.example.game.Main`.

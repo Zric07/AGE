@@ -24,6 +24,7 @@ public final class Batches {
         public int probe;
         public int first;
         public int count;
+        public int index;
     }
 
     private final List<Batch> batches = new ArrayList<>();
@@ -38,6 +39,9 @@ public final class Batches {
 
     private FloatBuffer staging;
     private int buffer;
+    private int drawBuffer;
+    private long offset;
+    private StreamRing ring;
     private boolean uploaded;
     private long motion = -1;
 
@@ -97,6 +101,7 @@ public final class Batches {
                 current.probe = probes[i];
                 current.first = instances;
                 current.count = 0;
+                current.index = batches.size();
                 batches.add(current);
             }
 
@@ -118,8 +123,20 @@ public final class Batches {
         return data;
     }
 
+    void stream(StreamRing ring) {
+        this.ring = ring;
+    }
+
     int buffer() {
-        return buffer;
+        return drawBuffer;
+    }
+
+    long offset(Batch batch) {
+        return offset + (long) batch.first * Mesh.INSTANCE_FLOATS * Float.BYTES;
+    }
+
+    long offset() {
+        return offset;
     }
 
     void upload() {
@@ -127,6 +144,14 @@ public final class Batches {
             return;
         }
         uploaded = true;
+
+        if (ring != null) {
+            offset = ring.write(data, Math.max(instances, 1) * Mesh.INSTANCE_FLOATS);
+            drawBuffer = ring.buffer();
+            return;
+        }
+
+        offset = 0L;
 
         if (buffer == 0) {
             buffer = glGenBuffers();
@@ -143,6 +168,7 @@ public final class Batches {
 
         glBindBuffer(GL_ARRAY_BUFFER, buffer);
         glBufferData(GL_ARRAY_BUFFER, staging, GL_STREAM_DRAW);
+        drawBuffer = buffer;
     }
 
     void destroy() {
