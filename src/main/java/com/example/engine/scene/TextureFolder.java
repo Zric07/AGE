@@ -1,53 +1,17 @@
 package com.example.engine.scene;
 
-import java.io.IOException;
-import java.net.URI;
-import java.net.URL;
-import java.nio.file.FileSystem;
-import java.nio.file.FileSystemAlreadyExistsException;
-import java.nio.file.FileSystems;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.stream.Stream;
+
+import com.example.engine.assets.Resources;
 
 public final class TextureFolder {
     private TextureFolder() {
     }
 
     public static List<String> list(String folder) {
-        List<String> names = new ArrayList<>();
-        URL url = TextureFolder.class.getResource(folder);
-
-        if (url == null) {
-            return names;
-        }
-
-        try {
-            URI uri = url.toURI();
-
-            if (uri.getScheme().equals("jar")) {
-                FileSystem jar;
-
-                try {
-                    jar = FileSystems.newFileSystem(uri, Map.of());
-                } catch (FileSystemAlreadyExistsException open) {
-                    jar = FileSystems.getFileSystem(uri);
-                }
-                collect(jar.getPath(folder), names);
-            } else {
-                collect(Paths.get(uri), names);
-            }
-        } catch (Exception failure) {
-            System.err.println("Texturordner nicht lesbar: " + folder + " (" + failure.getMessage() + ")");
-        }
-
-        names.sort(String::compareTo);
-        return names;
+        return Resources.list(folder);
     }
 
     public static void apply(Material material, String folder, List<String> names) {
@@ -110,11 +74,5 @@ public final class TextureFolder {
             case "preview", "idmask", "specular", "gloss" -> "";
             default -> null;
         };
-    }
-
-    private static void collect(Path directory, List<String> names) throws IOException {
-        try (Stream<Path> files = Files.list(directory)) {
-            files.filter(Files::isRegularFile).forEach(file -> names.add(file.getFileName().toString()));
-        }
     }
 }

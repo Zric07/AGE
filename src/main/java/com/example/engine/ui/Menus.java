@@ -88,6 +88,14 @@ public class Menus {
         return current;
     }
 
+    public boolean canGoBack() {
+        return !history.isEmpty();
+    }
+
+    public boolean has(String page) {
+        return pages.containsKey(page);
+    }
+
     public boolean isOpen() {
         return current != null;
     }

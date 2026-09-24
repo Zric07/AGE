@@ -4,6 +4,8 @@ import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 
+import com.example.engine.assets.Resources;
+
 public final class Music {
     static final int RING = 1 << 16;
     private static final int CHUNK = 4096;
@@ -160,7 +162,7 @@ public final class Music {
     }
 
     private void open(Stream s) throws IOException {
-        InputStream raw = Music.class.getResourceAsStream(resource);
+        InputStream raw = Resources.open(resource);
 
         if (raw == null) {
             throw new IOException("nicht gefunden");

@@ -10,6 +10,7 @@ import com.example.engine.scene.Scene;
 import static org.lwjgl.opengl.GL33.*;
 
 public final class IrradianceVolume {
+    private static final String[] NAME_FALLBACK = Shader.names("uFallback[", 32);
     public static final int MAX_X = 12;
     public static final int MAX_Y = 4;
     public static final int MAX_Z = 12;
@@ -377,7 +378,7 @@ public final class IrradianceVolume {
         glUniform3i(glGetUniformLocation(assembleProgram, "uCount"), nx, ny, nz);
 
         for (int b = 0; b < 4; b++) {
-            glUniform3f(glGetUniformLocation(assembleProgram, "uFallback[" + b + "]"), fallback[b * 3],
+            glUniform3f(glGetUniformLocation(assembleProgram, NAME_FALLBACK[b]), fallback[b * 3],
                     fallback[b * 3 + 1], fallback[b * 3 + 2]);
         }
 

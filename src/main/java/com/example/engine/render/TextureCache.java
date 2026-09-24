@@ -14,6 +14,9 @@ import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 
+import com.example.engine.assets.Baked;
+import com.example.engine.assets.Resources;
+
 public final class TextureCache {
     private static final int MAGIC = 0x41475431;
     private static final int VERSION = 1;
@@ -26,8 +29,8 @@ public final class TextureCache {
 
     public static TextureCache standard() {
         String wanted = System.getProperty("agej.texturen");
-        Path path = wanted != null ? Paths.get(wanted) : Paths.get(System.getProperty("user.home"), ".agej", "texturen");
-        return new TextureCache(path);
+        Path base = Baked.cache();
+        return new TextureCache(wanted != null ? Paths.get(wanted) : base == null ? null : base.resolve("texturen"));
     }
 
     public Path folder() {
@@ -45,7 +48,7 @@ public final class TextureCache {
                 }
                 digest.update(resource.getBytes(StandardCharsets.UTF_8));
 
-                try (InputStream in = TextureCache.class.getResourceAsStream(resource)) {
+                try (InputStream in = Resources.open(resource)) {
                     if (in != null) {
                         byte[] buffer = new byte[65536];
                         int read;
@@ -71,40 +74,53 @@ public final class TextureCache {
     }
 
     public TextureData load(String fingerprint) {
-        Path file = folder.resolve(fingerprint + ".tex");
+        Path file = folder == null ? null : folder.resolve(fingerprint + ".tex");
+        boolean local = file != null && Files.isRegularFile(file);
 
-        if (!Files.isRegularFile(file)) {
-            return null;
-        }
+        try (InputStream in = local ? Files.newInputStream(file)
+                : Resources.open(Resources.BAKED + "texturen/" + fingerprint + ".tex")) {
+            TextureData data = in == null ? null : read(in);
 
-        try (DataInputStream in = new DataInputStream(new BufferedInputStream(Files.newInputStream(file), 1 << 16))) {
-            if (in.readInt() != MAGIC) {
-                return null;
+            if (data != null) {
+                Baked.used(!local);
             }
-
-            int format = in.readInt();
-            boolean srgb = in.readBoolean();
-            int width = in.readInt();
-            int height = in.readInt();
-            int count = in.readInt();
-
-            if (count <= 0 || count > 20 || width <= 0 || height <= 0) {
-                return null;
-            }
-
-            byte[][] levels = new byte[count][];
-
-            for (int i = 0; i < count; i++) {
-                levels[i] = new byte[in.readInt()];
-                in.readFully(levels[i]);
-            }
-            return new TextureData(format, srgb, width, height, levels);
+            return data;
         } catch (IOException | RuntimeException broken) {
             return null;
         }
     }
 
+    private static TextureData read(InputStream stream) throws IOException {
+        DataInputStream in = new DataInputStream(new BufferedInputStream(stream, 1 << 16));
+
+        if (in.readInt() != MAGIC) {
+            return null;
+        }
+
+        int format = in.readInt();
+        boolean srgb = in.readBoolean();
+        int width = in.readInt();
+        int height = in.readInt();
+        int count = in.readInt();
+
+        if (count <= 0 || count > 20 || width <= 0 || height <= 0) {
+            return null;
+        }
+
+        byte[][] levels = new byte[count][];
+
+        for (int i = 0; i < count; i++) {
+            levels[i] = new byte[in.readInt()];
+            in.readFully(levels[i]);
+        }
+        return new TextureData(format, srgb, width, height, levels);
+    }
+
     public boolean save(String fingerprint, TextureData data) {
+        if (folder == null) {
+            return false;
+        }
+
         try {
             Files.createDirectories(folder);
             Path temporary = Files.createTempFile(folder, fingerprint, ".part");
@@ -125,6 +141,7 @@ public final class TextureCache {
 
             Files.move(temporary, folder.resolve(fingerprint + ".tex"), StandardCopyOption.REPLACE_EXISTING,
                     StandardCopyOption.ATOMIC_MOVE);
+            Baked.made();
             return true;
         } catch (IOException | RuntimeException failure) {
             return false;

@@ -16,10 +16,24 @@ public final class SceneWatch {
         void around(Vertex center, float radius);
     }
 
-    private final Map<Node, float[]> nodes = new IdentityHashMap<>();
-    private final Map<Light, float[]> lights = new IdentityHashMap<>();
-    private final Map<Node, Boolean> seen = new IdentityHashMap<>();
-    private final Map<Light, Boolean> lit = new IdentityHashMap<>();
+    private static final class Seen {
+        float x;
+        float y;
+        float z;
+        float radius;
+        int version;
+        long stamp;
+    }
+
+    private static final class Lit {
+        final float[] state = new float[13];
+        long stamp;
+    }
+
+    private final Map<Node, Seen> nodes = new IdentityHashMap<>();
+    private final Map<Light, Lit> lights = new IdentityHashMap<>();
+    private final float[] now = new float[13];
+    private long stamp;
     private boolean started;
 
     public void reset() {
@@ -30,84 +44,101 @@ public final class SceneWatch {
 
     public int watch(List<Node> all, List<Light> lamps, Mark mark) {
         int changes = 0;
-        seen.clear();
-        lit.clear();
+        int tracked = 0;
+        stamp++;
 
-        for (Node node : all) {
+        for (int i = 0; i < all.size(); i++) {
+            Node node = all.get(i);
+
             if (node.mesh == null || node.skinned() || node.material != null && node.material.transparent()) {
                 continue;
             }
 
-            seen.put(node, Boolean.TRUE);
-            float[] before = nodes.get(node);
+            Seen before = nodes.get(node);
             int version = node.changes();
+            tracked++;
 
-            if (before != null && (int) before[4] == version) {
+            if (before != null && before.version == version) {
+                before.stamp = stamp;
                 continue;
             }
 
             Vertex center = node.center();
             float radius = node.boundingRadius();
-            float[] now = { center.x, center.y, center.z, radius, version };
 
             if (radius >= SMALLEST && started) {
                 if (before != null) {
-                    mark.around(new Vertex(before[0], before[1], before[2]), before[3]);
+                    mark.around(new Vertex(before.x, before.y, before.z), before.radius);
                 }
                 mark.around(center, radius);
                 changes++;
             }
-            nodes.put(node, now);
+
+            if (before == null) {
+                before = new Seen();
+                nodes.put(node, before);
+            }
+            before.x = center.x;
+            before.y = center.y;
+            before.z = center.z;
+            before.radius = radius;
+            before.version = version;
+            before.stamp = stamp;
         }
 
-        Iterator<Map.Entry<Node, float[]>> gone = nodes.entrySet().iterator();
+        if (nodes.size() > tracked) {
+            Iterator<Seen> gone = nodes.values().iterator();
 
-        while (gone.hasNext()) {
-            Map.Entry<Node, float[]> entry = gone.next();
+            while (gone.hasNext()) {
+                Seen old = gone.next();
 
-            if (!seen.containsKey(entry.getKey())) {
-                float[] old = entry.getValue();
-
-                if (old[3] >= SMALLEST) {
-                    mark.around(new Vertex(old[0], old[1], old[2]), old[3]);
-                    changes++;
+                if (old.stamp != stamp) {
+                    if (old.radius >= SMALLEST) {
+                        mark.around(new Vertex(old.x, old.y, old.z), old.radius);
+                        changes++;
+                    }
+                    gone.remove();
                 }
-                gone.remove();
             }
         }
 
-        for (Light light : lamps) {
-            lit.put(light, Boolean.TRUE);
-            float[] now = state(light);
-            float[] before = lights.get(light);
+        for (int i = 0; i < lamps.size(); i++) {
+            Light light = lamps.get(i);
+            state(light, now);
+            Lit before = lights.get(light);
 
-            if (before == null || differs(before, now)) {
+            if (before == null || differs(before.state, now)) {
                 if (started) {
-                    if (before != null && before[7] > 0.0f) {
-                        mark.around(new Vertex(before[0], before[1], before[2]), before[6]);
+                    if (before != null && before.state[7] > 0.0f) {
+                        mark.around(new Vertex(before.state[0], before.state[1], before.state[2]), before.state[6]);
                     }
                     if (now[7] > 0.0f) {
                         mark.around(light.position, light.range);
                     }
                     changes++;
                 }
-                lights.put(light, now);
+                if (before == null) {
+                    before = new Lit();
+                    lights.put(light, before);
+                }
+                System.arraycopy(now, 0, before.state, 0, now.length);
             }
+            before.stamp = stamp;
         }
 
-        Iterator<Map.Entry<Light, float[]>> dark = lights.entrySet().iterator();
+        if (lights.size() > lamps.size()) {
+            Iterator<Lit> dark = lights.values().iterator();
 
-        while (dark.hasNext()) {
-            Map.Entry<Light, float[]> entry = dark.next();
+            while (dark.hasNext()) {
+                Lit old = dark.next();
 
-            if (!lit.containsKey(entry.getKey())) {
-                float[] old = entry.getValue();
-
-                if (old[7] > 0.0f) {
-                    mark.around(new Vertex(old[0], old[1], old[2]), old[6]);
-                    changes++;
+                if (old.stamp != stamp) {
+                    if (old.state[7] > 0.0f) {
+                        mark.around(new Vertex(old.state[0], old.state[1], old.state[2]), old.state[6]);
+                        changes++;
+                    }
+                    dark.remove();
                 }
-                dark.remove();
             }
         }
 
@@ -115,12 +146,21 @@ public final class SceneWatch {
         return changes;
     }
 
-    private static float[] state(Light light) {
+    private static void state(Light light, float[] into) {
         float on = light.enabled && light.intensity > 0.0f && light.range > 0.0f ? 1.0f : 0.0f;
-        return new float[] { light.position.x, light.position.y, light.position.z,
-                light.color.x * light.intensity, light.color.y * light.intensity, light.color.z * light.intensity,
-                light.range, on, light.direction.x, light.direction.y, light.direction.z, light.angle,
-                light.spot() ? 1.0f : 0.0f };
+        into[0] = light.position.x;
+        into[1] = light.position.y;
+        into[2] = light.position.z;
+        into[3] = light.color.x * light.intensity;
+        into[4] = light.color.y * light.intensity;
+        into[5] = light.color.z * light.intensity;
+        into[6] = light.range;
+        into[7] = on;
+        into[8] = light.direction.x;
+        into[9] = light.direction.y;
+        into[10] = light.direction.z;
+        into[11] = light.angle;
+        into[12] = light.spot() ? 1.0f : 0.0f;
     }
 
     private static boolean differs(float[] a, float[] b) {

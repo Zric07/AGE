@@ -146,6 +146,16 @@ public class Ssao {
         glViewport(0, 0, width, height);
     }
 
+    public void blank() {
+        glBindFramebuffer(GL_FRAMEBUFFER, blurFbo);
+        glViewport(0, 0, halfWidth, halfHeight);
+        glClearColor(1.0f, 1.0f, 1.0f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glViewport(0, 0, width, height);
+    }
+
     public void destroy() {
         destroyTargets();
         quad.destroy();

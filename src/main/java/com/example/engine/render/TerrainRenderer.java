@@ -18,6 +18,8 @@ import static org.lwjgl.opengl.EXTTextureFilterAnisotropic.*;
 import static org.lwjgl.opengl.GL33.*;
 
 final class TerrainRenderer {
+    private static final String[] NAME_LAYER_TINT = Shader.names("uLayerTint[", 32);
+    private static final String[] NAME_MORPH = Shader.names("uMorph[", 32);
     static final int MOST_NODES = 4096;
     private static final int LAYER_SIZE = 1024;
 
@@ -183,7 +185,7 @@ final class TerrainRenderer {
             boolean last = level >= terrain.levels() - 1;
             float start = last ? 1e9f : terrain.morphStart(level);
             float end = last ? 2e9f : terrain.range(level);
-            glUniform2f(glGetUniformLocation(program, "uMorph[" + level + "]"), start, end);
+            glUniform2f(glGetUniformLocation(program, NAME_MORPH[level]), start, end);
         }
 
         if (program == litProgram) {
@@ -195,7 +197,7 @@ final class TerrainRenderer {
                 Material material = layers.get(i).material;
                 sizes[i] = layers.get(i).scale;
                 rough[i] = material.roughness;
-                glUniform3f(glGetUniformLocation(program, "uLayerTint[" + i + "]"),
+                glUniform3f(glGetUniformLocation(program, NAME_LAYER_TINT[i]),
                         linear(material.albedo.x), linear(material.albedo.y), linear(material.albedo.z));
             }
 
@@ -285,12 +287,30 @@ final class TerrainRenderer {
         glBindTexture(GL_TEXTURE_2D, 0);
     }
 
-    private void uploadLayers(List<Terrain.Layer> layers) {
+    static final class Layers {
+        final Bitmap[] color;
+        final Bitmap[] normal;
+        final Bitmap[] surface;
+        final String[][] sources;
+        final int count;
+        int size = 64;
+
+        Layers(int count) {
+            this.count = count;
+            color = new Bitmap[count];
+            normal = new Bitmap[count];
+            surface = new Bitmap[count];
+            sources = new String[count * 3][];
+        }
+    }
+
+    static Layers gather(List<Terrain.Layer> layers) {
         int count = Math.max(layers.size(), 1);
-        Bitmap[] color = new Bitmap[count];
-        Bitmap[] normal = new Bitmap[count];
-        Bitmap[] surface = new Bitmap[count];
-        String[][] sources = new String[count * 3][];
+        Layers all = new Layers(count);
+        Bitmap[] color = all.color;
+        Bitmap[] normal = all.normal;
+        Bitmap[] surface = all.surface;
+        String[][] sources = all.sources;
         int size = 64;
 
         for (int i = 0; i < layers.size(); i++) {
@@ -320,17 +340,32 @@ final class TerrainRenderer {
         }
 
         size = Integer.highestOneBit(Math.min(size, LAYER_SIZE));
+        all.size = size;
+        return all;
+    }
+
+    static void bake(List<Terrain.Layer> layers, TextureCache cache) {
+        Layers all = gather(layers);
+        compressed(all.color, all.size, TextureData.Kind.COLOR, all.sources, 0, cache);
+        compressed(all.normal, all.size, TextureData.Kind.NORMAL, all.sources, all.count, cache);
+        compressed(all.surface, all.size, TextureData.Kind.DATA, all.sources, all.count * 2, cache);
+    }
+
+    private void uploadLayers(List<Terrain.Layer> layers) {
+        Layers all = gather(layers);
+        int size = all.size;
+        int count = all.count;
 
         destroyLayers();
         if (compress && !layers.isEmpty()) {
-            colors = packed(color, size, TextureData.Kind.COLOR, sources, 0);
-            normals = packed(normal, size, TextureData.Kind.NORMAL, sources, count);
-            surfaces = packed(surface, size, TextureData.Kind.DATA, sources, count * 2);
+            colors = packed(compressed(all.color, size, TextureData.Kind.COLOR, all.sources, 0, cache));
+            normals = packed(compressed(all.normal, size, TextureData.Kind.NORMAL, all.sources, count, cache));
+            surfaces = packed(compressed(all.surface, size, TextureData.Kind.DATA, all.sources, count * 2, cache));
             return;
         }
-        colors = array(color, size, GL_SRGB8_ALPHA8);
-        normals = array(normal, size, GL_RGBA8);
-        surfaces = array(surface, size, GL_RGBA8);
+        colors = array(all.color, size, GL_SRGB8_ALPHA8);
+        normals = array(all.normal, size, GL_RGBA8);
+        surfaces = array(all.surface, size, GL_RGBA8);
     }
 
     static Bitmap withHeight(Bitmap orm, Bitmap height, Bitmap color) {
@@ -370,7 +405,8 @@ final class TerrainRenderer {
         }
     }
 
-    private int packed(Bitmap[] images, int size, TextureData.Kind kind, String[][] sources, int from) {
+    static TextureData[] compressed(Bitmap[] images, int size, TextureData.Kind kind, String[][] sources, int from,
+            TextureCache cache) {
         TextureData[] layers = new TextureData[images.length];
         Bitmap[] scaled = new Bitmap[images.length];
         int format = kind == TextureData.Kind.NORMAL ? BlockCompress.BC5 : BlockCompress.BC1;
@@ -395,7 +431,11 @@ final class TerrainRenderer {
                 }
             }
         }
+        return layers;
+    }
 
+    private int packed(TextureData[] layers) {
+        int format = layers[0].format;
         int texture = glGenTextures();
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D_ARRAY, texture);

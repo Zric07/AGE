@@ -23,6 +23,10 @@ Drei Spiele liegen schon bei:
 mvn compile exec:java     starten (com.example.game.Main)
 mvn test                  alle Pruefungen (com.example.Tests)
 mvn package               lauffaehiges Jar in target/
+mvn package -Pbacken      dazu Texturen und Detailstufen vorab backen
+mvn verify -Pinstaller    Spiel mit eigener Java-Laufzeit (Kapitel 29)
+mvn compile exec:java -Dexec.mainClass=com.example.game.EditorMain -Dexec.args=dorf
+                          Welteneditor (Kapitel 29)
 ```
 
 ---
@@ -38,16 +42,18 @@ AGEJ/
       engine/               die Engine - hier aendert ein Spiel nichts
       game/                 die Spiele
           Main.java         waehlt, welches Spiel startet
+          EditorMain.java   startet den Welteneditor
           night/            Ueberlebe die Nacht
           collector/        Kristalle sammeln
           arena/            Arena
-  src/main/resources/       shaders/, worlds/, models/, sounds/, music/
+  src/main/resources/       shaders/, worlds/, models/, sounds/, music/, lang/
   src/test/java/            Pruefungen
 ```
 
 ```
-engine                 Game (Grundklasse fuer Spiele), Key (Tastennamen)
-engine.math            Vertex, Matrix
+engine                 Game (Grundklasse fuer Spiele), Key (Tastennamen),
+                       GraphicsSettings (Grafikstufen, Anzeige), Options (Optionsseite)
+engine.math            Vertex, Matrix, Rotation (Quaternion)
 engine.mesh            Mesh (Formen, OBJ laden), Rig (gewichtete Gliedmasse)
 engine.scene           Scene, Node, Material, Light, ParticleKind
 engine.render          Renderer, Camera, Cascades, ShadowMap, PointShadow,
@@ -57,20 +63,42 @@ engine.render          Renderer, Camera, Cascades, ShadowMap, PointShadow,
                        ProbeSchedule, SceneWatch, Reflections, AutoExposure,
                        ColorGrade, MotionBlur, Textures, TextureStreamer,
                        TextureData, TextureCache, BlockCompress, Ktx2
-engine.model           Model (glTF laden), Actor (Figur in der Szene, Animationen)
+engine.physics         PhysicsWorld, RigidBody, Shape, Part, TriangleMesh, Bodies,
+                       Joint, Joints, Ragdoll, Vehicle, Character, PhysicsHit,
+                       Controller (Kapitel 26)
+engine.model           Model (glTF laden), Actor (Figur in der Szene, Animationen),
+                       Animator, Motion, Pose (Mischen, Zustaende, Ebenen),
+                       Face, LipSync (Gesicht), Retarget, Bones (Uebertragen),
+                       Ground (Fuss-IK)
 engine.anim            Bone, Skeleton, BoneTrack, Clip (Skelett von Hand)
+engine.nav             NavMesh, NavConfig, NavInput, NavAgent (Navigationsnetz, Kapitel 27)
+engine.ai              Tree, Brain, Blackboard, Task, Status, Sequence, Selector,
+                       Priority, Parallel, Shuffle, Invert, Succeed, Repeat,
+                       Cooldown, Limit, Guard, Condition, Action, Wait
+                       (Verhaltensbaeume, Kapitel 27)
 engine.world           World, WorldFile, WorldLoader, Player, Body, Physics,
-                       Collider, Ray, Hit, Mob, PathFinder, Item, Inventory,
+                       Collider, Ray, Hit, Mob, MobTasks, PathFinder, Item, Inventory,
                        Health, Emitter, Animation, GameState, SaveGame,
                        Settings
 engine.database        Database, Table, Row
-engine.ui              Window, Input, Gui, Menus, Theme, Frame, Widget, Label,
+engine.ui              Window, Input, Gamepad, Controls, Language, Gui, Menus,
+                       Theme, Frame, Panel, Spacer, Tabs, Widget, Label,
                        Button, TextField, Checkbox, Radio, RadioGroup,
                        Slider, Dropdown, Bar, Text, FontAtlas
 engine.audio           Audio, Voice, Bus, Sound, SoundEvent, Music, Wav,
                        SoundSpot, ReverbZone
 engine.net             Multiplayer, GameServer, Member, Room, Peer, LanGame,
-                       Lan, Client, Connection, Text
+                       Lan, Client, Connection, Text (Lobby, Raeume, Nachrichten)
+engine.netcode         NetServer, NetClient, NetPlayer, Command, EntityState,
+                       Snapshot, Walker, Simulation, Solids, History, Hitboxes,
+                       Shot, AntiCheat, Link, UdpTransport, SimulatedNetwork,
+                       BitWriter, BitReader (Actionspiele, Kapitel 28)
+engine.editor          Editor, WorldDocument, Lens (Welteneditor, Kapitel 29)
+engine.assets          Resources (Dateizugriff), Baked (Zwischenspeicher),
+                       AssetBaker (Backen, Kapitel 29)
+engine.tools           FrameStats, StatsView (Leistungsanzeige), CrashReport,
+                       Log, HotReload (Kapitel 29)
+engine.jobs            Jobs (Helfer auf mehreren Kernen, Kapitel 29)
 ```
 
 **Die Richtung ist fest:** `game` darf alles aus `engine` benutzen,
@@ -80,8 +108,10 @@ Erst wenn es mehrere Spiele brauchen koennten und es nichts
 Spielbestimmtes mehr enthaelt, wandert es in die Engine.
 
 **Pruefungen.** `Tests` startet alle Gruppen nacheinander:
-`PhysicsTest`, `UiTest`, `WorldTest`, `GameTest`, `AnimTest`,
-`RenderTest`, `NetTest`, `DatabaseTest`, `AudioTest`, `NightTest`.
+`PhysicsTest`, `DynamicsTest`, `UiTest`, `WorldTest`, `GameTest`,
+`AnimTest`, `MotionTest`, `NavTest`, `AiTest`, `SystemsTest`, `NetcodeTest`,
+`ToolsTest`, `RenderTest`, `NetTest`, `DatabaseTest`, `AudioTest`, `NightTest` und
+die Grafikgruppen.
 Gemeinsame Hilfen (`check`, `near`, `sleep`) stehen in `Check`.
 
 ---
@@ -184,6 +214,11 @@ Felder, die man einfach benutzt:
 | `gui` | Oberflaeche von Hand (Rahmen, Knoepfe, Text) |
 | `audio` | Geraeusche |
 | `input` | Tastatur und Maus |
+| `gamepad` | das erste angeschlossene Gamepad |
+| `controls` | Aktionen wie `"springen"` mit Tasten- und Gamepad-Belegung (Kapitel 27) |
+| `settings` | alles, was in `agej.cfg` gespeichert wird (Kapitel 22) |
+| `graphics` | Grafikstufe, Aufloesung, Vollbild, VSync (Kapitel 27) |
+| `options` | die fertige Optionsseite (Kapitel 27) |
 | `window` | das Fenster |
 
 Hilfen:
@@ -194,9 +229,12 @@ Hilfen:
 | `bake()` | Licht und Schatten neu backen (nach Aenderungen an der Welt) |
 | `key(Key.W)` | Taste gerade gedrueckt? |
 | `pressed(Key.E)` | Taste in diesem Bild **neu** gedrueckt? (einmal je Druck) |
-| `clicked()` | linke Maustaste neu gedrueckt (nur bei gefangenem Mauszeiger) |
-| `walk(player)` | W A S D, Umschalt rennen, Strg ducken, Leertaste springen |
-| `lookAround(player)` | Maus dreht die Kamera, Kamera sitzt am Kopf des Spielers |
+| `pressed("benutzen")` | Aktion neu ausgeloest - Taste **oder** Gamepad, wie belegt |
+| `down("rennen")` | Aktion gehalten |
+| `clicked()` | Aktion `angriff` neu ausgeloest (Maus links oder RT, nur bei gefangenem Mauszeiger) |
+| `walk(player)` | laufen, rennen, ducken, springen - Tastatur oder linker Stick (stufenlos) |
+| `lookAround(player)` | Maus oder rechter Stick dreht die Kamera, Kamera sitzt am Kopf des Spielers |
+| `openOptions()` | oeffnet die Optionsseite (Grafik, Anzeige, Steuerung, Ton, Sprache) |
 | `simulate(dt)` | Physik, Gegner, Gegenstaende und Teilchen einen Schritt weiter |
 | `quit()` | Spiel beenden |
 
@@ -295,7 +333,22 @@ player.jumpHeight = 1.2f;
 ```
 
 In `fixedUpdate`: `walk(player)` und `simulate(dt)`,
-in `update`: `lookAround(player)`.
+in `update`: `lookAround(player)`. Die Figur steigt Stufen bis 35 cm
+hinauf, laeuft Rampen bis 50 Grad, faehrt auf bewegten Plattformen mit
+und schiebt leichte Kisten (Kapitel 26).
+
+### Dinge, die fallen, rollen und kippen
+
+```java
+Node kiste = scene.add(Mesh.cube(), holz).position(0, 3, 0);
+world.add(Bodies.box(kiste, 20));              // 20 kg, folgt jetzt der Physik
+
+RigidBody kugel = world.add(new RigidBody(Shape.sphere(0.3f), 5).at(2, 4, 0));
+kugel.show(scene.add(Mesh.sphere(16, 24), metall).scale(0.3f));
+kugel.push(new Vertex(0, 0, -30));             // anschubsen
+```
+
+Tueren, Ketten, Stoffpuppen und Autos: Kapitel 26.
 
 ### Gegenstaende zum Aufheben
 
@@ -342,9 +395,9 @@ Alles ueber Modelle, Animationen und Knochen steht in Kapitel 13.
 ### Gegner
 
 ```java
-world.bakePath(20.0f, 0.5f, 0.5f);         // einmal: Wegenetz fuer Gegner
+world.bakeNav(20.0f);                      // einmal: Navigationsnetz fuer Gegner
 
-Mob gegner = new Mob(8, 0, 8).name("Wache");
+Mob gegner = new Mob(8, 0, 8).name("Wache").brain(MobTasks.hunter());
 gegner.speed = 2.5f;
 gegner.show(scene.add(Mesh.capsule(1.4f, 0.35f, 12, 6), Material.matt(0.8f, 0.1f, 0.1f)));
 gegner.patrol(new Vertex(8, 0, 8), new Vertex(-8, 0, 8));
@@ -353,7 +406,9 @@ gegner.onAttack((mob, schaden) -> player.health.damage(schaden));
 world.spawn(gegner);
 ```
 
-`think` erledigt Streife, Sehen, Verfolgen und Angreifen. Wer anderes
+`think` erledigt Streife, Sehen, Verfolgen, Suchen und Angreifen - mit
+Gehirn nach dem Verhaltensbaum, ohne Gehirn nach dem alten einfachen
+Ablauf. Eigene Baeume und das Netz: Kapitel 27. Wer ganz anderes
 Verhalten will, schreibt in `behaviour` etwas eigenes, z. B.
 `mob.walkTowards(ziel, dt)`. Treffen: `gegner.hurt(5)`, entfernen:
 `world.remove(gegner)`. Alle Gegner: `world.mobs()`.
@@ -393,13 +448,14 @@ Spalte (460 Pixel) hat. Man stapelt nur noch hinein:
 Frame start = menus.page("start");
 start.stack(new Label("MEIN SPIEL").centred(true).size(2.2f));
 start.stack(new Button("Spielen").onPress(menus::close));
-start.stack(new Button("Einstellungen").onPress(() -> menus.show("optionen")));
+start.stack(new Button("Optionen").onPress(this::openOptions));
 start.stack(new Button("Beenden").onPress(this::quit));
-
-Frame optionen = menus.page("optionen");
-optionen.stack(new Slider("Sichtfeld", 40, 110).onChange(v -> camera.fieldOfView = v));
-optionen.stack(new Button("Zurueck").onPress(menus::back));
 ```
+
+Die Optionsseite (`openOptions()`) bringt die Engine fertig mit: Grafik,
+Anzeige, Steuerung, Ton und Sprache (Kapitel 27). Eigene Seiten baut man
+genauso wie `start`. Texte kommen besser aus der Sprachdatei:
+`new Button("").key("mein.spielen")` (Kapitel 27).
 
 **Navigieren.** Mehr als diese Aufrufe braucht es nicht:
 
@@ -440,7 +496,7 @@ pause.stack(new Button("Hauptmenue").onPress(() -> menus.show("start")));
 ```
 
 ```java
-if (pressed(Key.ESCAPE)) {
+if (pressed("pause")) {                  // Esc oder Start auf dem Gamepad
     if (!menus.isOpen()) {
         menus.show("pause");
     } else if (menus.current().equals("pause")) {
@@ -496,8 +552,14 @@ derselbe Rahmen darf an mehreren Seiten haengen.
 Klasse im Spielordner, so wie `game/night/Screens.java`: der
 Konstruktor legt alle Seiten und Einblendungen an, die Spielklasse
 ruft nur noch `menus.show(...)`. `game/arena/Arena.java` zeigt alles
-zusammen in einer Klasse: Hauptmenue, Steuerung mit Zurueck, Pause,
-Verloren-Seite und Lebensanzeige.
+zusammen in einer Klasse: Hauptmenue, Optionen, Pause, Verloren-Seite
+und Lebensanzeige.
+
+**Mit Tastatur und Gamepad bedienen.** Jede Seite laesst sich ohne Maus
+bedienen: Pfeile, Steuerkreuz oder linker Stick waehlen, Eingabe oder A
+bestaetigt, Esc oder B geht zurueck, links/rechts stellt Regler und
+Listen, Bild hoch/runter oder LB/RB wechseln Reiter. Das Spiel muss
+dafuer nichts tun.
 
 Welche Bausteine in einen Rahmen passen (Schieberegler,
 Auswahllisten, Textfelder, Haken) steht in Kapitel 11.
@@ -561,6 +623,11 @@ eigene Server. LAN mit `host` und `search`, online mit `join` auf
 einen Server, Raeume mit `enter`. In `update` einmal `net.update(dt)`
 aufrufen, in `stop` `net.leave()`.
 
+Fuer schnelle Actionspiele (Schiessen, Rennen, Kaempfen) gibt es
+`engine.netcode`: der Server entscheidet, der Client sagt voraus,
+fremde Spieler gleiten, Treffer werden in der Zeit zurueckgerechnet.
+Kapitel 28, Vorbild: Arena online.
+
 ---
 
 ## 4. Verschiedene Spielarten
@@ -578,6 +645,7 @@ Teile, die man braucht; der Rest bleibt weg.
 | Mehrspieler im LAN | `Multiplayer.host` + `search`, Raumleiter entscheidet | `game.night` |
 | Online mit Raeumen | eigener `GameServer` mit `rooms(true)`, Spieler mit `join` + `enter` | `game.night.NightServer` |
 | Online, eine Welt fuer alle | `GameServer` mit `rooms(false)`, Regeln im Server (`onMessage`) | Kapitel 19 |
+| Online-Action (Schiessen, Koop, Wettkampf) | `NetServer` + `NetClient`, `Walker`, `hitscan` | `game.arena` (Online eroeffnen / beitreten), Kapitel 28 |
 
 **Parkour in kurz:**
 
@@ -789,6 +857,7 @@ shadows   0..4                       wie viele Lampen Schatten werfen (die naech
 volumetric <wert>                    Lichtstrahlen im Nebel, 0 = aus (braucht fog)
 view      <meter>                    Sichtweite, Standard 100 (grosse Welten: 300 bis 1000)
 dof       <staerke 0..1> [fokus]     Tiefenunschaerfe; ohne Fokus stellt sie selbst scharf
+navmesh   <halbe breite> [zelle] [radius hoehe [stufe]]   Navigationsnetz nach dem Laden backen
 reflection <wert>                    Staerke der Spiegelung
 exposure  <wert>                     Belichtung
 bloom     <wert>                     Staerke des Ueberstrahlens
@@ -828,6 +897,15 @@ zone      <name> <x y z> <hx hy hz>
 decal     <bild> <x y z> <breite tiefe laenge> [drehung x y z] [deckkraft] [rauheit]   Aufkleber
                                      Boden: Drehung 0 0 0; Wand nach +z: 90 0 0, nach +x: 90 90 0
 decalnormal <bild>                   Normalenbild fuer den letzten decal
+body      <box|sphere|capsule|mesh> [masse] [reibung] [sprung]   das letzte object wird beweglich
+                                     (masse 0 = fest); mesh = genaue feste Form aus Dreiecken
+collider  mesh                       das letzte object als feste Form aus seinen Dreiecken
+joint     hinge <a> <b|welt> <x y z> <achse x y z> [min max]   Scharnier (Tuer), Grad
+joint     ball  <a> <b|welt> <x y z>          Kugelgelenk (Kette)
+joint     fixed <a> <b> <x y z>               fest verbunden
+joint     rope  <a> <b|welt> <x y z>          Seil vom Punkt bis zur Mitte von a
+ragdoll   <x y z> [groesse]          Stoffpuppe aus 11 Teilen (Farbe: letztes material)
+vehicle   <x y z> [richtung]         Auto mit vier gefederten Raedern (Farbe: letztes material)
 light     <x y z> <r g b> <reichweite> [schattenlos]      Laterne: etwa 25 13 5.5
 spot      <x y z> <richtung x y z> <r g b> <reichweite> <winkel> [schattenlos]
 particles <x y z> <richtung x y z> <streuung> <r g b> <groesse> [dauer] [rate] [art]
@@ -910,10 +988,11 @@ Ein unbekanntes Schluesselwort bricht mit "Weltdatei Zeile n: ..." ab.
 Der Name hinter `object` macht den Knoten auffindbar:
 `scene.find("kiste")`.
 
-Es liegen sechs Welten bei. `dorf`, `villa` und `wald` sind die Karten
-des Spiels; `default` und `nacht` sind Beispielwelten, die die
-Pruefungen laden; `landschaft` zeigt Gelaende, Wald, See, Tageszeit und
-nachladende Regionen.
+Es liegen sechs Welten bei. `dorf`, `landschaft` und `wald` sind die
+Karten des Spiels; `default` und `nacht` sind Beispielwelten, die die
+Pruefungen laden; `landschaft` zeigt dazu Gelaende, Wald, See, Tageszeit
+und nachladende Regionen; `villa` liegt weiter bei, steht aber nicht in
+der Kartenwahl.
 
 ---
 
@@ -1000,7 +1079,7 @@ mvn compile exec:java -Dexec.mainClass=com.example.game.night.NightServer -Dexec
 Ohne Angaben: Port 7777 mit Raeumen. `einraum` stellt alle Spieler in
 denselben Raum.
 
-**Karten.** `Altes Dorf` (`dorf`), `Verlassene Villa` (`villa`),
+**Karten.** `Altes Dorf` (`dorf`), `Landschaft` (`landschaft`),
 `Schwarzer Wald` (`wald`) - je vier Startpunkte, eigene Materialien,
 Punktlichter und Teilchen. Gestartet wird mit `dorf`.
 
@@ -1032,90 +1111,162 @@ der mit der Naehe schneller und lauter wird.
 
 ## 10. Tasten und Bedienung
 
-Die Tastenabfrage steht in `NightGame` (`keys` und `drive`), nicht im
-Renderer.
+Alle Spiele fragen **Aktionen** ab, keine festen Tasten. Die Belegung
+laesst sich in den Optionen unter "Steuerung" aendern und wird in
+`agej.cfg` gespeichert (Kapitel 27).
 
-| Taste        | Wirkung                             |
-|--------------|-------------------------------------|
-| Maus         | umsehen                             |
-| W A S D      | gehen                               |
-| Umschalt     | rennen                              |
-| Strg         | ducken                              |
-| Leertaste    | springen                            |
-| Leertaste    | als Zuschauer: naechste Kamera      |
-| Esc          | Pause (nur waehrend der Jagd)       |
-| F            | Taschenlampe an/aus (waehrend der Jagd) |
-| F3           | Zeiten je Durchgang auf die Konsole |
+| Aktion | Tastatur / Maus | Gamepad | Wirkung |
+|--------|-----------------|---------|---------|
+| `vor` `zurueck` `links` `rechts` | W S A D | linker Stick | gehen (Stick stufenlos) |
+| `blick_...` | Maus | rechter Stick | umsehen |
+| `rennen` | Umschalt | linker Stick druecken | rennen |
+| `ducken` | Strg | B | ducken |
+| `springen` | Leertaste | A | springen; als Zuschauer: naechste Kamera |
+| `benutzen` | E | X | aufheben, benutzen |
+| `angriff` | Maus links | RT | schiessen, schlagen |
+| `zielen` | Maus rechts | LT | zielen |
+| `licht` | F | Y | Taschenlampe an/aus |
+| `pause` | Esc | Start | Pause |
+| `menue_...` | Pfeile, Eingabe, Esc | Steuerkreuz, A, B | Menues bedienen |
+| `reiter_...` | Bild hoch / runter | LB / RB | Reiter wechseln |
+| `leistung` | F3 | - | Leistungsanzeige ein/aus (Kapitel 29) |
 
 ---
 
 ## 11. Eigene Oberflaeche
 
+Oberflaeche besteht aus **Rahmen** (`Frame`) und darin **Bausteinen**.
+Seit Schritt 8 ordnet ein richtiges Layout die Bausteine an: man sagt
+nur noch *wie* (untereinander, nebeneinander, Raster), die Groessen
+rechnet die Engine aus der Schrift aus.
+
 ```java
 Frame panel = gui.add(new Frame("Einstellungen"));
 panel.at(24, 24);
-panel.size(280, 420);
+panel.size(420, 480);
 panel.scrollable = true;
 
 panel.stack(new Label("bereit"));
 panel.stack(new Slider("Sichtfeld", 40, 110).step(1)
         .onChange(v -> camera.fieldOfView = v));
 panel.stack(new Dropdown("Schattenstufen").add("eine").add("zwei").add("drei")
-        .onChange((index, text) -> renderer.shadowLevels(index + 1)));
+        .onChange((index, text) -> renderer.shadowCascades(index + 1)));
 panel.stack(new Button("Beenden").onPress(this::quit));
 ```
 
-Es gibt `Label`, `Button`, `TextField`, `Checkbox`, `Radio` mit
-`RadioGroup`, `Slider`, `Dropdown` und `Bar` (Balken, z. B. fuer Leben).
-Rahmen lassen sich ziehen (`draggable`) und rollen (`scrollable`).
-`fitHeight()` passt die Hoehe an den gestapelten Inhalt an.
+Es gibt `Label` (auch mehrzeilig mit `\n`), `Button`, `TextField`,
+`Checkbox`, `Radio` mit `RadioGroup`, `Slider`, `Dropdown`, `Bar`
+(Balken) und `Tabs` (Reiter). `stack` legt untereinander; der Rahmen
+enthaelt dafuer ein `Panel` (`frame.body`).
 
-**Ausrichtung am Fenster.** Einmal je Bild `gui.screen(breite, hoehe)`
-aufrufen; dort werden die folgenden Angaben nachgerechnet, sie stimmen
-also auch, wenn das Fenster seine Groesse aendert.
+### Panels: untereinander, nebeneinander, Raster
+
+```java
+Panel zeile = frame.stack(Panel.row());            // nebeneinander
+zeile.add(new Button("Zurueck"));
+zeile.add(new Spacer(0).grow(1));                  // schiebt den Rest nach rechts
+zeile.add(new Button("Weiter"));
+
+Panel raster = frame.stack(Panel.grid(2));         // Beschriftung | Regler
+raster.add(new Label("Lautstaerke"));
+raster.add(new Slider("", 0, 1));
+
+Panel knoepfe = frame.stack(Panel.even(2));        // gleich breite Spalten
+knoepfe.add(new Button("Optionen"));
+knoepfe.add(new Button("Beenden"));
+```
+
+| Einstellung | macht |
+|-------------|-------|
+| `Panel.column()` / `row()` / `grid(n)` / `even(n)` | Richtung bzw. Raster mit n Spalten (`even`: gleich breit) |
+| `padding`, `spacing` | Innenabstand, Abstand zwischen Bausteinen |
+| `cross` | quer zur Richtung: `START`, `CENTER`, `END`, `FILL` (Standard: fuellen) |
+| `justify` | laengs: `START`, `CENTER`, `END` - wenn Platz uebrig ist |
+| `baustein.grow(1)` | bekommt den uebrigen Platz (mehrere teilen nach Anteil) |
+| `baustein.prefer(b, h)` | feste Wunschgroesse statt der natuerlichen |
+| `baustein.minWidth` | mindestens so breit |
+| `baustein.align(...)` | eigene Querausrichtung fuer diesen einen |
+| `scrollable` / `scrolling()` | Inhalt rollt mit Mausrad, Rollbalken rechts, ausserhalb wird abgeschnitten |
+| `background`, `outline` | Flaeche und Rand fuer Abschnitte |
+
+Die Groessen kommen aus der Schrift: ein Knopf ist so breit wie sein
+Text plus Rand, ein Label so hoch wie seine Zeilen. Zu lange Texte in
+Knoepfen enden mit "…", zu breite Ueberschriften werden verkleinert.
+
+### Reiter
+
+```java
+Tabs reiter = frame.stack(new Tabs());
+Panel grafik = reiter.page("optionen.grafik");     // Schluessel aus der Sprachdatei
+Panel ton = reiter.page("optionen.ton");
+grafik.add(new Checkbox("Schatten"));
+```
+
+`reiter.select(1)`, `reiter.next(1)`; LB/RB bzw. Bild hoch/runter
+blaettern von selbst.
+
+### Ausrichtung am Fenster
+
+Die Engine ruft jedes Bild `gui.screen(breite, hoehe)` auf; dort wird das
+Layout nachgerechnet, es stimmt also auch, wenn das Fenster seine
+Groesse aendert.
 
 ```java
 Frame menu = gui.add(new Frame("").bare());   // ohne Titelleiste
-
 menu.fullscreen = true;                   // nimmt Fenstergroesse an
 menu.colour(0.0f, 0.0f, 0.0f, 0.0f);      // durchsichtig, nur Inhalt
 menu.column(460.0f, 0.30f);               // Inhaltsspalte, 30% von links
 
 Frame seite = gui.add(new Frame("Karte"));
 seite.anchor(0.80f, 0.5f);                // rechts, senkrecht mittig
-
-Frame start = gui.add(new Frame("Start"));
-start.centred();                          // gleich anchor(0.5f, 0.5f)
+seite.fitHeight();                        // Hoehe folgt dem Inhalt
 ```
 
-`column(breite, lage)` legt eine Spalte fest, in der alles aus `stack`
-liegt, und rueckt den Block senkrecht in die Mitte. `lage` sagt, wo die
-Spalte waagerecht sitzt: 0 links, 0.5 mittig, 1 rechts. `anchor`
-macht dasselbe fuer einen ganzen Rahmen. Fuer Menues mit mehreren
-Seiten nimmt man `menus` (Kapitel 3), das Umschalten und den
-Mauszeiger dann nicht selbst regeln muss.
+`column(breite, lage)` legt eine Spalte fest und rueckt den Block
+senkrecht in die Mitte. `fitContent()` passt Breite und Hoehe an.
 
-**Schrift.** `FontAtlas` baut beim Start aus **Arial** eine
-Zeichenkarte (AWT zeichnet die Glyphen, OpenGL bekommt die Textur).
-Ist Arial nicht da, greift Liberation Sans, dann Helvetica, dann die
-Systemschrift. Die Schrift ist proportional - `text.width(text, groesse)`
-fragt die echten Breiten ab. `Label.size(1.2f)` macht Ueberschriften.
+### Groesse und hohe Aufloesung
+
+Die Oberflaeche rechnet in "Bildpunkten bei 1080p". Auf groesseren
+Schirmen waechst sie mit (4K: doppelt), dazu kommt die eigene Groesse
+aus den Optionen (`graphics.uiScale`, 75 bis 200 %). Grosse Schrift und
+hohe Aufloesung nehmen automatisch eine zweite, groessere Zeichenkarte
+- Ueberschriften bleiben scharf.
+
+### Fokus: ohne Maus bedienen
+
+Knoepfe, Regler, Listen, Haken und Textfelder koennen den **Fokus**
+haben (gelber Rahmen). `gui.navigate(dx, dy)` sucht den naechsten in
+der Richtung - erst die naechste Zeile, dann den waagerecht
+naechsten. `gui.activate()` drueckt, `gui.adjust(-1/+1)` stellt
+Regler und Listen, `gui.cancel()` schliesst offene Listen. In einem
+rollenden Panel rollt der Fokus von selbst ins Bild. `Game` verbindet
+das mit den Menue-Aktionen (Kapitel 10) samt Wiederholung beim Halten.
+
+**Schrift.** `FontAtlas` baut beim Start aus **Arial** zwei
+Zeichenkarten (normal und gross). Ist Arial nicht da, greift Liberation
+Sans, dann Helvetica, dann die Systemschrift. Sie kennt ASCII, deutsche
+Umlaute, die ueblichen westeuropaeischen Akzente, Anfuehrungszeichen,
+Gedankenstrich, Auslassungspunkte und das Euro-Zeichen.
 
 ---
 
 ## 12. Gegner und Wegfinden
 
 ```java
-world.bakePath(20.0f, 0.5f, 0.5f);   // halbe Kantenlaenge, Zelle, Hoehe
+world.bakeNav(20.0f);                // Navigationsnetz, 40 m x 40 m um die Mitte
 
 Mob wache = world.spawn(new Mob(6, 0, 6).name("Waechter").show(knoten));
+wache.brain(MobTasks.hunter());      // Verhaltensbaum: streifen, jagen, suchen, schlagen
 wache.patrol(new Vertex(6, 0, 6), new Vertex(-6, 0, 6));
 wache.behaviour((mob, w, dt) -> mob.think(w, spieler.body.position, dt));
 ```
 
-Zustaende: `IDLE`, `PATROL`, `CHASE`, `ATTACK`, `DEAD`.
-Beim Verfolgen sucht `PathFinder` (A* auf einem Gitter) alle 0,5 s
-einen neuen Weg; Ecken werden nicht diagonal geschnitten.
+Zustaende: `IDLE`, `PATROL`, `CHASE`, `SEARCH`, `FLEE`, `ATTACK`,
+`DEAD`. Beim Verfolgen folgt der Gegner dem Navigationsnetz; mehrere
+Gegner halten Abstand zueinander. Gibt es kein Netz, nimmt er das alte
+Gitter (`world.bakePath(...)`, `PathFinder`) oder laeuft geradeaus.
+Alles Weitere steht in Kapitel 27.
 
 ---
 
@@ -1161,6 +1312,12 @@ Alles aus der Datei wird uebernommen:
 | Leuchtstaerke (`KHR_materials_emissive_strength`) | helleres Leuchten |
 | Skelett (Skin) mit bis zu 4 Knochen je Ecke, beliebig viele Knochen | Haut bewegt sich mit |
 | Animationen (LINEAR, STEP, CUBICSPLINE) | abspielbar per Name |
+| Morph-Ziele (Blend Shapes) mit Namen, animierte Gewichte | Gesichtsausdruecke, Lippen, Blinzeln |
+
+Eine fertige Beispielfigur liegt bei: `/models/mensch.glb` mit 21
+Knochen (Mixamo-Namen), den Animationen `Stehen`, `Gehen`, `Rennen`,
+`SeitLinks`, `SeitRechts`, `Winken`, `Sprechen` und den
+Gesichtsformen `Blinzeln`, `Mund_auf`, `Laecheln`, `O`, `E`, `M`.
 
 ### Animationen
 
@@ -1187,6 +1344,189 @@ figur.play(player.running() ? "Rennen" : moving ? "Gehen" : "Stehen");
 
 `Game` bewegt alle Figuren von selbst einmal je Bild
 (`scene.animate(dt)`), man muss dafuer nichts aufrufen.
+
+`play` reicht fuer einfache Faelle. Fuer echte Spielfiguren gibt es den
+**Animator** mit Mischfeldern, Zustaenden und Ebenen (naechste
+Abschnitte). Sobald man `figur.animator()` aufruft, uebernimmt er.
+
+### Mischen: mehrere Animationen gleichzeitig (Blend-Trees)
+
+Eine **Mischlinie** blendet je nach einem Wert zwischen Animationen -
+typisch ist das Tempo:
+
+```java
+Animator an = figur.animator();
+an.state("Laufen", Motion.line("tempo")
+        .add(0.0f, "Stehen")
+        .add(1.4f, "Gehen")
+        .add(3.6f, "Rennen"));
+
+an.set("tempo", player.body.velocity.length());   // jedes Bild
+```
+
+Bei 2,5 wird Gehen und Rennen halb und halb gemischt. Die Schritte
+bleiben dabei im Takt: alle Animationen laufen im selben Schrittzyklus,
+die Fuesse setzen gemeinsam auf, nichts rutscht oder stolpert.
+
+Ein **Mischfeld** macht dasselbe mit zwei Werten, etwa fuer Laufen in
+alle Richtungen:
+
+```java
+an.state("Bewegen", Motion.plane("seite", "vor")
+        .add(0, 0, "Stehen")
+        .add(0, 1.4f, "Gehen")
+        .add(-1.1f, 0, "SeitLinks")
+        .add(1.1f, 0, "SeitRechts"));
+an.set("seite", x).set("vor", z);
+```
+
+Mischlinien und -felder lassen sich ineinander stecken
+(`Motion.line(...).add(0, Motion.plane(...))`).
+
+### Zustaende (Zustandsautomat)
+
+Jede Figur hat Zustaende und Uebergaenge mit Bedingungen; der Animator
+wechselt von selbst und blendet dabei ueber:
+
+```java
+Animator.State stehen = an.state("Stehen", "Stehen");
+Animator.State laufen = an.state("Laufen", Motion.line("tempo").add(1.4f, "Gehen").add(3.6f, "Rennen"));
+an.state("Springen", "Springen").once()                 // einmal abspielen
+        .to("Stehen", 0.2f).after(0.9f);                // bei 90 Prozent zurueck
+
+stehen.to("Laufen", 0.25f).when("tempo", ">", 0.1f);
+laufen.to("Stehen", 0.25f).when("tempo", "<=", 0.1f);
+an.base().any("Springen", 0.1f).on("sprung");           // von ueberall, per Ausloeser
+
+an.trigger("sprung");                                   // im Spiel
+an.state();                                             // aktueller Zustand
+```
+
+`when("am_boden")` / `unless("am_boden")` pruefen Schalter
+(`an.set("am_boden", true)`), `when(a -> ...)` beliebige Bedingungen.
+`an.play("Sterben", 0.3f)` springt direkt in einen Zustand.
+
+### Ebenen: Oberkoerper extra
+
+Eine zweite Ebene spielt nur fuer einen Teil des Koerpers - zum Beispiel
+Winken oder Zielen, waehrend die Beine weiterlaufen:
+
+```java
+Animator.Layer arm = an.layer("Arm");
+arm.state("Winken", "Winken");
+an.mask(arm, "RightShoulder");      // nur dieser Knochen und alles darunter
+arm.weight = 1.0f;                  // 0 = aus, 0.5 = halb
+```
+
+Mit `arm.additive = true` wird die Ebene **dazugerechnet** statt
+ersetzt (Atmen, Nicken, Zittern ueber jeder Bewegung). Jede Ebene hat
+ihren eigenen Zustandsautomaten.
+
+### Wurzelbewegung (Root Motion)
+
+Viele Animationen bewegen die Huefte wirklich vorwaerts. Mit
+Wurzelbewegung laeuft die Figur genau so weit, wie ihre Fuesse es
+zeigen - kein Rutschen, auch beim Mischen:
+
+```java
+figur.rootMotion(true);          // die Figur bewegt sich selbst
+```
+
+Fuer Gegner soll die Figur den Koerper antreiben, damit Physik und
+Waende gelten:
+
+```java
+figur.rootMotion(true, false);   // nicht selbst bewegen ...
+mob.show(figur);                 // ... der Mob liest die Bewegung und laeuft
+```
+
+Als Wurzel gilt der erste Knochen, dessen Lage animiert ist (meist die
+Huefte); `an.root("Hips")` legt ihn fest. Waagerecht wird die Bewegung
+herausgenommen, senkrecht (Wippen) bleibt sie in der Animation.
+
+### Fuesse auf dem Boden, Blick zum Ziel
+
+```java
+figur.feet(world.ground());      // Fuesse stehen auf Stufen, Rampen, Gelaende
+figur.lookAt(player.body.eye(1.6f));   // Kopf dreht sich zum Spieler
+figur.lookAt(null);              // wieder geradeaus (weich)
+figur.lookLimit(70);             // hoechstens 70 Grad zur Seite
+```
+
+**Fuesse (IK):** Unter jedem Fuss wird der Boden gesucht. Steht ein Fuss
+hoeher (Stufe, Hang), wird das Bein gebeugt; steht er tiefer, sinkt die
+Huefte, damit er hinreicht. Der Fuss dreht sich nach der Neigung des
+Bodens. Fuesse in der Luft (Schritt) bleiben, wie die Animation sie
+zeigt. Die Beine werden an ihren Namen erkannt (Mixamo, Blender,
+Deutsch: `LeftUpLeg`, `thigh.L`, `oberschenkel.L` ...).
+
+**Blick:** Nacken und Kopf teilen sich die Drehung (40 : 60), weich ein-
+und ausgeblendet. Liegt das Ziel hinter der Figur, dreht sie so weit,
+wie es geht.
+
+### Animationen auf andere Figuren uebertragen
+
+Eine Animation fuer ein Skelett laeuft auch auf einem anderen - andere
+Knochennamen, andere Groesse, andere Knochenachsen:
+
+```java
+Model zwerg = Model.load("/models/zwerg.glb");
+zwerg.adopt(Model.load("/models/mensch.glb"));   // alle Animationen uebernehmen
+zwerg.spawn(scene).play("Gehen");
+```
+
+Die Knochen werden ueber ihre Namen einander zugeordnet (Mixamo,
+Blender, Unreal, Deutsch; Wirbelsaeulen mit verschieden vielen Gliedern
+werden verteilt). Gerechnet wird ueber die Weltdrehung jedes Knochens
+gegenueber seiner Ruhehaltung, so stoeren verschiedene Knochenachsen
+nicht. Die Hueftbewegung wird mit dem Groessenverhaeltnis skaliert: ein
+kleinerer Koerper macht kleinere Schritte. Heissen Knochen ganz anders:
+
+```java
+zwerg.adopt(mensch, Map.of("Bauch_01", "Spine", "Nacken", "Neck"));
+```
+
+### Gesicht
+
+Gesichtsausdruecke kommen als **Morph-Ziele** aus der glTF-Datei
+(in Blender: Shape Keys, beim Export "Formschluessel" an). Die
+Grafikkarte verformt die Ecken selbst, bis zu 8 Formen gleichzeitig je
+Teil.
+
+```java
+Face gesicht = figur.face();
+gesicht.set("Laecheln", 1.0f);         // weich einblenden
+gesicht.set("Laecheln", 0.0f);         // weich ausblenden
+gesicht.now("Laecheln", 0.8f);         // sofort
+gesicht.blinking = true;               // blinzelt von selbst (alle 2 bis 5 s)
+gesicht.shapes();                      // alle Formen der Figur
+figur.morph("Mund_auf");               // aktueller Wert
+```
+
+**Lippen zum Ton:** Aus dem Ton wird einmal vorab ausgerechnet, wann
+der Mund offen ist (Vokale), rund (O, U), breit (Zischlaute) oder
+geschlossen (M, B, P am Wortanfang). Beim Abspielen folgt der Mund dem
+Ton genau:
+
+```java
+Voice stimme = audio.play(satz, 1.0f);
+figur.face().speak(stimme);            // Lippen folgen dem Ton
+figur.face().speak(0.7f);              // oder nur nach Lautstaerke (Funk, Stimme im Netz)
+figur.face().quiet();
+```
+
+Erkannt werden die Formen an ihren Namen: `A`/`aa`/`jawOpen`/`Mund_auf`,
+`O`/`oh`/`viseme_U`, `E`/`ee`/`viseme_I`, `M`/`mm`/`viseme_PP`, fuers
+Blinzeln `Blinzeln`/`blink`/`eyeBlink`. Fehlt eine Form, nimmt der Mund
+die offene. Animationen koennen die Gewichte auch selbst enthalten
+(`Sprechen` in `mensch.glb`).
+
+### Was es kostet
+
+100 Figuren mit Mischlinie, Winken-Ebene und Gesicht brauchen im Test
+etwa 1,2 ms je Bild auf dem Prozessor. Fuss-IK und Blick kosten je
+Figur nur ein paar Mikrosekunden (ein Strahl je Fuss). Die Haut und die
+Gesichtsformen rechnet die Grafikkarte.
 
 ### Dinge an Knochen haengen
 
@@ -1229,10 +1569,18 @@ rotate  0 45 0
 scale   1.2
 play    Oeffnen einmal
 collider auto
+
+model   /models/mensch.glb  0 0 4   wirt
+play    Stehen
+feet                          Fuesse auf den Boden (IK)
+look    0 1.6 8               Kopf schaut dorthin
+face    Laecheln 0.8          Gesichtsform
+face    blinzeln aus          Blinzeln aus
+adopt   mensch.glb            Animationen einer anderen Figur uebernehmen
 ```
 
-`rotate`, `scale`, `play` und `collider` wirken auf das zuletzt
-genannte `model`. Im Code findet man die Figur mit
+`rotate`, `scale`, `play`, `collider`, `feet`, `look`, `face` und
+`adopt` wirken auf das zuletzt genannte `model`. Im Code findet man die Figur mit
 `Actor.find(scene, "truhe")`.
 
 ### Tipps fuer eigene Modelle
@@ -1247,9 +1595,11 @@ genannte `model`. Im Code findet man die Figur mit
 * **Polygone:** Figuren 5 000 bis 30 000 Dreiecke, Kisten und Moebel
   weniger. Viele gleiche Dinge sind billig, weil die Daten geteilt
   werden.
-* **Nicht unterstuetzt:** Morph-Ziele (Gesichtsausdruecke), Kameras
-  und Lichter aus der Datei, Draco-Kompression, KTX2-Bilder. Solche
-  Dateien in Blender ohne diese Optionen neu exportieren.
+* **Gesicht:** Shape Keys mit sprechenden Namen anlegen (siehe
+  "Gesicht"); sie kommen als Morph-Ziele mit.
+* **Nicht unterstuetzt:** Kameras und Lichter aus der Datei,
+  Draco-Kompression, KTX2-Bilder innerhalb der glTF. Solche Dateien in
+  Blender ohne diese Optionen neu exportieren.
 
 ### Skelett von Hand
 
@@ -1538,6 +1888,11 @@ Wo der Server laeuft, entscheidest du:
 Die Spieler-Seite ist in allen drei Faellen dieselbe Klasse:
 `Multiplayer`. Ein Spiel kann also alle drei Arten zugleich anbieten.
 
+`Multiplayer` ist fuer Lobby, Raeume und Nachrichten gebaut: jeder
+schickt seine Position, der Server leitet weiter. Fuer schnelle Spiele,
+bei denen es auf Treffer und Millisekunden ankommt und niemand
+schummeln soll, nimmt man `engine.netcode` (Kapitel 28).
+
 ### Spieler-Seite: `Multiplayer`
 
 ```java
@@ -1747,11 +2102,18 @@ selbst benutzt den Beutel nicht; er ist nur Bibliothek.
 
 ## 22. Einstellungen und Spielstaende
 
-`Settings` verwaltet benannte Zahlenwerte: `register(name, wert)`,
-`get`, `set`, `reset`, `save(Path)`, `load(Path)`. `NightGame` meldet
-`sichtfeld`, `empfindlichkeit`, `spiegelung` sowie die
-Lautstaerken `lautstaerke`, `musik` und `effekte` an, liest `agej.cfg`
-beim Start und schreibt die Datei beim Beenden.
+`Settings` verwaltet benannte Werte: Zahlen mit `register(name, holen,
+setzen)`, Texte mit `text(name, holen, setzen)`, dazu `get`, `set`,
+`reset`, `save(Path)`, `load(Path)`.
+
+`Game` kuemmert sich selbst darum: es meldet Sprache, Sichtfeld,
+Empfindlichkeit, Blick umkehren, Lautstaerken (`lautstaerke`,
+`ton.music`, `ton.effects`, ...), alle Grafikwerte (`grafik.*`) und die
+Belegung jeder Aktion (`taste.springen taste:32 knopf:0`) an, liest
+`agej.cfg` nach `start()` und schreibt sie beim Beenden und beim
+Uebernehmen in den Optionen. Ein Spiel meldet eigene Werte in `start()`
+im selben Feld an - `NightGame` z. B. `spiegelung`. Eine andere Datei:
+`settingsFile()` ueberschreiben.
 
 `SaveGame` haelt Welt, Position, Blickwinkel und Spielzeit und
 schreibt sie mit `save(Path)` bzw. liest sie mit `load(Path)` - nur
@@ -2335,10 +2697,10 @@ Automatik bleibt ganz auf der Grafikkarte. **Entfernt**: der alte
 Streuungshimmel (ersetzt durch den neuen, Kapitel 25). Die alte
 Tiefenunschaerfe ist durch die neue ersetzt (Kapitel 23).
 
-`F3` startet die Zeitmessung je Durchgang; beim naechsten `F3`
-stehen die Zeiten auf der Konsole, dazu: Zeit der Sichtpruefung,
-sichtbare, verdeckte und zu kleine Dinge, Aufrufe (`Zeichnungen`) und
-Dreiecke.
+`F3` blendet die Leistungsanzeige ein (Kapitel 29) und misst die Zeit
+je Durchgang auf der Grafikkarte; auf der Konsole stehen dazu: Zeit der
+Sichtpruefung, sichtbare, verdeckte und zu kleine Dinge, Aufrufe
+(`Zeichnungen`) und Dreiecke.
 
 ---
 
@@ -2440,6 +2802,7 @@ Water see = scene.addWater(5.0f, -330, -400, -40, -20)   // Hoehe, Rechteck
 * Unter Wasser: eigene Farbe, Schleier, tanzende Lichtflecken auf dem
   Grund, die Oberflaeche von unten.
 * Koerper treiben auf, der Spieler schwimmt (Sprungtaste = nach oben).
+  Bewegliche Starrkoerper schwimmen nach ihrer Dichte (Kapitel 26).
   `physics.buoyancy` und `physics.waterDrag` stellen das ein.
 
 ### Gras
@@ -2539,8 +2902,945 @@ stream landschaft 128 320        Ordner, Regionsgroesse in m, Reichweite in m
 
 ---
 
-## 26. Wenn etwas nicht geht
+## 26. Physik: Starrkoerper, Gelenke, Stoffpuppe, Fahrzeug, Spielfigur
 
+Die Physik steckt im Paket `engine.physics`. Jede Welt hat eine:
+`world.physics.dynamics` (ein `PhysicsWorld`). Sie rechnet 60 Schritte
+je Sekunde, gleich schnell auf jedem Rechner; `simulate(dt)` treibt sie
+an. Zwischen zwei Schritten wird das Bild weich ueberblendet, so ruckelt
+nichts bei 144 Bildern je Sekunde.
+
+Die Beispielwelt `physik` zeigt alles auf einmal: Kistenpyramide,
+Kugeln auf einer Rampe, Tuer, Kette, Treppe, Stoffpuppe und Auto.
+
+### Starrkoerper
+
+Ein `RigidBody` hat eine Form, eine Masse, eine Lage und eine Drehung.
+Er faellt, rollt, kippt, stapelt sich und bleibt liegen. Formen:
+
+| Form | wofuer |
+|------|--------|
+| `Shape.sphere(r)` | Kugel, Ball, Stein |
+| `Shape.box(hx, hy, hz)` | Kiste, Wand, Brett (halbe Kantenlaengen) |
+| `Shape.capsule(r, laenge)` | Fass liegend, Arme und Beine, Figuren |
+| `Shape.mesh(TriangleMesh)` | genaue feste Form aus Dreiecken (Rampen, Felsen, Gebaeude) |
+| `Shape.terrain(map)` | Gelaende (kommt von selbst dazu) |
+
+Mehrere Formen an einem Koerper ergeben zusammengesetzte Dinge (Tisch,
+Auto): `body.add(Shape.box(...), versatz, drehung)`.
+
+```java
+RigidBody fass = new RigidBody(Shape.capsule(0.3f, 1.2f), 40).at(0, 2, 0).turned(0, 0, 90);
+fass.friction = 0.7f;     // Reibung (0 = Eis, 1 = Gummi)
+fass.bounce = 0.2f;       // Sprungkraft (0 = kein Aufprall, 1 = voll)
+fass.show(scene.add(Mesh.capsule(0.6f, 0.3f, 16, 12), holz));
+world.add(fass);
+```
+
+Am einfachsten passt man die Form an ein sichtbares Ding an:
+`Bodies.box(node, masse)`, `Bodies.sphere(...)`, `Bodies.capsule(...)`
+messen die Groesse, Lage und Drehung des Knotens und haengen ihn an.
+`Bodies.mesh(node)` macht aus einem Knoten eine genaue feste Form aus
+seinen Dreiecken.
+
+Masse 0 heisst fest (bewegt sich nie). `RigidBody.Type.KINEMATIC` ist
+fuer Dinge, die man selbst bewegt (Aufzug): sie schieben alles, was
+im Weg ist, und werden selbst nicht geschoben.
+
+**Anstossen:** `push(stoss)` in der Mitte, `push(stoss, punkt)` an einer
+Stelle (dreht mit), `force(kraft)` fuer Dauerkraefte in jedem Schritt.
+Einheiten: Meter, Kilogramm, Sekunden; ein Stoss von 10 an 1 kg gibt
+10 m/s.
+
+**Stapel und Ruhe.** Beruehrungen merken sich ihre Kraefte ueber mehrere
+Schritte, so stehen auch acht Kisten uebereinander still. Was sich eine
+halbe Sekunde kaum bewegt, schlaeft ein und kostet nichts mehr; wird es
+angestossen oder beruehrt, wacht die ganze Gruppe auf.
+
+**Kein Durchtunneln.** Schnelle Dinge (mehr als ihre halbe Dicke je
+Schritt) werden auf ihrem Weg geprueft und halten vor der Wand an. Fuer
+Geschosse `bullet = true` setzen: dann immer. Im Test bleibt eine 4-cm-
+Kugel mit 400 m/s vor einer 10 cm dicken Wand.
+
+**Wasser.** Koerper im Wasser (`water`) bekommen Auftrieb nach ihrem
+Volumen: eine Holzkiste schwimmt, ein Amboss sinkt.
+
+**Suchen:** `world.raycast(...)` trifft jetzt auch bewegliche Koerper
+(`hit.body`, `hit.normal`). Direkt:
+`world.physics.dynamics.raycast(von, richtung, weite)`.
+
+### Gelenke
+
+```java
+Joints.Hinge tuer = world.physics.dynamics.add(
+        Joints.hinge(rahmen, blatt, new Vertex(-0.6f, 1, 0), new Vertex(0, 1, 0)));
+tuer.limits(-100, 0);          // nur in eine Richtung, bis 100 Grad
+tuer.friction = 5;             // schwergaengig
+tuer.motor(90, 200);           // oder selbst oeffnen: 90 Grad/s, Kraft 200
+```
+
+| Gelenk | wofuer |
+|--------|--------|
+| `Joints.hinge` | Tuer, Rad, Klappe, Knie, Ellenbogen (eine Achse, Grenzen, Motor) |
+| `Joints.ball` | Kette, Lampe am Kabel, Kugelgelenk |
+| `Joints.cone` | Schulter, Huefte, Hals: Kugelgelenk mit Kegel- und Drehgrenze |
+| `Joints.fixed` | zwei Teile fest verbunden (zerbrechliche Verbindungen) |
+| `Joints.rope` | Seil: zieht nur, wenn es straff ist |
+
+`breakForce` laesst ein Gelenk reissen, wenn zu viel daran zieht.
+Verbundene Teile stossen nicht aneinander (`collide = true` erlaubt es).
+
+### Stoffpuppe (Ragdoll)
+
+```java
+Ragdoll puppe = world.add(Ragdoll.human(world.physics.dynamics, scene, fuesse, 1.8f, stoff));
+puppe.hit(new Vertex(0, 0, -300), treffpunkt);     // Treffer schleudert sie
+```
+
+`Ragdoll.human` baut eine Figur aus 11 Teilen (Becken, Brust, Kopf,
+Ober- und Unterarme, Ober- und Unterschenkel) mit echten Grenzen:
+Knie und Ellenbogen knicken nur in eine Richtung, Schultern und Hueften
+im Kegel.
+
+Jede glTF-Figur kann selbst zur Stoffpuppe werden, etwa wenn ein Gegner
+faellt:
+
+```java
+Ragdoll puppe = world.add(Ragdoll.of(wache, world.physics.dynamics));
+puppe.push(richtung.mul(3));      // Schwung vom Laufen mitnehmen
+```
+
+Jeder Knochen bekommt eine Kapsel, verbunden durch Kegelgelenke; die
+Haut folgt den Kapseln. Winzige Knochen (Finger) haengen an ihrem
+Elternknochen.
+
+### Fahrzeug
+
+```java
+Vehicle auto = world.add(Vehicle.car(world.physics.dynamics, scene, ort, 90, lack, reifen));
+auto.throttle = 1;      // Gas: -1 rueckwaerts .. 1 vorwaerts
+auto.steer = -0.5f;     // Lenkung: -1 links .. 1 rechts
+auto.brake = 1;         // Bremse 0 .. 1
+auto.handbrake = true;  // Handbremse: Heck bricht aus
+auto.speed();           // m/s, vorne ist -z
+```
+
+Jedes Rad ist ein Strahl nach unten mit Feder und Daempfer; Reifen haben
+Laengs- und Quergriff, die zusammen nicht mehr als die Haftung ergeben
+(Reibungskreis). Schnell wird weniger stark gelenkt, der Anpressdruck
+steigt mit der Geschwindigkeit. Eigene Fahrzeuge: einen `RigidBody` als
+Rumpf und `vehicle.wheel(befestigung, lenkt, angetrieben)` je Rad;
+Federhaerte, Weg, Radius und Griff stehen am `Wheel`.
+
+### Spielfigur
+
+Spieler und Gegner laufen mit einer Kapsel, die nicht der Physik folgt,
+sondern genau das tut, was das Spiel will - und trotzdem sauber an allem
+entlanggleitet:
+
+* **Stufen** bis `physics.stepHeight` (35 cm) werden erstiegen, auch
+  hinunter bleibt die Figur am Boden statt zu springen.
+* **Rampen** bis `physics.slopeLimit` (50 Grad) sind begehbar; steilere
+  Haenge rutscht man hinunter statt hinauf.
+* **Bewegte Plattformen** nehmen die Figur mit: einfach den `Collider`
+  verschieben (`collider.center = ...`) oder einen Koerper bewegen.
+* **Kisten schieben:** leichte Kisten gehen mit, ein 2-Tonnen-Tresor
+  bewegt sich kaum.
+* **Von oben:** fallende Kisten landen auf dem Kopf, statt hindurch.
+* Figuren stossen auch aneinander.
+
+Die Kapsel gibt es auch einzeln (`new Character().move(...)`) fuer
+eigene Spielfiguren.
+
+### Was es kostet
+
+Alles laeuft auf einem Kern. Gemessen (ohne Grafik):
+
+| Szene | je Schritt |
+|-------|-----------|
+| 300 Koerper im Haufen, alle in Bewegung | etwa 2,5 ms |
+| 500 Koerper, 1300 Beruehrungen | etwa 2,5 ms im Mittel |
+| 10 fallende Stoffpuppen | unter 1 ms |
+| 10 fahrende Autos | unter 0,2 ms |
+| Spielfigur in der Landschaft | etwa 0,1 ms |
+
+Was spart: schlafende Koerper, Kugeln statt Dreiecksnetzen fuer
+Bewegliches, `iterations` (Standard 10) fuer einfache Szenen senken.
+`world.physics.dynamics.report()` zeigt Koerper, wache Koerper,
+Beruehrungen, Gelenke und die Zeit des letzten Schritts.
+
+**Grenzen:** Bewegliche Koerper sind Kugeln, Kisten, Kapseln oder
+Zusammensetzungen daraus - keine beliebigen Dreiecksnetze (die sind nur
+als feste Form moeglich). Schnelle Koerper werden gegen feste Dinge
+geprueft, nicht gegen andere bewegliche.
+
+---
+
+## 27. Spielsysteme: Navigationsnetz, Verhaltensbaeume, Gamepad, Grafikstufen, Sprachen
+
+Sechs Dinge, die jedes groessere Spiel braucht und die die Engine jetzt
+fertig mitbringt.
+
+### Navigationsnetz (NavMesh)
+
+Das alte Wegfinden legte ein Gitter ueber die Welt und kannte nur eine
+Hoehe. Das Navigationsnetz beschreibt dagegen die **begehbare Flaeche**
+selbst - mit Rampen, Treppen, Bruecken und mehreren Stockwerken.
+
+```java
+world.bakeNav(30.0f);                          // 60 m x 60 m um die Mitte
+
+NavConfig netz = NavConfig.around(new Vertex(40, 0, 0), 50.0f)
+        .agent(0.4f, 1.8f, 0.45f)              // Radius, Hoehe, Stufenhoehe
+        .cells(0.25f, 0.1f);                   // Zelle waagerecht, senkrecht
+world.bakeNav(netz);
+```
+
+Was dabei passiert:
+
+1. **Rastern.** Alle festen Dinge (Collider, ruhende Koerper, Netze,
+   Gelaende) werden in senkrechte Saeulen zerlegt. Kisten, Kugeln und
+   Kapseln zaehlen als voll, darunter entsteht also kein Boden.
+2. **Begehbar?** Oben liegende Flaechen, die flacher als `slope`
+   (45 Grad) sind und ueber sich `agentHeight` Platz haben. Kleine
+   Kanten bis `climb` gelten als Stufe.
+3. **Abstand halten.** Der Rand wird um den Radius der Figur
+   zurueckgenommen - Wege streifen nie an Waenden.
+4. **Flaechen.** Zusammenhaengende Zellen werden zu Rechtecken
+   (hoechstens `largest` Zellen je Seite) mit Uebergaengen dazwischen.
+5. **Inseln.** Was nicht zusammenhaengt (Tischplatte, eingeschlossener
+   Raum), bekommt eine eigene Insel; unerreichbare Ziele erkennt das
+   Netz sofort.
+
+Abfragen:
+
+| Aufruf | liefert |
+|--------|---------|
+| `netz.find(von, nach)` | Eckpunkte des kuerzesten Weges (A* ueber die Flaechen, dann "Trichter" fuer gerade Linien) |
+| `netz.find(von, nach, liste)` | dasselbe ohne neue Liste; `false`, wenn das Ziel nicht erreichbar ist (Teilweg bis zum naechsten Punkt) |
+| `netz.reachable(a, b)` | gleiche Insel? |
+| `netz.clear(a, b)` / `trace(a, b)` | freie Sicht am Boden? bzw. Anteil bis zum Hindernis |
+| `netz.nearest(punkt, reichweite)` | naechster begehbarer Punkt |
+| `netz.random(zufall)` / `random(um, radius, zufall)` | zufaelliger begehbarer Punkt (fuer Umherlaufen) |
+| `netz.height(x, z, nahe)` | Bodenhoehe des Netzes |
+| `netz.mesh(0.03f)` | Form zum Anzeigen (zum Pruefen: `scene.add(netz.mesh(0.03f), material)`) |
+| `netz.report()` | Flaechen, Uebergaenge, Inseln, Flaeche, Backzeit |
+
+**Figuren steuern.** `NavAgent` haelt einen Weg und liefert den
+naechsten Punkt: `ziel = agent.steer(netz, position, wohin, dt)`. Er
+plant alle 0,5 s neu, aber nur, wenn das Ziel sich bewegt hat, und
+schneidet Ecken ab, sobald die Sicht frei ist. Jeder `Mob` hat schon
+einen (`mob.agent`); `mob.chase(world, ziel, dt)` benutzt ihn.
+
+In der Weltdatei: `navmesh 30` backt nach dem Laden ein Netz mit 30 m
+halber Breite (`navmesh 30 0.2 0.5 2.0 0.4` mit Zelle, Radius, Hoehe,
+Stufe).
+
+### Verhaltensbaeume (KI)
+
+Ein Verhaltensbaum ordnet Aufgaben nach Vorrang. Jedes Bild wird er
+von oben durchlaufen; jede Aufgabe meldet `SUCCESS`, `FAILURE` oder
+`RUNNING` (laeuft noch).
+
+```java
+import static com.example.engine.ai.Tree.*;
+
+Tree waechter = new Tree(priority(
+        sequence(MobTasks.inReach(), MobTasks.attack()).named("Angreifen"),
+        sequence(MobTasks.hunts(), MobTasks.chase()).named("Verfolgen"),
+        sequence(MobTasks.remembers(), MobTasks.search(8)).named("Suchen"),
+        selector(MobTasks.patrol(),
+                 sequence(limit(8, MobTasks.wander(6)), MobTasks.idle(), pause(1, 3)))));
+
+gegner.brain(waechter);         // ein Baum fuer alle Gegner, jeder hat sein eigenes Gehirn
+```
+
+| Baustein | macht |
+|----------|-------|
+| `sequence(a, b, c)` | der Reihe nach; bricht beim ersten Fehlschlag ab. Bedingungen vorne werden jedes Bild neu geprueft |
+| `selector(a, b)` | nimmt die erste, die klappt |
+| `priority(a, b)` | wie `selector`, prueft aber jedes Bild von vorn und bricht Niedrigeres ab |
+| `parallel(n, a, b)` | alle zugleich; fertig, wenn n Erfolg hatten |
+| `shuffle(a, b)` | wie `selector` in zufaelliger Reihenfolge |
+| `invert(x)`, `succeed(x)` | Ergebnis umdrehen, immer Erfolg |
+| `repeat(n, x)`, `forever(x)`, `untilFailure(x)`, `retry(n, x)` | wiederholen |
+| `cooldown(s, x)` | danach s Sekunden Pause |
+| `limit(s, x)` | bricht nach s Sekunden ab |
+| `guard(test, x)` | nur solange der Test stimmt |
+| `condition(b -> ...)`, `action((b, dt) -> ...)`, `once(b -> ...)`, `pause(s)` | eigene Blaetter |
+
+Das **Gehirn** (`Brain`) haelt den Zustand je Figur in kleinen Feldern
+- der Baum selbst wird geteilt und nie veraendert. `brain.memory` ist
+ein Merkzettel (`set`, `get`, `number`, `flag`, `vertex`), die Gegner
+legen dort `ziel`, `welt` und `gesehen` ab. `brain.trace()` zeigt,
+was gerade laeuft ("Priority > Verfolgen > Verfolgen") - gut fuer eine
+Anzeige beim Entwickeln.
+
+Fertige Baeume: `MobTasks.hunter()` (Streife, Jagd, Suche am letzten
+Ort, Angriff) und `MobTasks.coward(abstand)` (flieht, sonst grast er).
+Die Arena zeigt einen eigenen kleinen Baum: immer jagen, in Reichweite
+schlagen.
+
+### Gamepad und Tastenbelegung
+
+Das erste angeschlossene Gamepad wird von selbst erkannt (auch
+nachtraeglich eingesteckt). GLFW kennt die ueblichen Pads (Xbox,
+PlayStation, Switch Pro) mit gleicher Knopfbelegung.
+
+```java
+if (pressed("benutzen")) { ... }                // E oder X
+float gas = controls.value("angriff");          // 0..1, RT stufenlos
+float lenken = controls.axis("links", "rechts"); // -1..1
+
+controls.define("karte", Controls.key(Key.M), Controls.button(Gamepad.BACK));
+```
+
+* **Sticks** haben eine runde Totzone (18 %) und eine sanfte Kurve;
+  die Schulterschalter liefern 0 bis 1.
+* **Aktionen** fassen Tasten, Maustasten, Knoepfe und Achsen zusammen;
+  der groesste Wert zaehlt. `pressed` meldet nur den neuen Druck.
+* **Umbelegen**: `controls.listen("springen", false, fertig)` wartet
+  auf die naechste Taste (mit `true` auf einen Knopf). Esc bricht ab.
+  Danach zaehlt die Aktion erst, wenn alles losgelassen ist.
+* `controls.describe("springen", pad)` gibt den Namen der Belegung in
+  der aktuellen Sprache ("Leertaste", "A"). `controls.padUsed()` sagt,
+  ob zuletzt das Pad benutzt wurde - so zeigt man passende Hinweise.
+* `controls.reset()` stellt alles zurueck; gespeichert wird in
+  `agej.cfg`.
+
+### Grafik-Voreinstellungen, Aufloesung, Vollbild, VSync
+
+`graphics` haelt alles, was das Bild kostet, und setzt es mit
+`applyGraphics()` um:
+
+| Wert | Niedrig | Mittel | Hoch | Ultra |
+|------|---------|--------|------|-------|
+| Renderaufloesung | 75 % | 100 % | 100 % | 100 % |
+| Schattenkarte | 1024 | 1024 | 2048 | 4096 |
+| Schattenstufen | 1 | 2 | 3 | 4 |
+| Lampenschatten | 0 | 2 | 4 | 4 |
+| Kantenglaettung | aus | TAA | TAA | TAA |
+| Umgebungsverdeckung | aus | an | an | an |
+| Spiegelungen im Bild | aus | aus | an | an |
+| Lichtstrahlen | aus | an | an | an |
+| Bewegungsunschaerfe | aus | aus | an | an |
+| Sichtweite | 60 % | 80 % | 100 % | 130 % |
+| Detailstufe (Fehler in Pixeln) | 2 | 1,5 | 1 | 0,5 |
+| Gras | 25 % | 50 % | 100 % | 150 % |
+| Texturspeicher | 256 MB | 512 MB | 1 GB | 2 GB |
+| Budget indirektes Licht | 0,25 ms | 0,5 ms | 1 ms | 2 ms |
+
+```java
+graphics.preset(GraphicsSettings.Quality.MEDIUM);
+graphics.mode = Window.Mode.BORDERLESS;     // WINDOW, BORDERLESS, FULLSCREEN
+graphics.width = 1920;
+graphics.height = 1080;
+graphics.vsync = false;
+graphics.fpsLimit = 144;                    // 0 = keine Grenze
+applyGraphics();
+```
+
+Aendert man einzelne Werte, heisst die Stufe "Eigene"
+(`graphics.quality()`). Die Renderaufloesung rechnet das Bild kleiner
+und zieht es beim letzten Schritt auf Fenstergroesse (mit TAA
+nachgeschaerft). **Randloses Vollbild** nimmt die Aufloesung des
+Bildschirms, **Vollbild** die gewaehlte; `window.modes()` listet alle,
+die der Bildschirm kann. Die Bildraten-Grenze wirkt nur, wenn VSync
+nicht ohnehin bremst.
+
+Der Unterschied ist deutlich: im Software-Treiber brauchte dieselbe
+Szene auf Niedrig 96 ms, auf Ultra 393 ms je Bild.
+
+### Uebersetzungen
+
+Alle Texte der Engine und der Spiele stehen in Sprachdateien unter
+`src/main/resources/lang/`:
+
+```
+sprachen.properties       de=Deutsch, en=English
+engine_de.properties      Optionen, Tasten, Aktionen
+engine_en.properties
+nacht_de.properties       je Spiel ein eigenes Buendel
+arena_de.properties ...
+```
+
+```java
+Language.bundle("nacht");                       // Buendel des Spiels dazunehmen
+Button b = frame.stack(new Button("")).key("nacht.alleine");
+label.key("nacht.versuch", versuch, 3);         // "Versuch {0} von {1}"
+String t = Language.text("nacht.glueck");
+Language.use("en");                             // sofort umschalten
+```
+
+Bausteine mit `key(...)` werden beim Umschalten von selbst neu
+beschriftet, ebenso Reiter, Listen mit `addKey(...)` und Platzhalter
+von Textfeldern (`hint(...)`). Fehlt ein Text in einer Sprache, nimmt
+die Engine den deutschen; fehlt er ganz, steht der Schluessel da -
+man sieht sofort, was fehlt. `Language.load("en").missing()` listet
+fehlende Uebersetzungen (die Pruefungen verlangen, dass es keine gibt).
+Eine neue Sprache: Dateien `*_fr.properties` anlegen und
+`fr=Français` in `sprachen.properties` eintragen - mehr nicht.
+
+### Die Optionsseite
+
+`openOptions()` zeigt eine fertige Seite mit fuenf Reitern:
+
+| Reiter | Inhalt | wirkt |
+|--------|--------|-------|
+| Grafik | Voreinstellung und alle Werte aus der Tabelle oben | nach "Uebernehmen" |
+| Anzeige | Modus, Aufloesung, VSync, Bildraten-Grenze, Oberflaechengroesse, Sichtfeld | nach "Uebernehmen" (Sichtfeld sofort) |
+| Steuerung | Mausempfindlichkeit, Y umkehren, Gamepad-Blick, Belegung aller Aktionen | sofort |
+| Ton | Gesamt und jeder Bus | sofort |
+| Sprache | alle Sprachen aus `sprachen.properties` | sofort |
+
+Esc bzw. B schliesst sie wieder und kehrt zur vorigen Seite zurueck.
+
+### Was es kostet
+
+| Messung | Zeit |
+|---------|------|
+| Netz backen, 60 m x 60 m mit 200 gedrehten Kisten | etwa 40 ms |
+| Weg darin suchen (A* und Trichter) | 0,07 ms |
+| 500 Gegner-Gehirne je Bild | 0,24 ms |
+| Optionsseite messen und anordnen | 0,06 ms |
+
+---
+
+## 28. Mehrspieler fuer Actionspiele
+
+`engine.netcode` ist fuer Spiele gebaut, bei denen es auf Treffer und
+Reaktion ankommt. Das Grundprinzip: **der Server entscheidet alles**.
+Die Spieler schicken nur, was sie druecken; der Server rechnet Bewegung,
+Treffer und Schaden aus und schickt allen, wie die Welt aussieht.
+
+```
+Spieler                                   Server (60 Takte je Sekunde)
+  Tasten -> Command (60/s, mehrfach) ---->  Befehle puffern, pruefen
+  sofort selbst weiterrechnen              Walker bewegt, Spiel rechnet
+  (Vorhersage)                             Verlauf fuer Zeitausgleich
+  <---- Snapshot (30/s, nur Aenderungen)   Treffer zurueckgerechnet
+  eigene Figur abgleichen
+  fremde Figuren gleiten (Interpolation)
+```
+
+Alles laeuft ueber UDP (Anschluss frei waehlbar, die Arena nimmt 7790).
+
+### Server
+
+```java
+UdpTransport port = UdpTransport.open(7790);
+WorldSolids solids = new WorldSolids(world);           // Waende und Boden der Welt
+
+NetServer server = new NetServer(port)
+        .simulation(new Walker(solids))                // wie Spieler laufen
+        .solids(solids)                                // Waende halten Schuesse auf
+        .events(new NetServer.Events() {
+            public void joined(NetServer s, NetPlayer p) { s.broadcast("da|" + p.name); }
+            public void command(NetServer s, NetPlayer p, Command c) {
+                if (c.has(Command.FIRE) && s.ready(p, "schuss", 0.15f)) {
+                    Shot shot = s.hitscan(p, augeX, augeY, augeZ, richtungX, richtungY, richtungZ, 60);
+                    if (shot.hit()) { ... Schaden an shot.entity ... }
+                }
+            }
+            public void tick(NetServer s, float dt) { ... Gegner, Runden ... }
+        });
+server.hitboxes.add(1, 0.4f, 1.8f);                    // Art 1: Kapsel 0,4 m breit, 1,8 m hoch
+
+// in jedem Bild:
+server.update(dt);
+```
+
+Jeder Spieler bekommt eine **Figur** (`EntityState`: Ort, Tempo,
+Blick, Leben, Merker, Art). Weitere Dinge legt das Spiel selbst an:
+`server.spawn(art)` - Gegner, Kisten, Geschosse. Was man an ihnen
+aendert, geht mit dem naechsten Snapshot raus. `server.remove(id)`
+entfernt sie. Nachrichten, die sicher ankommen muessen (Treffer,
+Punkte, Chat), gehen mit `server.send(spieler, text)` bzw.
+`broadcast(text)`.
+
+### Client
+
+```java
+NetClient client = new NetClient(UdpTransport.open(0),
+        new InetSocketAddress("192.168.0.20", 7790), "Anna")
+        .simulation(new Walker(new WorldSolids(world)));
+
+// in jedem Bild:
+turnCamera();
+client.update(dt, input(befehl));     // input() fuellt den Befehl aus Tastatur/Gamepad und Kamera
+EntityState ich = client.own();        // eigene Figur, vorhergesagt und geglaettet
+for (EntityState anderer : client.view()) { ... zeichnen ... }
+String nachricht = client.takeMessage();
+```
+
+`client.state()` ist `CONNECTING`, `CONNECTED`, `DENIED` (mit
+`reason()`, z. B. "Server ist voll") oder `CLOSED`. Die Anzeige:
+`ping()`, `loss()`, `kilobytesIn()`, `kilobytesOut()`, `delay()`.
+
+### Vorhersage auf dem Client
+
+Wartet man auf den Server, laeuft die Figur bei 100 ms Ping erst 100 ms
+nach dem Tastendruck los. Deshalb rechnet der Client jeden Befehl
+**sofort selbst** mit demselben `Walker` wie der Server und merkt sich
+Befehl und Ergebnis (256 Takte). Kommt ein Snapshot, sagt der Server,
+bis zu welchem Befehl er gerechnet hat:
+
+* stimmt das Ergebnis (Ort und Tempo auf 2 mm genau), passiert nichts -
+  ohne Stoerung ist das immer so (Pruefung: 0 Korrekturen);
+* weicht es ab (Stoss, Explosion, Tod), nimmt der Client den
+  Serverstand und rechnet alle noch offenen Befehle neu. Der Sprung
+  wird nicht gezeigt, sondern in etwa 0,1 s weich eingeblendet
+  (`smoothing`); ab 3 m (`snapDistance`) wird direkt gesetzt.
+
+Damit das klappt, muessen beide gleich rechnen: Befehle und Zustaende
+werden nach jedem Takt gleich gerundet (`quantize`), der `Walker`
+benutzt `StrictMath`. Eine eigene Bewegung schreibt man als
+`Simulation` - sie darf nur den Zustand und den Befehl benutzen.
+
+### Fremde Spieler fluessig (Interpolation)
+
+Snapshots kommen 30-mal je Sekunde, gezeichnet wird 60- oder 144-mal.
+Der Client zeigt fremde Figuren deshalb ein kleines Stueck **in der
+Vergangenheit** (zwischen 50 und 250 ms, passt sich an die
+Schwankungen des Netzes an) und rechnet zwischen zwei Snapshots weich
+(Hermite-Kurve mit dem Tempo). Fehlt ein Paket, rechnet er bis
+0,25 s mit dem letzten Tempo weiter (`maxGuess`) und bleibt dann stehen.
+Der Server nimmt Befehle mit einem kleinen Puffer (`inputBuffer`, 2
+Takte) an - so bewegen sich Figuren auch bei wackeliger Leitung
+gleichmaessig. In der Pruefung (100 ms Ping, 30 ms Schwankung, 5 %
+Verlust) war der groesste Schritt je Bild 0,073 m bei erwarteten 0,070 m.
+
+### Ausgleich der Verzoegerung (Lag Compensation)
+
+Der Spieler zielt auf das, was er sieht - und das liegt ein Stueck in
+der Vergangenheit. Jeder Befehl sagt dem Server, welchen Zeitpunkt der
+Spieler gerade gesehen hat. Der Server merkt sich die Orte aller
+Figuren mit Trefferkapsel eine Sekunde lang (`History`) und prueft den
+Schuss gegen die Orte **zu diesem Zeitpunkt**:
+
+```java
+Shot shot = server.hitscan(spieler, ox, oy, oz, dx, dy, dz, reichweite);
+shot.hit(); shot.entity; shot.distance; shot.x/y/z; shot.wall; shot.rewound
+```
+
+Waende (`solids`) halten Schuesse auf. Zurueckgerechnet wird hoechstens
+`antiCheat.maxRewind` (0,3 s). In der Pruefung (200 ms Ping, Ziel laeuft
+quer) traf der Schuss mit Ausgleich; derselbe Schuss ohne Ausgleich
+(`hitscanAt(spieler, server.tick(), ...)`) ging vorbei.
+
+### Daten sparen
+
+* **Deltas:** Der Client bestaetigt jeden Snapshot. Der Server schickt
+  danach nur, was sich gegenueber dem bestaetigten Stand geaendert hat:
+  8 Merker-Bits je Figur, Orte als kleine Differenzen in 2-mm-Schritten,
+  Winkel in 16 Bit. Unveraenderte Figuren kosten nichts, eine Welt ohne
+  Aenderung 1 Byte. Geht ein Paket verloren, rechnet der naechste
+  einfach gegen einen aelteren bestaetigten Stand.
+* **Befehle** werden gerundet (Achsen 8 Bit, Winkel 16 Bit) und nur als
+  Aenderung zum vorigen geschickt; jedes Paket enthaelt die letzten
+  unbestaetigten Befehle (hoechstens 8), damit Verluste nichts kosten.
+* **Nur was zaehlt:** `server.relevance = 60` schickt jedem nur, was
+  naeher als 60 m ist.
+* Zu grosse Pakete werden in Stuecke geteilt und wieder zusammengesetzt.
+
+| Messung (Pruefung) | Wert |
+|--------------------|------|
+| 50 Dinge, 5 bewegt: voll / als Delta | 682 / 41 Bytes |
+| 12 Spieler und 40 Kisten, Snapshot im Mittel | 58 statt 550 Bytes |
+| Datenrate je Spieler (52 Dinge, 30 Snapshots/s) | 1,9 KB/s herunter, 2,3 KB/s hoch |
+| Server mit 32 Spielern und 100 Dingen | 0,16 ms je Bild |
+| Client je Bild | 0,01 ms |
+
+### Schutz gegen Betrug
+
+Weil der Server rechnet, kann niemand seinen Ort, sein Tempo oder
+seine Treffer einfach behaupten. Dazu prueft `AntiCheat`:
+
+| Schutz | wie |
+|--------|-----|
+| gefaelschte Pakete | jede Verbindung hat einen zufaelligen Schluessel; ein Handschlag mit Zufallszahl verhindert falsche Absender |
+| Tempo-Schummeln | hoechstens ein Befehl je Takt, kurze Nachholschuebe bis `maxBurst` (12); mehr wird verworfen und verwarnt |
+| unmoegliche Eingaben | NaN, zu grosse Achsen, schraege Eingaben ueber 1, unbekannte Knoepfe werden begrenzt und verwarnt |
+| Zeitreise beim Zielen | Zurueckrechnen hoechstens 0,3 s; Behauptungen weit darueber werden verwarnt |
+| Paketflut | mehr als 240 Pakete je Sekunde werden verworfen und verwarnt |
+| kaputte Pakete | werden erkannt (jede Laenge wird geprueft), verworfen und verwarnt |
+| Feuerrate | `server.ready(spieler, "schuss", 0.15f)` - der Server bestimmt, wie oft geschossen wird |
+
+Verwarnungen zaehlen Punkte (`suspicion`), die langsam wieder sinken.
+Ab 100 Punkten wird der Spieler mit Grund getrennt
+("Verdacht auf Betrug (...)"). `Events.cheat` meldet jede Verwarnung,
+alle Grenzen stehen in `server.antiCheat`. In der Pruefung ueberstand
+der Server 2000 Muellpakete ohne Fehler.
+
+### Testen ohne zweiten Rechner
+
+`SimulatedNetwork` ist ein Netz im Speicher mit einstellbarem Ping,
+Schwankung, Verlust und doppelten Paketen:
+
+```java
+SimulatedNetwork netz = new SimulatedNetwork(1);
+netz.latency = 0.15f;  netz.jitter = 0.03f;  netz.loss = 0.05f;
+Transport serverPort = netz.open("server", 1);
+NetServer server = new NetServer(serverPort);
+NetClient client = new NetClient(netz.open("anna", 2), serverPort.local(), "Anna");
+// je Bild: netz.advance(dt); server.update(dt); client.update(dt, befehl);
+```
+
+Die Pruefungen in `NetcodeTest` laufen alle so.
+
+### Arena online
+
+Im Hauptmenue der Arena: **Online eroeffnen** startet den Server im
+eigenen Spiel (UDP-Anschluss 7790) und tritt selbst bei. Andere tragen
+die Adresse des Rechners ein (z. B. `192.168.0.20` oder
+`192.168.0.20:7790`) und waehlen **Online beitreten**. Gemeinsam
+kaempft man gegen Wellen von Gegnern, die nur der Server steuert;
+Schuesse werden mit Zeitausgleich geprueft, wer faellt, steht nach 3 s
+wieder auf. Die Anzeige oben links zeigt Ping, Verlust, Spielerzahl und
+Datenrate.
+
+---
+
+## 29. Werkzeuge und Produktion
+
+Dieses Kapitel ist fuer die Arbeit *an* einem Spiel: Welten bauen,
+Daten vorbereiten, schneller ausprobieren, Ruckler finden, Fehler
+nachvollziehen und das fertige Spiel verteilen.
+
+| Werkzeug | wo | wofuer |
+|----------|----|--------|
+| Welteneditor | `engine.editor`, Start `game.EditorMain` | Welten mit der Maus bauen statt Text tippen |
+| Datenzugriff | `engine.assets.Resources` | Dateien aus dem Quellordner oder dem Jar |
+| Backen | `engine.assets.AssetBaker`, `mvn package -Pbacken` | Texturen und Detailstufen vorab, Welten pruefen |
+| Neuladen | `engine.tools.HotReload` | Shader, Texturen, Sprachen, Welten im laufenden Spiel |
+| Leistungsanzeige | `engine.tools.FrameStats`, Taste `F3` | Zeiten, Speicher, Speicherbereinigung, Ruckler |
+| Absturzbericht | `engine.tools.CrashReport` | Datei mit allem, was man zum Fehler braucht |
+| Helfer | `engine.jobs.Jobs` | Arbeit auf mehrere Prozessorkerne verteilen |
+| Installer | `mvn verify -Pinstaller` | Spiel mit eigener Java-Laufzeit zum Weitergeben |
+
+### Der Welteneditor
+
+```
+mvn compile exec:java -Dexec.mainClass=com.example.game.EditorMain -Dexec.args=dorf
+```
+
+Ohne Namen oeffnet er `default`. Gibt es die Welt noch nicht, beginnt er
+mit Himmel, Sonne und Boden. Gestartet wird aus dem Projektordner, dann
+speichert `Strg+S` direkt nach `src/main/resources/worlds/<name>.world`.
+
+```
++-------------------------------------------------------------+
+| Speichern  Rueckgaengig  Wiederholen  Raster  Probespielen  |
+| + Wuerfel  + Kugel  + Licht  + Startpunkt                   |
++----------+---------------------------------+----------------+
+| Inhalt   |                                 | Eigenschaften  |
+| kiste 82 |        die Welt, wie im Spiel   | Zeilen des     |
+| lampe 89 |        Punkte = Lichter, Start- | Eintrags zum   |
+| ...      |        punkte, Sonden, Zonen    | Bearbeiten     |
++----------+---------------------------------+----------------+
+| dorf *  |  kiste (1.25 0.50 0.00)  |  Verschieben X          |
++-------------------------------------------------------------+
+```
+
+| Eingabe | Wirkung |
+|---------|---------|
+| Maus links | Teil auswaehlen (Objekte am Umriss, alles andere am Punkt) |
+| Pfeilspitze ziehen | entlang der Achse verschieben (rot X, gruen Y, blau Z) |
+| rechte Maus halten | umsehen; dabei `W A S D` fliegen, `Q E` runter/hoch, Umschalt schnell, Rad Tempo |
+| Rad ohne rechte Maus | vor- und zurueckfahren |
+| `G` / `R` / `S` | verschieben / drehen / skalieren mit der Maus, wie in Blender |
+| `X` `Y` `Z` | waehrend `G R S`: nur diese Achse (noch einmal: wieder frei) |
+| Maus links oder Eingabe | bestaetigen |
+| Esc oder rechte Maus | abbrechen, alles springt zurueck |
+| `Strg` halten | Raster kurz umschalten (0,25 m, 15 Grad, 0,1 fach) |
+| `Entf` / `Strg+D` | loeschen / verdoppeln |
+| `Strg+Z` / `Strg+Y` | rueckgaengig / wiederholen (200 Schritte) |
+| `F` | Kamera auf die Auswahl |
+| `F5` | probespielen: Welt frisch laden, laufen, springen, Physik; `F5` oder Esc zurueck |
+
+**Wie er arbeitet.** Der Editor aendert die Weltdatei selbst, Zeile fuer
+Zeile. Kommentare, Leerzeilen, Reihenfolge und Abstaende bleiben, wie
+sie sind; beim Verschieben werden nur die drei Zahlen ersetzt. Deshalb
+kann man jederzeit weiter von Hand in der Datei arbeiten - speichert man
+sie im Texteditor, laedt der Welteneditor sie neu.
+
+Ein **Eintrag** ist eine platzierbare Zeile (`object`, `model`, `light`,
+`spot`, `spawn`, `player`, `probe`, `zone`, `sound`, `decal`, `fire`,
+`smoke`, `sparks`, `particles`, `vehicle`, `ragdoll`) mit den Zeilen,
+die direkt darunter zu ihr gehoeren (`rotate`, `scale`, `collider`,
+`item`, `body`, `play`, `feet`, `look`, `face`, `adopt`, `decalnormal`).
+Im Feld "Eigenschaften" stehen genau diese Zeilen; aendern und
+"Uebernehmen" baut die Welt neu. Ein Tippfehler zeigt sich unten mit
+Zeilennummer, die alte Welt bleibt stehen, bis die Zeile stimmt.
+
+Drehen und Skalieren gibt es fuer `object` und `model`; fehlt die
+`rotate`- oder `scale`-Zeile, legt der Editor sie an. Waehrend man
+zieht, bewegt er die Dinge direkt; erst Einfuegen, Loeschen, Rueckgaengig
+oder "Uebernehmen" laden die Welt neu. Probespielen laedt immer frisch,
+damit Koerper und Kollision stimmen.
+
+Beim Schliessen mit ungespeicherten Aenderungen landet eine Sicherung in
+`editor-sicherung/<name>.world`.
+
+**Zu beachten:** `scatter` und `plant` streuen zufaellig, der Zufall
+haengt an der Zeilennummer. Fuegt man darueber Zeilen ein, liegen die
+Steine und Baeume anders. Regionen (`stream`) sind eigene Dateien, die
+Formen und Stoffe der Hauptwelt benutzen; sie bearbeitet man weiter als
+Text, der Editor zeigt nur die Hauptwelt.
+
+**Eigener Editor.** `Editor` ist ein normales `Game`. Ein Spiel kann
+davon erben und eigene Knoepfe oder Pruefungen ergaenzen. Das
+Dokument ist auch ohne Fenster nutzbar:
+
+```java
+WorldDocument doc = WorldDocument.parse(Files.readString(datei));
+WorldDocument.Entry kiste = doc.entries().get(0);
+doc.move(kiste, 2.0f, 0.5f, 0.0f);          // nur die Zahlen aendern sich
+doc.rotate(kiste, 0.0f, 90.0f, 0.0f);       // legt "rotate" an oder aendert sie
+doc.undo();
+Files.writeString(datei, doc.text());
+```
+
+`WorldFile` kann Welten jetzt auch aus Text laden und meldet, welche
+Zeile welches Ding erzeugt hat:
+
+```java
+new WorldFile().made((zeile, ding) -> System.out.println(zeile + ": " + ding))
+        .loadText(world, text);
+```
+
+### Woher die Dateien kommen
+
+Alle Teile der Engine lesen ueber `Resources.open("/worlds/dorf.world")`.
+Startet man aus dem Projektordner, kommt die Datei aus
+`src/main/resources` - so wirken Aenderungen ohne neues Bauen. Sonst
+kommt sie aus dem Jar.
+
+```
+-Dagej.quellen=<ordner>   anderer Quellordner
+-Dagej.quellen=aus        immer aus dem Jar lesen
+```
+
+### Backen: Daten vorab vorbereiten
+
+Beim ersten Start komprimiert die Engine alle Texturen und rechnet
+Detailstufen fuer grosse Formen. Das dauert und wird in `~/.agej`
+gespeichert. Mit **Backen** passiert das beim Bauen:
+
+```
+mvn package -Pbacken
+```
+
+Der `AssetBaker` laeuft vor dem Jar und
+
+* laedt jede Welt aus `worlds/` und jedes Modell aus `models/` -
+  ein Fehler bricht das Bauen mit Zeilennummer ab,
+* prueft, dass jede Sprachdatei dieselben Schluessel hat,
+* komprimiert alle Texturen der Welten (BC1, BC3, BC5 mit allen
+  Mip-Stufen) und die Bodenschichten nach `baked/texturen/`,
+* rechnet die Detailstufen aller Formen ab 4096 Dreiecken nach
+  `baked/lod/`,
+* schreibt `baked/inhalt.txt` mit allen Dateien und Groessen.
+
+Die Dateien heissen nach einem Fingerabdruck der Quelle. Aendert sich
+ein Bild, passt der alte Fingerabdruck nicht mehr und die Engine rechnet
+neu. Reihenfolge beim Laden: `~/.agej` -> gebacken im Jar -> neu rechnen
+und in `~/.agej` ablegen. `F3` zeigt unter `Daten`, woher es kam.
+
+```
+java -cp target/classes:<klassenpfad> com.example.engine.assets.AssetBaker ziel/baked
+-Dagej.speicher=<ordner>   anderer Zwischenspeicher statt ~/.agej, "aus" = keiner
+```
+
+### Neuladen im laufenden Spiel
+
+Laeuft das Spiel aus dem Projektordner, beobachtet es
+`src/main/resources`. Speichert man dort
+
+| Datei | passiert |
+|-------|----------|
+| `shaders/*.vert *.frag *.comp` | betroffene Programme neu uebersetzt; bei einem Fehler bleibt das alte, die Meldung steht auf der Konsole |
+| `textures/...` | Texturen mit diesem Bild neu geladen |
+| `lang/*.properties` | aktuelle Sprache neu gelesen |
+| `worlds/*.world` | `worldChanged(name)` im Spiel wird gerufen |
+
+Beim Shader bleibt die Programmnummer gleich und die gesetzten Werte
+bleiben erhalten, das Spiel merkt nichts. Welten laedt die Engine nicht
+von selbst neu, weil nur das Spiel weiss, was dabei mit Spielern und
+Punkten passieren soll:
+
+```java
+@Override
+protected void worldChanged(String name) {
+    if (name.equals("dorf")) {
+        Vertex start = load("dorf");
+        bake();
+        player.body.position.set(start);
+    }
+}
+```
+
+`-Dagej.neuladen=aus` schaltet es ab.
+
+### Leistungsanzeige
+
+`F3` (Aktion `leistung`) blendet oben rechts die Anzeige ein und
+schreibt dabei beide Berichte auf die Konsole.
+
+```
++---------------------------------------------+
+| ||||||||||||||||||||||| |||||||||||         |  Bildzeiten der letzten 240 Bilder
+|---------------------------------------------|  Linien: 16,7 ms (60/s), 33 ms (30/s)
+| 60 Bilder/s   16.4 ms   99%: 17.9   max 21  |  gruen, gelb, rot
+|   Eingabe 0.2  Spiel 1.1  Physik 0.8 ...    |  Prozessorzeit je Abschnitt
+| Grafikkarte  9.8 ms, 180 Aufrufe, 420 Tsd.  |
+| Neu belegt   22 KB pro Bild                 |  Muell fuer die Speicherbereinigung
+| Bereinigung  4 mal, 12 ms, in 4 Bildern     |
+| Speicher     180 / 2048 MB, direkt 6 MB     |
+| Helfer       7 Faeden, 5120 Aufteilungen    |
+| Daten        31 gebacken, 0 gespeichert     |
+| Ruckler      2                              |
+|   48.1 ms, am laengsten Grafik mit 40 ms    |
++---------------------------------------------+
+```
+
+Die Abschnitte kommen aus der Spielschleife: `Eingabe`, `Spiel`
+(`update`), `Ton`, `Physik` (`fixedUpdate`), `Welt`, `Animation`,
+`Grafik` (Prozessorseite), `Oberflaeche`, `Anzeige` (Warten auf den
+Bildtausch, also meist die Grafikkarte) und `Warten` (Bildratengrenze).
+Eigene Abschnitte:
+
+```java
+protected void update(float dt) {
+    stats.begin("KI");
+    gegnerDenken(dt);
+    stats.begin("Spiel");
+}
+```
+
+Ein **Ruckler** ist ein Bild ab 33 ms (`stats.hitchFrom(25)` aendert
+das). Jeder Ruckler merkt sich den laengsten Abschnitt und ob in diesem
+Bild die Speicherbereinigung lief - so sieht man sofort, ob es die
+Grafik, das Spiel oder der Muell war. Die ersten zwei Sekunden nach dem
+Laden zaehlen nicht.
+
+### Absturzberichte
+
+Stuerzt das Spiel ab, egal in welchem Faden, entsteht
+`absturz/absturz-<datum-zeit>.txt` (beim installierten Spiel unter
+`~/.agej/absturz`). Darin stehen der Fehler mit allen Ursachen, Java,
+Betriebssystem, Kerne, Speicher, die Grafikkarte, die Einstellungen,
+die Leistungsanzeige mit den letzten Rucklern, die letzten 400
+Konsolenzeilen und was jeder Faden gerade tat. Eigene Angaben:
+
+```java
+CrashReport.detail("Runde", () -> "Welle " + welle + ", " + gegner.size() + " Gegner");
+```
+
+### Helfer: mehrere Kerne nutzen
+
+`Jobs` startet beim ersten Gebrauch einen Faden je Kern (ohne den
+Hauptfaden, hoechstens 8). `parallel` teilt Arbeit in Stuecke; der
+Hauptfaden rechnet mit und wartet, bis alle fertig sind:
+
+```java
+Jobs.parallel(gegner.size(), 8, (von, bis) -> {
+    for (int i = von; i < bis; i++) {
+        gegner.get(i).wegPlanen();          // jeder nur mit seinen eigenen Daten
+    }
+});
+Future<Karte> karte = Jobs.later(() -> Karte.berechnen(seed));   // im Hintergrund
+```
+
+Regeln: jedes Stueck aendert nur seine eigenen Daten; keine
+OpenGL-Aufrufe; nichts in die Szene oder Welt einfuegen oder entfernen.
+Ein Fehler in einem Stueck kommt beim Aufrufer als Ausnahme an.
+
+Die Engine nutzt die Helfer selbst:
+
+| Arbeit | aufgeteilt nach |
+|--------|-----------------|
+| Figuren animieren (`scene.animate`) | Figur; Figuren mit Fuss-IK rechnen allein |
+| Physik: Beruehrungen berechnen | Koerperpaar; Ergebnis in fester Reihenfolge, also gleich wie mit einem Kern |
+| Verdeckungstest | Ding |
+| Detailstufen beim Laden (`bake`) | Form |
+| Umgebungslicht des Gelaendes | Zeile der Hoehenkarte |
+| Backen | Textur, Boden, Form |
+
+`-Dagej.helfer=0` rechnet alles im Hauptfaden (zum Vergleichen).
+
+### Speicherbereinigung ohne Ruckler
+
+Java raeumt nicht mehr gebrauchten Speicher selbst weg. Je mehr pro Bild
+neu belegt wird, desto oefter muss es das tun. Die Engine belegt in der
+Spielschleife kaum noch etwas neu: Uniform-Namen, Textur-Schluessel,
+Beruehrungen, Szenenbeobachtung, Gras-Zellen, Lichtproben, Hochlade-
+Puffer und Beschriftungen werden wiederverwendet. Gemessen mit `F3`
+(`Neu belegt`): im Dorf von 43 auf 22 KB je Bild, in der Landschaft von
+384 auf 246 KB - bei 60 Bildern je Sekunde laeuft die Bereinigung damit
+etwa einmal pro Minute fuer wenige Millisekunden.
+
+Nach jedem Laden (`bake()`) raeumt die Engine einmal gruendlich auf,
+damit der Muell vom Laden nicht mitten im Spiel weggeraeumt wird.
+
+Fuer eigenen Code in `update` und `fixedUpdate`:
+
+* Listen und Felder einmal anlegen und mit `clear()` wiederverwenden.
+* Keine Texte pro Bild zusammensetzen; Anzeigen nur aendern, wenn sich
+  der Wert aendert.
+* `Map<Integer, ...>` und `Map<Long, ...>` packen jeden Schluessel ein;
+  bei vielen Zugriffen pro Bild lieber Felder oder Arrays.
+* Kleine `new Vertex(...)` in kurzen Rechnungen sind in Ordnung, die
+  raeumt Java fast kostenlos weg.
+
+Startet man das Spiel selbst, helfen diese Einstellungen:
+
+```
+java -XX:+UseG1GC -XX:MaxGCPauseMillis=4 -Xms512m -jar agej.jar
+java -XX:+UseZGC -XX:+ZGenerational -jar agej.jar        (Java 21, fast pausenlos)
+```
+
+Der Installer setzt die erste Zeile schon.
+
+### Installer
+
+```
+mvn verify -Pinstaller
+```
+
+baut nach den Pruefungen und dem Backen mit `jpackage` das Spiel samt
+eigener, verkleinerter Java-Laufzeit nach `target/installer/AGEJ`
+(etwa 100 MB). Darin startet `bin/AGEJ` (Windows `AGEJ.exe`) das Spiel,
+auch ohne installiertes Java. Einstellungen und Absturzberichte liegen
+dann unter `~/.agej`.
+
+```
+-Dinstaller.typ=msi    Windows-Installer (braucht das WiX Toolset)
+-Dinstaller.typ=deb    Linux-Paket, rpm geht auch
+-Dinstaller.typ=dmg    macOS
+-Dspiel.name=MeinSpiel anderer Name
+```
+
+`jpackage` gehoert zum JDK ab Version 17 und baut immer fuer das
+System, auf dem es laeuft.
+
+---
+
+## 30. Wenn etwas nicht geht
+
+* **Das Spiel ist abgestuerzt**: im Ordner `absturz/` (installiert:
+  `~/.agej/absturz`) liegt ein Bericht mit Fehler, System und den
+  letzten Meldungen (Kapitel 29).
+* **Es ruckelt**: `F3`, unten unter `Ruckler` steht, welcher Abschnitt
+  am laengsten brauchte und ob die Speicherbereinigung lief. Steigt
+  `Neu belegt` stark, belegt eigener Code pro Bild zu viel (Kapitel 29).
+* **Aenderung an Shader oder Bild wirkt nicht**: Neuladen gibt es nur,
+  wenn das Spiel aus dem Projektordner startet. Bei Shaderfehlern bleibt
+  der alte Stand, die Meldung steht auf der Konsole.
+* **Der Editor speichert nicht in das Projekt**: aus dem Projektordner
+  starten; sonst landet die Datei unter `welten/` im Startordner.
+* **Erster Start dauert lange**: ohne Backen werden Texturen erst dann
+  komprimiert. `mvn package -Pbacken` erledigt das beim Bauen.
 * **Zu dunkel oder zu hell**: `exposure` in der Weltdatei.
 * **Schatten zu grob**: `cascades 3` verwenden; mit `cascades 1`
   deckt eine Karte alles und wird grob.
@@ -2647,6 +3947,37 @@ stream landschaft 128 320        Ordner, Regionsgroesse in m, Reichweite in m
   `~/.agej/shader/` loeschen.
 * **Etwas fehlt nur mit moderner Stufe**: `renderer.gpuCulling(false)`
   zum Vergleich, dann `-Dagej.gl=33`; aendert sich etwas, bitte melden.
+* **"Animation 'x' gibt es nicht"** beim Animator: der Name im
+  `state(...)` oder `Motion.line(...).add(...)` muss genau so heissen
+  wie in der Datei (`model.animations()`).
+* **Figur rutscht beim Laufen**: Wurzelbewegung einschalten
+  (`rootMotion(true)`) oder das Tempo der Mischlinie an die echten
+  Geschwindigkeiten der Animationen anpassen.
+* **Figur laeuft mit Wurzelbewegung auf der Stelle**: die Animation
+  bewegt die Huefte nicht (in Blender "In Place" ausgeschaltet
+  exportieren) oder die Wurzel ist falsch (`an.root("Hips")`).
+* **Fuss-IK tut nichts**: Beine nicht erkannt (`figur.hasFeet()`), dann
+  die Knochen umbenennen oder Mixamo-Namen nutzen; oder unter der Figur
+  ist kein Boden, den `world.raycast` trifft.
+* **Uebertragene Animation verdreht Arme**: die Ruhehaltungen
+  unterscheiden sich stark (T-Pose gegen A-Pose). Beide Modelle in
+  derselben Ruhehaltung exportieren.
+* **Gesicht bewegt sich nicht**: `figur.face().shapes()` zeigt die
+  Formen; heisst keine wie erwartet, `set("Name", ...)` mit dem echten
+  Namen nutzen.
+* **Kiste zittert oder versinkt im Boden**: sehr leichte Dinge auf sehr
+  schweren (1 kg unter 1000 kg) mag keine Physik; Massen naeher
+  zusammen waehlen. Sehr duenne Bretter lieber etwas dicker machen.
+* **Koerper fliegt beim Start weg**: er steckt schon in etwas drin -
+  etwas hoeher setzen.
+* **Beweglicher Koerper faellt durch das Gelaende**: er ist schneller als
+  gedacht und kleiner als 2 cm - `bullet = true`.
+* **Figur kommt eine Stufe nicht hinauf**: hoeher als `stepHeight`
+  (35 cm) oder die Oberkante ist schraeger als `slopeLimit`.
+* **Stoffpuppe zappelt**: Gelenke ohne Reibung; `friction` an den
+  Gelenken erhoehen oder `angularDamping` der Teile.
+* **Auto kippt in Kurven**: langsamer lenken, `downforce` erhoehen oder
+  den Rumpf flacher bauen (tiefer Schwerpunkt).
 * **Kein Ton**: `audio.load` gibt `null` zurueck, wenn die Datei fehlt;
   `NightSounds` weicht beim Schritt auf ein erzeugtes Geraeusch aus.
   "Kein Tonausgang" heisst: kein Geraet gefunden - das Spiel laeuft
@@ -2661,3 +3992,42 @@ stream landschaft 128 320        Ordner, Regionsgroesse in m, Reichweite in m
 * **Doppler klingt komisch**: `at(...)` nur einmal je Bild aufrufen.
   Spruenge schneller als 150 m/s gelten als Versetzen und machen keinen
   Doppler.
+* **Gegner laeuft gegen die Wand**: es gibt kein Netz (`world.navMesh()`
+  ist `null`) - `world.bakeNav(...)` nach dem Laden aufrufen, oder die
+  Wand liegt ausserhalb des gebackenen Bereichs.
+* **Weg fuehrt nicht auf die Plattform**: die Stufe ist hoeher als
+  `climb` oder die Rampe steiler als `slope`; `netz.mesh(...)` anzeigen
+  lassen und nachsehen, wo das Netz aufhoert.
+* **Netz fehlt unter niedrigen Dingen**: unter Tischen ist weniger Platz
+  als `agentHeight` - gewollt.
+* **Gamepad tut nichts**: erst im Spiel einstecken genuegt; wird es
+  nicht erkannt, kennt GLFW es nicht als Gamepad (Steam-Eingabe
+  ausschalten oder ein anderes Pad probieren). Der Reiter "Steuerung"
+  zeigt, ob eines verbunden ist.
+* **Taste reagiert nicht mehr**: sie wurde umbelegt - in den Optionen
+  "Standardbelegung" druecken oder die Zeilen `taste.*` aus `agej.cfg`
+  loeschen.
+* **Text zeigt "nacht.xyz"**: der Schluessel fehlt in der Sprachdatei
+  oder das Buendel wurde nicht mit `Language.bundle(...)` geladen.
+* **Zeichen fehlen**: die Schrift kennt nur westeuropaeische Zeichen
+  (`FontAtlas.CHARS`); andere werden ausgelassen.
+* **Vollbild auf dem falschen Bildschirm**: das Fenster erst auf den
+  gewuenschten Bildschirm ziehen, dann umschalten - es nimmt den, auf
+  dem es gerade liegt.
+* **Einstellungen vergessen**: `agej.cfg` liegt im Arbeitsordner; wer das
+  Spiel aus einem anderen Ordner startet, bekommt eine neue Datei.
+* **Online: "Keine Antwort vom Server"**: falsche Adresse, der Server
+  laeuft nicht, oder eine Firewall sperrt UDP 7790 - auf dem
+  Server-Rechner die Freigabe fuer Java erlauben.
+* **Online: "Anschluss 7790 ist belegt"**: auf diesem Rechner laeuft
+  schon ein Server (oder ein zweites Spiel).
+* **Eigene Figur ruckelt online**: die eigene `Simulation` rechnet nicht
+  wie auf dem Server - sie darf nichts ausser Zustand und Befehl
+  benutzen (keine Zufallszahlen, keine Uhrzeit, keine Liste, die nur
+  der Server kennt). `client.corrections()` zaehlt die Abgleiche.
+* **Treffer werden nicht gezaehlt**: die Art hat keine Kapsel
+  (`server.hitboxes.add(...)`), eine Wand liegt dazwischen, oder der
+  Ping ist hoeher als `maxRewind` erlaubt.
+* **Spieler wird "wegen Betrug" getrennt, obwohl er ehrlich ist**: sehr
+  schlechte Leitung mit riesigen Paketschueben; `antiCheat.maxBurst`
+  oder `kickScore` erhoehen.

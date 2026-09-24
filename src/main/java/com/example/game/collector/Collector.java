@@ -1,18 +1,19 @@
 package com.example.game.collector;
 
 import com.example.engine.Game;
-import com.example.engine.Key;
 import com.example.engine.math.Vertex;
 import com.example.engine.mesh.Mesh;
 import com.example.engine.scene.Material;
 import com.example.engine.ui.Frame;
 import com.example.engine.ui.Label;
+import com.example.engine.ui.Language;
 import com.example.engine.world.Item;
 import com.example.engine.world.Player;
 
 public class Collector extends Game {
     private Player player;
     private Label counter;
+    private Label help;
     private int goal;
 
     public Collector() {
@@ -35,8 +36,9 @@ public class Collector extends Game {
         Frame hud = menus.overlay("hud");
         hud.at(24.0f, 24.0f);
         hud.size(360.0f, 0.0f);
+        Language.bundle("sammler");
         counter = hud.stack(new Label(""));
-        hud.stack(new Label("E aufheben   Esc beenden"));
+        help = hud.stack(new Label("").tint(gui.theme.textOff));
         hud.fitHeight();
         menus.open("hud");
 
@@ -46,11 +48,14 @@ public class Collector extends Game {
 
     @Override
     protected void update(float dt) {
-        if (pressed(Key.ESCAPE)) {
+        if (pressed("pause")) {
             quit();
         }
 
-        if (pressed(Key.E)) {
+        boolean pad = controls.padUsed();
+        help.key("sammler.hilfe", controls.describe("benutzen", pad), controls.describe("pause", pad));
+
+        if (pressed("benutzen")) {
             Item seen = world.look(camera.position, camera.forward());
 
             if (seen != null && player.inventory.take(world, seen)) {
@@ -78,8 +83,10 @@ public class Collector extends Game {
     private void showCount() {
         int found = player.inventory.size();
 
-        counter.caption = found >= goal
-                ? "Alle Kristalle gefunden!"
-                : "Kristalle: " + found + " von " + goal;
+        if (found >= goal) {
+            counter.key("sammler.fertig");
+        } else {
+            counter.key("sammler.zahl", found, goal);
+        }
     }
 }

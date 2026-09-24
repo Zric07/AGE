@@ -10,6 +10,8 @@ import static org.lwjgl.opengl.GL33.*;
 
 public class Text {
     private static final int ATLAS_SIZE = 34;
+    private static final int LARGE_SIZE = 84;
+    private static final float LARGE_FROM = 1.05f;
     private static final int MAX_QUADS = 8192;
     private static final int FLOATS_PER_VERTEX = 8;
     private static final int FLOATS_PER_QUAD = FLOATS_PER_VERTEX * 6;
@@ -24,10 +26,25 @@ public class Text {
 
     private int screenWidth = 1;
     private int screenHeight = 1;
+    private float offsetX;
+    private float offsetY;
+    private final float[] clips = new float[16 * 4];
+    private int clipDepth;
+    private int clipStash;
+    private boolean measuring;
+    private float density = 1.0f;
+    private int frame;
+
+    public static Text measuring() {
+        Text text = new Text();
+        text.font.measure(ATLAS_SIZE, LARGE_SIZE);
+        text.measuring = true;
+        return text;
+    }
 
     public void init(Shader shader) {
         program = shader.load("text");
-        font.create(ATLAS_SIZE);
+        font.create(ATLAS_SIZE, LARGE_SIZE);
 
         vao = glGenVertexArrays();
         vbo = glGenBuffers();
@@ -55,10 +72,76 @@ public class Text {
 
         vertices.clear();
         quads = 0;
+        frame++;
+        offsetX = 0.0f;
+        offsetY = 0.0f;
+        clipDepth = 0;
+    }
+
+    public int frame() {
+        return frame;
+    }
+
+    public int quads() {
+        return quads;
+    }
+
+    public void offset(float x, float y) {
+        offsetX = x;
+        offsetY = y;
+    }
+
+    public float offsetX() {
+        return offsetX;
+    }
+
+    public float offsetY() {
+        return offsetY;
+    }
+
+    public void clip(float x, float y, float w, float h) {
+        float x0 = x + offsetX;
+        float y0 = y + offsetY;
+        float x1 = x0 + w;
+        float y1 = y0 + h;
+
+        if (clipDepth > 0) {
+            int o = (clipDepth - 1) * 4;
+            x0 = Math.max(x0, clips[o]);
+            y0 = Math.max(y0, clips[o + 1]);
+            x1 = Math.min(x1, clips[o + 2]);
+            y1 = Math.min(y1, clips[o + 3]);
+        }
+
+        if (clipDepth < clips.length / 4) {
+            int o = clipDepth * 4;
+            clips[o] = x0;
+            clips[o + 1] = y0;
+            clips[o + 2] = Math.max(x0, x1);
+            clips[o + 3] = Math.max(y0, y1);
+            clipDepth++;
+        }
+    }
+
+    public void unclip() {
+        clipDepth = Math.max(clipDepth - 1, 0);
+    }
+
+    public int clipped() {
+        return clipDepth;
+    }
+
+    public void noClip(boolean off) {
+        if (off) {
+            clipStash = clipDepth;
+            clipDepth = 0;
+        } else {
+            clipDepth = clipStash;
+        }
     }
 
     public void end() {
-        if (quads == 0) {
+        if (quads == 0 || measuring) {
             return;
         }
 
@@ -88,7 +171,39 @@ public class Text {
     }
 
     public void rect(float x, float y, float w, float h, float[] color) {
-        quad(x, y, w, h, font.solidLeft(), font.solidRight(), 0.35f, 0.65f, color);
+        quad(x, y, w, h, font.solidLeft(), font.solidRight(), font.solidTop(), font.solidBottom(), color);
+    }
+
+    public void line(float x1, float y1, float x2, float y2, float thickness, float[] color) {
+        float dx = x2 - x1;
+        float dy = y2 - y1;
+        float length = (float) Math.sqrt(dx * dx + dy * dy);
+
+        if (length < 1e-4f || quads >= MAX_QUADS) {
+            return;
+        }
+        if (measuring) {
+            quads++;
+            return;
+        }
+
+        float nx = -dy / length * thickness * 0.5f;
+        float ny = dx / length * thickness * 0.5f;
+        float u = (font.solidLeft() + font.solidRight()) * 0.5f;
+        float v = (font.solidTop() + font.solidBottom()) * 0.5f;
+        float ax = x1 + offsetX;
+        float ay = y1 + offsetY;
+        float bx = x2 + offsetX;
+        float by = y2 + offsetY;
+
+        vertex(ax + nx, ay + ny, u, v, color);
+        vertex(ax - nx, ay - ny, u, v, color);
+        vertex(bx - nx, by - ny, u, v, color);
+
+        vertex(ax + nx, ay + ny, u, v, color);
+        vertex(bx - nx, by - ny, u, v, color);
+        vertex(bx + nx, by + ny, u, v, color);
+        quads++;
     }
 
     public void outline(float x, float y, float w, float h, float[] color, float thickness) {
@@ -101,12 +216,18 @@ public class Text {
     public void draw(String text, float x, float y, float scale, float[] color) {
         float cursor = x;
 
-        for (int i = 0; i < text.length(); i++) {
-            int index = font.index(text.charAt(i));
-            float step = font.advance(text.charAt(i)) * scale;
+        int face = face(scale);
+        float real = real(face, scale);
+        float tall = font.lineHeight(face) * real;
 
-            if (index >= 0) {
-                quad(cursor, y, step, height(scale), font.left(index), font.right(index), 0.0f, 1.0f, color);
+        for (int i = 0; i < text.length(); i++) {
+            char character = text.charAt(i);
+            int index = font.index(character);
+            float step = font.advance(face, character) * real;
+
+            if (index > 0) {
+                quad(cursor, y, step, tall, font.left(face, index), font.right(face, index),
+                        font.top(face, index), font.bottom(face, index), color);
             }
 
             cursor += step;
@@ -114,14 +235,45 @@ public class Text {
     }
 
     public float width(String text, float scale) {
-        return font.width(text) * scale;
+        int face = face(scale);
+        return font.width(face, text) * real(face, scale);
     }
 
     public float height(float scale) {
-        return font.lineHeight() * scale;
+        int face = face(scale);
+        return font.lineHeight(face) * real(face, scale);
+    }
+
+    public void density(float pixelsPerUnit) {
+        density = Math.max(pixelsPerUnit, 0.1f);
+    }
+
+    private int face(float scale) {
+        return scale * density >= LARGE_FROM ? FontAtlas.LARGE : FontAtlas.SMALL;
+    }
+
+    private float real(int face, float scale) {
+        return face == FontAtlas.LARGE ? scale * ATLAS_SIZE / LARGE_SIZE : scale;
+    }
+
+    public String fit(String text, float room, float scale) {
+        if (width(text, scale) <= room) {
+            return text;
+        }
+
+        String dots = "…";
+        int length = text.length();
+
+        while (length > 0 && width(text.substring(0, length), scale) + width(dots, scale) > room) {
+            length--;
+        }
+        return text.substring(0, length) + dots;
     }
 
     public void destroy() {
+        if (measuring) {
+            return;
+        }
         glDeleteVertexArrays(vao);
         glDeleteBuffers(vbo);
 
@@ -131,7 +283,43 @@ public class Text {
 
     private void quad(float x, float y, float w, float h,
                       float u0, float u1, float v0, float v1, float[] color) {
-        if (quads >= MAX_QUADS) {
+        if (quads >= MAX_QUADS || w <= 0.0f || h <= 0.0f) {
+            return;
+        }
+
+        x += offsetX;
+        y += offsetY;
+
+        if (clipDepth > 0) {
+            int o = (clipDepth - 1) * 4;
+            float x0 = Math.max(x, clips[o]);
+            float y0 = Math.max(y, clips[o + 1]);
+            float x1 = Math.min(x + w, clips[o + 2]);
+            float y1 = Math.min(y + h, clips[o + 3]);
+
+            if (x1 <= x0 || y1 <= y0) {
+                return;
+            }
+
+            float du = (u1 - u0) / w;
+            float dv = (v1 - v0) / h;
+            float nu0 = u0 + (x0 - x) * du;
+            float nu1 = u0 + (x1 - x) * du;
+            float nv0 = v0 + (y0 - y) * dv;
+            float nv1 = v0 + (y1 - y) * dv;
+
+            x = x0;
+            y = y0;
+            w = x1 - x0;
+            h = y1 - y0;
+            u0 = nu0;
+            u1 = nu1;
+            v0 = nv0;
+            v1 = nv1;
+        }
+
+        if (measuring) {
+            quads++;
             return;
         }
 

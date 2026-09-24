@@ -14,6 +14,9 @@ import com.example.engine.scene.Scene;
 import static org.lwjgl.opengl.GL33.*;
 
 public class Particles {
+    private static final String[] NAME_CASCADE_CENTRE = Shader.names("uCascadeCentre[", 32);
+    private static final String[] NAME_CASCADE_END = Shader.names("uCascadeEnd[", 32);
+    private static final String[] NAME_CASCADE_MATRIX = Shader.names("uCascadeMatrix[", 32);
     public static final int MAX = 32768;
     static final int FLOATS = 16;
     private static final int BYTES = FLOATS * Float.BYTES;
@@ -201,11 +204,11 @@ public class Particles {
         glUniform1i(glGetUniformLocation(p, "uCascadeCount"), light.cascades.count());
 
         for (int i = 0; i < light.cascades.count(); i++) {
-            glUniformMatrix4fv(glGetUniformLocation(p, "uCascadeMatrix[" + i + "]"), false,
+            glUniformMatrix4fv(glGetUniformLocation(p, NAME_CASCADE_MATRIX[i]), false,
                     light.cascades.matrix(i).toArray());
             Vertex centre = light.cascades.centre(i);
-            glUniform3f(glGetUniformLocation(p, "uCascadeCentre[" + i + "]"), centre.x, centre.y, centre.z);
-            glUniform1f(glGetUniformLocation(p, "uCascadeEnd[" + i + "]"), light.cascades.end(i));
+            glUniform3f(glGetUniformLocation(p, NAME_CASCADE_CENTRE[i]), centre.x, centre.y, centre.z);
+            glUniform1f(glGetUniformLocation(p, NAME_CASCADE_END[i]), light.cascades.end(i));
         }
 
         glUniform1i(glGetUniformLocation(p, "uShadowBase"), light.shadowBase);

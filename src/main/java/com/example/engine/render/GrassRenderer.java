@@ -16,6 +16,8 @@ import static org.lwjgl.opengl.GL33.*;
 public final class GrassRenderer {
     public static final float CELL = 16.0f;
 
+    public float density = 1.0f;
+
     static final class Cell {
         final int x;
         final int z;
@@ -34,6 +36,10 @@ public final class GrassRenderer {
     private int bladeBuffer;
 
     private final Map<Long, Cell> cells = new HashMap<>();
+    private int filledX;
+    private int filledZ;
+    private int filledAround = -1;
+    private int filledCount = -1;
     private final List<Cell> visible = new ArrayList<>();
     private Terrain terrain;
     private Water water;
@@ -79,6 +85,7 @@ public final class GrassRenderer {
     void update(Terrain wanted, List<Water> waters, Vertex eye) {
         if (wanted != terrain || wanted != null && wanted.version != version) {
             cells.clear();
+            filledAround = -1;
             terrain = wanted;
             version = wanted == null ? -1 : wanted.version;
         }
@@ -94,16 +101,21 @@ public final class GrassRenderer {
         int cx = (int) Math.floor(eye.x / CELL);
         int cz = (int) Math.floor(eye.z / CELL);
 
-        for (int dz = -around; dz <= around; dz++) {
-            for (int dx = -around; dx <= around; dx++) {
-                long key = key(cx + dx, cz + dz);
+        if (cx != filledX || cz != filledZ || around != filledAround || cells.size() != filledCount) {
+            for (int dz = -around; dz <= around; dz++) {
+                for (int dx = -around; dx <= around; dx++) {
+                    long key = key(cx + dx, cz + dz);
 
-                if (!cells.containsKey(key)) {
-                    Cell cell = new Cell(cx + dx, cz + dz);
-                    bounds(terrain, cell.x, cell.z, cell.box);
-                    cells.put(key, cell);
+                    if (!cells.containsKey(key)) {
+                        Cell cell = new Cell(cx + dx, cz + dz);
+                        bounds(terrain, cell.x, cell.z, cell.box);
+                        cells.put(key, cell);
+                    }
                 }
             }
+            filledX = cx;
+            filledZ = cz;
+            filledAround = around;
         }
 
         Iterator<Cell> it = cells.values().iterator();
@@ -113,6 +125,7 @@ public final class GrassRenderer {
                 it.remove();
             }
         }
+        filledCount = cells.size();
     }
 
     public static void bounds(Terrain terrain, int cx, int cz, float[] box) {
@@ -155,7 +168,7 @@ public final class GrassRenderer {
                 continue;
             }
 
-            cell.draw = drawn(count, distance, reach);
+            cell.draw = (int) (drawn(count, distance, reach) * density);
 
             if (cell.draw > 0) {
                 visible.add(cell);
@@ -211,6 +224,7 @@ public final class GrassRenderer {
 
     void destroy() {
         cells.clear();
+        filledAround = -1;
         glDeleteVertexArrays(vao);
         glDeleteBuffers(bladeBuffer);
         glDeleteProgram(litProgram);

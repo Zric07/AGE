@@ -3,12 +3,13 @@ package com.example.engine.render;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.InputStream;
-
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
 import javax.imageio.ImageIO;
+
+import com.example.engine.assets.Resources;
 
 public final class Bitmap {
     public final int width;
@@ -34,7 +35,7 @@ public final class Bitmap {
             return provided.get();
         }
 
-        try (InputStream in = Bitmap.class.getResourceAsStream(resource)) {
+        try (InputStream in = Resources.open(resource)) {
             if (in == null) {
                 throw new IllegalArgumentException("Bild nicht gefunden: " + resource);
             }

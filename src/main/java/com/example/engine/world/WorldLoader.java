@@ -1,6 +1,14 @@
 package com.example.engine.world;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import com.example.engine.math.Vertex;
+import com.example.engine.physics.Joint;
+import com.example.engine.physics.Ragdoll;
+import com.example.engine.physics.RigidBody;
+import com.example.engine.physics.Shape;
+import com.example.engine.physics.Vehicle;
 import com.example.engine.scene.Scene;
 
 public class WorldLoader {
@@ -90,6 +98,27 @@ public class WorldLoader {
             target.scene.addProbe(probe.x, probe.y, probe.z);
         }
         target.physics.gravity = stagingWorld.physics.gravity;
+
+        List<Joint> joints = new ArrayList<>(stagingWorld.physics.dynamics.joints());
+
+        for (RigidBody body : new ArrayList<>(stagingWorld.bodies())) {
+            if (!(body.owner instanceof Collider) && body.shape() != null && body.shape().kind != Shape.Kind.TERRAIN) {
+                stagingWorld.remove(body);
+                target.add(body);
+            }
+        }
+        for (Joint joint : joints) {
+            target.physics.dynamics.add(joint);
+        }
+        for (Vehicle vehicle : stagingWorld.vehicles()) {
+            target.add(vehicle);
+        }
+        for (Ragdoll ragdoll : stagingWorld.ragdolls()) {
+            target.add(ragdoll);
+        }
+        stagingWorld.vehicles().clear();
+        stagingWorld.ragdolls().clear();
+        stagingWorld.physics.clear();
 
         staging.nodes().clear();
         staging.lights().clear();

@@ -14,6 +14,9 @@ import com.example.engine.terrain.Water;
 import static org.lwjgl.opengl.GL33.*;
 
 final class WaterRenderer {
+    private static final String[] NAME_MORPH = Shader.names("uMorph[", 32);
+    private static final String[] NAME_WAVES = Shader.names("uWaves[", 32);
+    private static final String[] NAME_WAVE_SHAPE = Shader.names("uWaveShape[", 32);
     static final float LEAF = 32.0f;
     static final int MOST_LEVELS = 12;
     static final int MOST_NODES = 2048;
@@ -165,14 +168,14 @@ final class WaterRenderer {
             float steep = amplitude > 0.0f ? Math.min(0.55f / (k * amplitude * 6.0f), 1.0f) : 0.0f;
             float speed = (float) Math.sqrt(9.81 / k);
 
-            glUniform4f(glGetUniformLocation(program, "uWaves[" + i + "]"), (float) Math.cos(angle), (float) Math.sin(angle),
+            glUniform4f(glGetUniformLocation(program, NAME_WAVES[i]), (float) Math.cos(angle), (float) Math.sin(angle),
                     amplitude, length);
-            glUniform4f(glGetUniformLocation(program, "uWaveShape[" + i + "]"), steep, speed, 0.0f, 0.0f);
+            glUniform4f(glGetUniformLocation(program, NAME_WAVE_SHAPE[i]), steep, speed, 0.0f, 0.0f);
         }
 
         for (int level = 0; level < MOST_LEVELS; level++) {
             boolean last = level >= levels(water) - 1;
-            glUniform2f(glGetUniformLocation(program, "uMorph[" + level + "]"),
+            glUniform2f(glGetUniformLocation(program, NAME_MORPH[level]),
                     last ? 1e9f : range(level) * Terrain.MORPH, last ? 2e9f : range(level));
         }
 

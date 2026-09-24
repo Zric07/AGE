@@ -25,6 +25,7 @@ public class Model {
         Material material;
         int node;
         int skin = -1;
+        int morphs = -1;
     }
 
     static final class SkinData {
@@ -53,6 +54,7 @@ public class Model {
     static final int TRANSLATION = 0;
     static final int ROTATION = 1;
     static final int SCALE = 2;
+    static final int WEIGHTS = 3;
 
     static final int LINEAR = 0;
     static final int STEP = 1;
@@ -66,6 +68,8 @@ public class Model {
     final List<Part> parts = new ArrayList<>();
     final List<SkinData> skins = new ArrayList<>();
     final Map<String, Motion> motions = new LinkedHashMap<>();
+    final List<String[]> morphNames = new ArrayList<>();
+    final List<float[]> morphDefaults = new ArrayList<>();
     int[] order = new int[0];
 
     Vertex low = new Vertex();
@@ -81,6 +85,34 @@ public class Model {
 
     public static void forget(String resource) {
         LOADED.remove(resource);
+    }
+
+    public int adopt(Model source) {
+        return Retarget.copy(source, this);
+    }
+
+    public int adopt(Model source, java.util.Map<String, String> names) {
+        return Retarget.copy(source, this, names);
+    }
+
+    public List<String> bones() {
+        List<String> list = new ArrayList<>();
+
+        for (Joint joint : nodes) {
+            list.add(joint.name);
+        }
+        return list;
+    }
+
+    public List<String> shapes() {
+        List<String> list = new ArrayList<>();
+
+        for (String[] names : morphNames) {
+            for (String name : names) {
+                list.add(name);
+            }
+        }
+        return list;
     }
 
     public Actor spawn(Scene scene) {

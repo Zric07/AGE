@@ -3,6 +3,8 @@ package com.example.engine.render;
 import java.nio.ByteBuffer;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -14,6 +16,7 @@ import org.lwjgl.opengl.GL;
 import com.example.engine.scene.Material;
 import com.example.engine.scene.Node;
 import com.example.engine.scene.Scene;
+import com.example.engine.terrain.Terrain;
 
 import static org.lwjgl.opengl.EXTTextureFilterAnisotropic.*;
 import static org.lwjgl.opengl.GL33.*;
@@ -28,40 +31,143 @@ public class Textures {
     private static volatile boolean streaming;
 
     private final Map<String, Integer> loaded = new HashMap<>();
+    private final Map<Material, Keys> keys = new IdentityHashMap<>();
     private int white;
     private TextureStreamer streamer;
+
+    private static final int COLOR = 0;
+    private static final int NORMAL = 1;
+    private static final int SURFACE = 2;
+    private static final int ORM = 3;
+    private static final int GLOW = 4;
 
     public int color(Material m) {
         if (m.albedoMap == null && m.opacityMap == null) {
             return white();
         }
-        return get(colorKey(m), () -> withOpacity(m), true, TextureData.Kind.COLOR, m.albedoMap, m.opacityMap);
+        return get(keys(m).color, m, COLOR);
     }
 
     public int normal(Material m) {
         if (m.normalMap == null) {
             return 0;
         }
-        return get(normalKey(m), () -> {
-            Bitmap map = Bitmap.read(m.normalMap);
-            return m.normalFlipGreen ? map.flipGreen() : map;
-        }, false, TextureData.Kind.NORMAL, m.normalMap);
+        return get(keys(m).normal, m, NORMAL);
     }
 
     public int surface(Material m) {
         if (m.ormMap != null) {
-            return get(m.ormMap, () -> Bitmap.read(m.ormMap), false, TextureData.Kind.DATA, m.ormMap);
+            return get(m.ormMap, m, ORM);
         }
         if (m.occlusionMap == null && m.roughnessMap == null && m.metallicMap == null) {
             return white();
         }
-        return get(surfaceKey(m), () -> Bitmap.pack(read(m.occlusionMap), read(m.roughnessMap),
-                read(m.metallicMap)), false, TextureData.Kind.DATA, m.occlusionMap, m.roughnessMap, m.metallicMap);
+        return get(keys(m).surface, m, SURFACE);
     }
 
     public int emissive(Material m) {
-        return m.emissiveMap == null ? white()
-                : get(m.emissiveMap, () -> Bitmap.read(m.emissiveMap), true, TextureData.Kind.GLOW, m.emissiveMap);
+        return m.emissiveMap == null ? white() : get(m.emissiveMap, m, GLOW);
+    }
+
+    private Keys keys(Material m) {
+        Keys known = keys.get(m);
+
+        if (known == null || !known.same(m)) {
+            known = new Keys(m);
+            keys.put(m, known);
+        }
+        return known;
+    }
+
+    private static final class Keys {
+        final String albedo;
+        final String opacity;
+        final String normalMap;
+        final boolean flip;
+        final String occlusion;
+        final String roughness;
+        final String metallic;
+        final String color;
+        final String normal;
+        final String surface;
+
+        Keys(Material m) {
+            albedo = m.albedoMap;
+            opacity = m.opacityMap;
+            normalMap = m.normalMap;
+            flip = m.normalFlipGreen;
+            occlusion = m.occlusionMap;
+            roughness = m.roughnessMap;
+            metallic = m.metallicMap;
+            color = colorKey(m);
+            normal = normalKey(m);
+            surface = surfaceKey(m);
+        }
+
+        boolean same(Material m) {
+            return albedo == m.albedoMap && opacity == m.opacityMap && normalMap == m.normalMap
+                    && flip == m.normalFlipGreen && occlusion == m.occlusionMap && roughness == m.roughnessMap
+                    && metallic == m.metallicMap;
+        }
+    }
+
+    public static TextureData.Kind kind(int what) {
+        return switch (what) {
+            case COLOR -> TextureData.Kind.COLOR;
+            case NORMAL -> TextureData.Kind.NORMAL;
+            case GLOW -> TextureData.Kind.GLOW;
+            default -> TextureData.Kind.DATA;
+        };
+    }
+
+    private static Supplier<Bitmap> source(Material m, int what) {
+        return switch (what) {
+            case COLOR -> () -> withOpacity(m);
+            case NORMAL -> () -> {
+                Bitmap map = Bitmap.read(m.normalMap);
+                return m.normalFlipGreen ? map.flipGreen() : map;
+            };
+            case SURFACE -> () -> Bitmap.pack(read(m.occlusionMap), read(m.roughnessMap), read(m.metallicMap));
+            case ORM -> () -> Bitmap.read(m.ormMap);
+            default -> () -> Bitmap.read(m.emissiveMap);
+        };
+    }
+
+    private static String[] resources(Material m, int what) {
+        return switch (what) {
+            case COLOR -> new String[] { m.albedoMap, m.opacityMap };
+            case NORMAL -> new String[] { m.normalMap };
+            case SURFACE -> new String[] { m.occlusionMap, m.roughnessMap, m.metallicMap };
+            case ORM -> new String[] { m.ormMap };
+            default -> new String[] { m.emissiveMap };
+        };
+    }
+
+    public static void wanted(Material m, Wanted into) {
+        if (m.albedoMap != null || m.opacityMap != null) {
+            into.texture(colorKey(m), kind(COLOR), source(m, COLOR), resources(m, COLOR));
+        }
+        if (m.normalMap != null) {
+            into.texture(normalKey(m), kind(NORMAL), source(m, NORMAL), resources(m, NORMAL));
+        }
+        if (m.ormMap != null) {
+            into.texture(m.ormMap, kind(ORM), source(m, ORM), resources(m, ORM));
+        } else if (m.occlusionMap != null || m.roughnessMap != null || m.metallicMap != null) {
+            into.texture(surfaceKey(m), kind(SURFACE), source(m, SURFACE), resources(m, SURFACE));
+        }
+        if (m.emissiveMap != null) {
+            into.texture(m.emissiveMap, kind(GLOW), source(m, GLOW), resources(m, GLOW));
+        }
+    }
+
+    public static void bakeGround(Terrain terrain, TextureCache cache) {
+        if (terrain != null && !terrain.layers().isEmpty()) {
+            TerrainRenderer.bake(terrain.layers(), cache);
+        }
+    }
+
+    public interface Wanted {
+        void texture(String key, TextureData.Kind kind, Supplier<Bitmap> source, String[] resources);
     }
 
     public static void prefetch(Material m) {
@@ -97,8 +203,30 @@ public class Textures {
         }
     }
 
+    public int forget(String resource) {
+        int count = streamer != null ? streamer.forget(resource) : 0;
+        Iterator<Map.Entry<String, Integer>> it = loaded.entrySet().iterator();
+
+        while (it.hasNext()) {
+            Map.Entry<String, Integer> entry = it.next();
+
+            if (entry.getKey().contains(resource)) {
+                if (entry.getValue() > 0) {
+                    glDeleteTextures(entry.getValue());
+                }
+                it.remove();
+                count++;
+            }
+        }
+
+        SEEN.removeIf(key -> key.contains(resource));
+        PREFETCHED.keySet().removeIf(key -> key.contains(resource));
+        return count;
+    }
+
     public void keepOnly(Scene scene) {
         Set<String> used = new HashSet<>();
+        keys.clear();
 
         for (Node node : scene.nodes()) {
             Material m = node.material;
@@ -184,6 +312,7 @@ public class Textures {
             }
         }
         loaded.clear();
+        keys.clear();
         PREFETCHED.clear();
         SEEN.clear();
 
@@ -235,14 +364,21 @@ public class Textures {
         return white;
     }
 
-    private int get(String key, Supplier<Bitmap> source, boolean srgb, TextureData.Kind kind, String... resources) {
+    private int get(String key, Material m, int what) {
         if (streamer != null) {
+            int ready = streamer.find(key);
+
+            if (ready != 0) {
+                return ready;
+            }
+
             SEEN.add(key);
+            Supplier<Bitmap> source = source(m, what);
             Supplier<Bitmap> early = () -> {
-                Bitmap ready = PREFETCHED.remove(key);
-                return ready != null ? ready : source.get();
+                Bitmap prefetched = PREFETCHED.remove(key);
+                return prefetched != null ? prefetched : source.get();
             };
-            return streamer.request(key, kind, early, resources);
+            return streamer.request(key, kind(what), early, resources(m, what));
         }
 
         Integer known = loaded.get(key);
@@ -252,12 +388,14 @@ public class Textures {
                 Bitmap ready = PREFETCHED.remove(key);
                 SEEN.add(key);
 
-                String ktx2 = TextureStreamer.ktx2(resources);
+                String ktx2 = TextureStreamer.ktx2(resources(m, what));
 
                 if (ktx2 != null) {
                     known = upload(Ktx2.read(ktx2));
                 } else {
-                    known = upload(ready != null ? ready : source.get(), srgb);
+                    TextureData.Kind kind = kind(what);
+                    boolean srgb = kind == TextureData.Kind.COLOR || kind == TextureData.Kind.GLOW;
+                    known = upload(ready != null ? ready : source(m, what).get(), srgb);
                 }
             } catch (RuntimeException failure) {
                 System.err.println("Textur nicht ladbar: " + key + " (" + failure.getMessage() + ")");

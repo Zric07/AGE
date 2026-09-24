@@ -2,6 +2,8 @@ package com.example.game.night;
 
 import java.util.List;
 
+import com.example.engine.ui.Language;
+
 public class GameMap {
     public final String file;
     public final String title;
@@ -11,6 +13,16 @@ public class GameMap {
         this.file = file;
         this.title = title;
         this.hint = hint;
+    }
+
+    public String name() {
+        String key = "karte." + file;
+        return Language.current().has(key) ? Language.text(key) : title;
+    }
+
+    public String description() {
+        String key = "karte." + file + ".hinweis";
+        return Language.current().has(key) ? Language.text(key) : hint;
     }
 
     public static List<GameMap> all() {

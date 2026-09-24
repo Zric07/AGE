@@ -53,6 +53,26 @@ public class Profiler {
         active = -1;
     }
 
+    public void enable(boolean on) {
+        enabled = on;
+    }
+
+    public boolean enabled() {
+        return enabled;
+    }
+
+    public int count() {
+        return count;
+    }
+
+    public String name(int section) {
+        return names[section];
+    }
+
+    public float milliseconds(int section) {
+        return milliseconds[section];
+    }
+
     public String report() {
         if (!enabled) {
             enabled = true;

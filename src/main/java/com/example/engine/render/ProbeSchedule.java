@@ -80,20 +80,37 @@ public final class ProbeSchedule {
 
     public int markAround(Vertex center, float radius) {
         float reach = radius + Math.max(step.x, Math.max(step.y, step.z));
+        int x0 = cell(center.x - reach, min.x, step.x, nx, false);
+        int x1 = cell(center.x + reach, min.x, step.x, nx, true);
+        int y0 = cell(center.y - reach, min.y, step.y, ny, false);
+        int y1 = cell(center.y + reach, min.y, step.y, ny, true);
+        int z0 = cell(center.z - reach, min.z, step.z, nz, false);
+        int z1 = cell(center.z + reach, min.z, step.z, nz, true);
         int marked = 0;
 
-        for (int i = 0; i < dirty.length; i++) {
-            Vertex p = position(i);
-            float dx = p.x - center.x;
-            float dy = p.y - center.y;
-            float dz = p.z - center.z;
+        for (int z = z0; z <= z1; z++) {
+            float dz = min.z + z * step.z - center.z;
 
-            if (dx * dx + dy * dy + dz * dz <= reach * reach) {
-                urgent[i] = true;
-                marked++;
+            for (int y = y0; y <= y1; y++) {
+                float dy = min.y + y * step.y - center.y;
+
+                for (int x = x0; x <= x1; x++) {
+                    float dx = min.x + x * step.x - center.x;
+
+                    if (dx * dx + dy * dy + dz * dz <= reach * reach) {
+                        urgent[index(x, y, z)] = true;
+                        marked++;
+                    }
+                }
             }
         }
         return marked;
+    }
+
+    private static int cell(float value, float start, float size, int count, boolean upper) {
+        float at = (value - start) / Math.max(size, 1e-6f);
+        int index = upper ? (int) Math.ceil(at) : (int) Math.floor(at);
+        return Math.max(0, Math.min(count - 1, index));
     }
 
     public int[] follow(Vertex eye, float lower) {

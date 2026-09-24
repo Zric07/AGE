@@ -13,6 +13,32 @@ public class Vertex {
         this(0, 0, 0);
     }
 
+    public Vertex set(float x, float y, float z) {
+        this.x = x;
+        this.y = y;
+        this.z = z;
+        return this;
+    }
+
+    public Vertex set(Vertex o) {
+        return set(o.x, o.y, o.z);
+    }
+
+    public Vertex copy() {
+        return new Vertex(x, y, z);
+    }
+
+    public float lengthSquared() {
+        return x * x + y * y + z * z;
+    }
+
+    public float distance(Vertex o) {
+        float dx = x - o.x;
+        float dy = y - o.y;
+        float dz = z - o.z;
+        return (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
     public Vertex add(Vertex o) {
         return new Vertex(x + o.x, y + o.y, z + o.z);
     }

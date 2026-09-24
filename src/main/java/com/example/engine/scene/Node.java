@@ -17,6 +17,7 @@ public class Node {
     public final Vertex size = new Vertex(1, 1, 1);
 
     public Skin skeleton;
+    public float[] morphWeights;
 
     private final float[] built = new float[9];
     private Matrix parent;
@@ -109,6 +110,10 @@ public class Node {
     public int changes() {
         model();
         return changes;
+    }
+
+    public boolean morphing() {
+        return morphWeights != null && mesh != null && mesh.morphCount() > 0;
     }
 
     public boolean skinned() {

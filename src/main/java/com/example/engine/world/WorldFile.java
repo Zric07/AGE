@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 
+import com.example.engine.assets.Resources;
 import com.example.engine.audio.ReverbZone;
 import com.example.engine.audio.SoundSpot;
 import com.example.engine.math.Vertex;
@@ -18,6 +19,13 @@ import com.example.engine.mesh.Mesh;
 import com.example.engine.mesh.Plants;
 import com.example.engine.model.Actor;
 import com.example.engine.model.Model;
+import com.example.engine.nav.NavConfig;
+import com.example.engine.physics.Bodies;
+import com.example.engine.physics.Joints;
+import com.example.engine.physics.Ragdoll;
+import com.example.engine.physics.RigidBody;
+import com.example.engine.physics.Shape;
+import com.example.engine.physics.Vehicle;
 import com.example.engine.scene.Decal;
 import com.example.engine.scene.Light;
 import com.example.engine.scene.Material;
@@ -45,7 +53,9 @@ public class WorldFile {
     private Actor actor;
     private Decal decal;
     private Vertex start = new Vertex(0.0f, 0.0f, 3.0f);
+    private NavConfig navigation;
     private int line;
+    private Made made;
 
     public WorldFile() {
     }
@@ -76,7 +86,7 @@ public class WorldFile {
         this.line = 0;
         String path = "/worlds/" + name + (name.endsWith(".world") ? "" : ".world");
 
-        try (InputStream in = WorldFile.class.getResourceAsStream(path)) {
+        try (InputStream in = Resources.open(path)) {
             if (in == null) {
                 return false;
             }
@@ -87,29 +97,20 @@ public class WorldFile {
         }
     }
 
+    public interface Made {
+        void made(int line, Object thing);
+    }
+
+    public WorldFile made(Made listener) {
+        this.made = listener;
+        return this;
+    }
+
     public void load(World world, String name) {
-        this.world = world;
-        this.line = 0;
-        this.current = null;
-        this.lastMaterial = null;
-        this.actor = null;
-        this.decal = null;
-        this.water = null;
-        this.unpainted = false;
-        this.planted = new ArrayList<>();
-        this.start = new Vertex(0.0f, 0.0f, 3.0f);
-
-        meshes.clear();
-        materials.clear();
-        created.clear();
-        actors.clear();
-        world.clear();
-        world.scene.copySettings(new Scene());
-        world.physics.gravity = new Physics().gravity;
-
+        begin(world);
         String path = "/worlds/" + name + (name.endsWith(".world") ? "" : ".world");
 
-        try (InputStream in = WorldFile.class.getResourceAsStream(path)) {
+        try (InputStream in = Resources.open(path)) {
             if (in == null) {
                 throw new RuntimeException("Welt nicht gefunden: " + path);
             }
@@ -119,7 +120,190 @@ public class WorldFile {
             throw new RuntimeException("Welt nicht lesbar: " + path, failure);
         }
 
+        finish();
+    }
+
+    public void loadText(World world, String text) {
+        begin(world);
+
+        for (String row : text.split("\\r?\\n", -1)) {
+            line++;
+            read(row);
+        }
+
+        finish();
+    }
+
+    private void begin(World world) {
+        this.world = world;
+        this.line = 0;
+        this.current = null;
+        this.lastMaterial = null;
+        this.actor = null;
+        this.decal = null;
+        this.water = null;
+        this.unpainted = false;
+        this.navigation = null;
+        this.planted = new ArrayList<>();
+        this.start = new Vertex(0.0f, 0.0f, 3.0f);
+
+        meshes.clear();
+        materials.clear();
+        created.clear();
+        actors.clear();
+        bodies.clear();
+        joints.clear();
+        world.clear();
+        world.scene.copySettings(new Scene());
+        world.physics.gravity = new Physics().gravity;
+    }
+
+    private void finish() {
         paintTerrain();
+        makeBodies();
+
+        if (navigation != null) {
+            world.bakeNav(navigation);
+            navigation = null;
+        }
+    }
+
+    private <T> T note(T thing) {
+        if (made != null) {
+            made.made(line, thing);
+        }
+        return thing;
+    }
+
+    private static final class Pending {
+        final String[] word;
+        final int line;
+        Node node;
+
+        Pending(String[] word, int line) {
+            this.word = word;
+            this.line = line;
+        }
+    }
+
+    private final List<Pending> bodies = new ArrayList<>();
+    private final List<Pending> joints = new ArrayList<>();
+
+    private void body(String[] word) {
+        need(word, 2);
+
+        if (!List.of("box", "sphere", "capsule", "mesh").contains(word[1])) {
+            throw fail("unbekannte Koerperform '" + word[1] + "' (box, sphere, capsule, mesh)");
+        }
+        Pending pending = new Pending(word, line);
+        pending.node = object();
+        bodies.add(pending);
+    }
+
+    private void navmesh(String[] word) {
+        need(word, 2);
+        navigation = NavConfig.around(new Vertex(), number(word, 1));
+
+        if (word.length > 2) {
+            navigation.cellSize = number(word, 2);
+        }
+        if (word.length > 4) {
+            navigation.agent(number(word, 3), number(word, 4), word.length > 5 ? number(word, 5) : navigation.climb);
+        }
+    }
+
+    private void makeBodies() {
+        Map<String, RigidBody> named = new HashMap<>();
+        int saved = line;
+
+        for (Pending pending : bodies) {
+            line = pending.line;
+            String[] word = pending.word;
+            Shape.Kind kind = Shape.Kind.valueOf(word[1].toUpperCase(java.util.Locale.ROOT));
+            float mass = word.length > 2 && kind != Shape.Kind.MESH ? number(word, 2) : 0.0f;
+            RigidBody body = Bodies.fit(pending.node, kind, mass);
+
+            if (word.length > 3) body.friction = number(word, 3);
+            if (word.length > 4) body.bounce = number(word, 4);
+
+            world.add(body);
+
+            if (!pending.node.name.isEmpty()) {
+                named.put(pending.node.name, body);
+            }
+        }
+
+        for (Pending pending : joints) {
+            line = pending.line;
+            joint(pending.word, named);
+        }
+
+        line = saved;
+        bodies.clear();
+        joints.clear();
+    }
+
+    private void joint(String[] word, Map<String, RigidBody> named) {
+        need(word, 7);
+        RigidBody a = named.get(word[2]);
+
+        if (a == null) {
+            throw fail("kein Koerper namens '" + word[2] + "' (object mit Namen und body davor)");
+        }
+
+        RigidBody b;
+
+        if (word[3].equals("welt") || word[3].equals("world")) {
+            b = world.add(new RigidBody(Shape.sphere(0.01f), 0.0f).at(number(word, 4), number(word, 5), number(word, 6)));
+            b.group = 0;
+        } else {
+            b = named.get(word[3]);
+
+            if (b == null) {
+                throw fail("kein Koerper namens '" + word[3] + "'");
+            }
+        }
+
+        Vertex at = vertex(word, 4);
+
+        switch (word[1]) {
+            case "hinge": {
+                need(word, 10);
+                Joints.Hinge hinge = Joints.hinge(b, a, at, vertex(word, 7));
+
+                if (word.length > 11) {
+                    hinge.limits(number(word, 10), number(word, 11));
+                }
+                world.physics.dynamics.add(hinge);
+                break;
+            }
+            case "ball":
+                world.physics.dynamics.add(Joints.ball(b, a, at));
+                break;
+            case "fixed":
+                world.physics.dynamics.add(Joints.fixed(b, a));
+                break;
+            case "rope":
+                world.physics.dynamics.add(Joints.rope(b, at, a, a.position, at.distance(a.position)));
+                break;
+            default:
+                throw fail("unbekanntes Gelenk '" + word[1] + "' (hinge, ball, fixed, rope)");
+        }
+    }
+
+    private void ragdoll(String[] word) {
+        need(word, 4);
+        float height = word.length > 4 ? number(word, 4) : 1.8f;
+        Material material = lastMaterial != null ? lastMaterial : Material.matt(0.7f, 0.6f, 0.5f);
+        world.add(Ragdoll.human(world.physics.dynamics, world.scene, vertex(word, 1), height, material));
+    }
+
+    private void vehicle(String[] word) {
+        need(word, 4);
+        float heading = word.length > 4 ? number(word, 4) : 0.0f;
+        Material paint = lastMaterial != null ? lastMaterial : Material.matt(0.6f, 0.08f, 0.05f);
+        Material tyre = Material.matt(0.05f, 0.05f, 0.05f);
+        world.add(Vehicle.car(world.physics.dynamics, world.scene, vertex(word, 1), heading, paint, tyre));
     }
 
     private void readAll(InputStream in) throws IOException {
@@ -173,6 +357,10 @@ public class WorldFile {
             case "scatter": scatter(word); break;
             case "model": model(word); break;
             case "play": play(word); break;
+            case "feet": modelActor().feet(world.ground()); break;
+            case "look": need(word, 4); modelActor().lookAt(vertex(word, 1)); break;
+            case "face": face(word); break;
+            case "adopt": adopt(word); break;
             case "rotate": rotate(word); break;
             case "scale": scale(word); break;
             case "collider": collider(word); break;
@@ -180,11 +368,16 @@ public class WorldFile {
             case "light": light(word); break;
             case "spot": spot(word); break;
             case "particles": particles(word); break;
+            case "body": body(word); break;
+            case "joint": joints.add(new Pending(word, line)); break;
+            case "ragdoll": ragdoll(word); break;
+            case "vehicle": vehicle(word); break;
             case "fire": fire(word); break;
             case "smoke": smoke(word); break;
             case "sparks": sparks(word); break;
             case "item": item(word); break;
             case "spawn": world.addSpawn(vertex(word, 1)); break;
+            case "navmesh": navmesh(word); break;
             case "terrain": terrain(word); break;
             case "terrainlayer": terrainLayer(word); break;
             case "grass": grass(word); break;
@@ -323,7 +516,7 @@ public class WorldFile {
         if (mesh == null) throw fail("Form '" + word[1] + "' gibt es nicht");
         if (material == null) throw fail("Material '" + word[2] + "' gibt es nicht");
 
-        current = world.scene.add(mesh, material);
+        current = note(world.scene.add(mesh, material));
         actor = null;
         current.position(number(word, 3), number(word, 4), number(word, 5));
 
@@ -340,7 +533,7 @@ public class WorldFile {
 
     private void decal(String[] word) {
         need(word, 8);
-        decal = world.scene.addDecal(word[1]);
+        decal = note(world.scene.addDecal(word[1]));
         decal.position(number(word, 2), number(word, 3), number(word, 4));
         decal.size(number(word, 5), number(word, 6), number(word, 7));
 
@@ -540,7 +733,7 @@ public class WorldFile {
     private void sound(String[] word) {
         need(word, 6);
         float range = word.length > 6 ? number(word, 6) : 25.0f;
-        world.add(new SoundSpot(word[1], vertex(word, 2), number(word, 5), range));
+        world.add(note(new SoundSpot(word[1], vertex(word, 2), number(word, 5), range)));
     }
 
     private void reverb(String[] word) {
@@ -609,7 +802,7 @@ public class WorldFile {
         need(word, 5);
 
         try {
-            actor = Model.load(word[1]).spawn(world.scene);
+            actor = note(Model.load(word[1]).spawn(world.scene));
             actors.add(actor);
         } catch (IllegalArgumentException failure) {
             throw fail(failure.getMessage());
@@ -621,6 +814,31 @@ public class WorldFile {
         if (word.length > 5) {
             actor.name(word[5]);
         }
+    }
+
+    private Actor modelActor() {
+        if (actor == null) {
+            throw fail("kein model davor");
+        }
+        return actor;
+    }
+
+    private void face(String[] word) {
+        need(word, 2);
+        Actor figure = modelActor();
+
+        if (word[1].equals("blinzeln") && word.length > 2) {
+            figure.face().blinking = !word[2].equals("aus");
+            return;
+        }
+        figure.face().set(word[1], word.length > 2 ? number(word, 2) : 1.0f);
+    }
+
+    private void adopt(String[] word) {
+        need(word, 2);
+        Actor figure = modelActor();
+        String path = word[1].startsWith("/") ? word[1] : "/models/" + word[1];
+        figure.model.adopt(Model.load(path));
     }
 
     private void play(String[] word) {
@@ -654,6 +872,13 @@ public class WorldFile {
 
     private void collider(String[] word) {
         need(word, 2);
+
+        if (word[1].equals("mesh")) {
+            Pending pending = new Pending(new String[] { "body", "mesh" }, line);
+            pending.node = object();
+            bodies.add(pending);
+            return;
+        }
 
         Vertex centre;
 
@@ -705,8 +930,8 @@ public class WorldFile {
 
     private void light(String[] word) {
         need(word, 8);
-        Light light = world.scene.addLight(number(word, 1), number(word, 2), number(word, 3),
-                number(word, 4), number(word, 5), number(word, 6), number(word, 7));
+        Light light = note(world.scene.addLight(number(word, 1), number(word, 2), number(word, 3),
+                number(word, 4), number(word, 5), number(word, 6), number(word, 7)));
 
         if (word.length > 8 && word[8].equals("schattenlos")) {
             light.shadows(false);
@@ -715,9 +940,9 @@ public class WorldFile {
 
     private void spot(String[] word) {
         need(word, 12);
-        Light light = world.scene.addSpot(number(word, 1), number(word, 2), number(word, 3),
+        Light light = note(world.scene.addSpot(number(word, 1), number(word, 2), number(word, 3),
                 number(word, 4), number(word, 5), number(word, 6),
-                number(word, 7), number(word, 8), number(word, 9), number(word, 10), number(word, 11));
+                number(word, 7), number(word, 8), number(word, 9), number(word, 10), number(word, 11)));
 
         if (word.length > 12 && word[12].equals("schattenlos")) {
             light.shadows(false);
@@ -745,7 +970,7 @@ public class WorldFile {
         if (end > 12) emitter.life = number(word, 12);
         if (end > 13) emitter.rate = number(word, 13);
 
-        world.add(emitter);
+        world.add(note(emitter));
     }
 
     private void fire(String[] word) {
@@ -754,17 +979,17 @@ public class WorldFile {
         float size = word.length > 4 ? number(word, 4) : 1.0f;
         float strength = word.length > 5 ? number(word, 5) : 1.0f;
 
-        world.add(Emitter.fire(at, size));
-        world.add(Emitter.smoke(at.add(new Vertex(0.0f, size * 0.9f, 0.0f)), size));
+        world.add(note(Emitter.fire(at, size)));
+        world.add(note(Emitter.smoke(at.add(new Vertex(0.0f, size * 0.9f, 0.0f)), size)));
 
         if (strength > 0.0f) {
             Emitter glow = new Emitter();
             glow.rate = 0.0f;
             glow.position = at;
             glow.brightness = strength * 3.0f;
-            glow.light = world.scene.addLight(at.x, at.y + size * 0.5f, at.z, 1.0f, 0.5f, 0.18f, 7.0f * size);
+            glow.light = note(world.scene.addLight(at.x, at.y + size * 0.5f, at.z, 1.0f, 0.5f, 0.18f, 7.0f * size));
             glow.light.intensity = glow.brightness;
-            world.add(glow);
+            world.add(note(glow));
         }
     }
 
@@ -775,13 +1000,13 @@ public class WorldFile {
         if (word.length > 5) smoke.rate = number(word, 5);
         if (word.length > 8) smoke.color = vertex(word, 6);
 
-        world.add(smoke);
+        world.add(note(smoke));
     }
 
     private void sparks(String[] word) {
         need(word, 4);
         Vertex direction = word.length > 6 ? vertex(word, 4) : new Vertex(0.0f, 3.0f, 0.0f);
-        world.add(Emitter.sparks(vertex(word, 1), direction, word.length > 7 ? number(word, 7) : 20.0f));
+        world.add(note(Emitter.sparks(vertex(word, 1), direction, word.length > 7 ? number(word, 7) : 20.0f)));
     }
 
     private Node object() {

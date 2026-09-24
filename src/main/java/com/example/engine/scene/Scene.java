@@ -1,8 +1,12 @@
 package com.example.engine.scene;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Set;
 
+import com.example.engine.jobs.Jobs;
 import com.example.engine.math.Vertex;
 import com.example.engine.mesh.Mesh;
 import com.example.engine.sky.Daylight;
@@ -13,6 +17,9 @@ public class Scene {
     private final List<Node> nodes = new ArrayList<>();
     private final List<Light> lights = new ArrayList<>();
     private final List<Animated> animated = new ArrayList<>();
+    private final Jobs.Range animateSome = this::animateSome;
+    private Animated[] running = new Animated[16];
+    private float animateStep;
     private final List<Decal> decals = new ArrayList<>();
     private final List<Water> waters = new ArrayList<>();
 
@@ -71,6 +78,18 @@ public class Scene {
     public float fog;
     public Vertex fogColor;
 
+    public List<Mesh> meshes() {
+        Set<Mesh> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        List<Mesh> list = new ArrayList<>();
+
+        for (Node node : nodes) {
+            if (node.mesh != null && seen.add(node.mesh)) {
+                list.add(node.mesh);
+            }
+        }
+        return list;
+    }
+
     public Node add(Mesh mesh, Material material) {
         Node node = new Node(mesh, material);
         nodes.add(node);
@@ -115,8 +134,39 @@ public class Scene {
             daylight();
         }
 
-        for (Animated one : new ArrayList<>(animated)) {
-            one.update(dt);
+        int count = animated.size();
+
+        if (running.length < count) {
+            running = new Animated[count * 2];
+        }
+
+        for (int i = 0; i < count; i++) {
+            running[i] = animated.get(i);
+        }
+
+        int together = 0;
+
+        for (int i = 0; i < count; i++) {
+            Animated one = running[i];
+
+            if (one.parallel()) {
+                running[together++] = one;
+            } else {
+                one.update(dt);
+            }
+        }
+
+        animateStep = dt;
+        Jobs.parallel(together, 2, animateSome);
+
+        for (int i = 0; i < count; i++) {
+            running[i] = null;
+        }
+    }
+
+    private void animateSome(int from, int to) {
+        for (int i = from; i < to; i++) {
+            running[i].update(animateStep);
         }
     }
 

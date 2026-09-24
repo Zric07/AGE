@@ -42,6 +42,7 @@ public class UiTest {
 
         Gui gui = new Gui();
         gui.add(panel);
+        gui.screen(1280, 720);
 
         float bx = 100 + button.x + button.width / 2;
         float by = 50 + button.y + button.height / 2;
@@ -64,7 +65,7 @@ public class UiTest {
         float fy = 50 + field.y + field.height / 2;
         gui.update(fx, fy, true);
         gui.update(fx, fy, false);
-        check("Textfeld bekommt Fokus", field.focused, "");
+        check("Textfeld bekommt Fokus", field.typing, "");
 
         for (char c : "Keks".toCharArray()) gui.type(c);
         check("Tippen landet im Feld", field.value.toString().equals("Keks"), "'" + field.value + "'");
@@ -178,6 +179,7 @@ public class UiTest {
         f.size(220, 200);
         Slider inFrame = f.stack(new Slider("X", 0, 100));
         f.fitHeight();
+        gui.screen(1280, 720);
 
         gui.update(inFrame.x + inFrame.width, inFrame.y + inFrame.height - 4, true);
         check("Regler: Klick rechts setzt Maximum", inFrame.value() > 90, inFrame.value() + "");
@@ -220,6 +222,7 @@ public class UiTest {
         f.scrollable = true;
 
         for (int i = 0; i < 10; i++) f.stack(new Label("Zeile " + i));
+        gui.screen(1280, 720);
 
         check("Scrollen: Ueberhang erkannt", f.overflow() > 0, String.format("%.0f px", f.overflow()));
 
@@ -264,6 +267,7 @@ public class UiTest {
               near(full.width, 1920.0f) && near(middle.x, 780.0f), middle.x + "");
 
         Label label = middle.stack(new Label("Text"));
+        gui.screen(1920, 1080);
         check("Aufbau: gestapelt passt in den Rahmen",
               near(label.width, middle.width - 28.0f), label.width + "");
     }

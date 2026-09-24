@@ -13,6 +13,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import com.example.engine.assets.Resources;
 import com.example.engine.math.Quat;
 import com.example.engine.math.Vertex;
 import com.example.engine.mesh.Mesh;
@@ -122,7 +123,7 @@ final class Gltf {
     }
 
     private static byte[] bytes(String resource) throws IOException {
-        try (InputStream in = Gltf.class.getResourceAsStream(resource)) {
+        try (InputStream in = Resources.open(resource)) {
             if (in == null) {
                 throw new IOException("nicht gefunden: " + resource);
             }
@@ -264,6 +265,39 @@ final class Gltf {
         }
     }
 
+    private final Map<Integer, Integer> morphGroups = new HashMap<>();
+    private final Map<Integer, Integer> nodeMorphs = new HashMap<>();
+
+    private int morphGroup(Model model, int meshIndex, Map<String, Object> mesh) {
+        Integer known = morphGroups.get(meshIndex);
+
+        if (known != null) {
+            return known;
+        }
+
+        List<Object> primitives = Json.list(mesh, "primitives");
+        int targets = primitives.isEmpty() ? 0 : Json.list(Json.object(primitives.get(0)), "targets").size();
+
+        if (targets == 0) {
+            morphGroups.put(meshIndex, -1);
+            return -1;
+        }
+
+        String[] names = new String[targets];
+        List<Object> given = Json.list(Json.object(mesh, "extras"), "targetNames");
+
+        for (int t = 0; t < targets; t++) {
+            names[t] = t < given.size() ? String.valueOf(given.get(t)) : "form" + t;
+        }
+
+        float[] defaults = Json.numbers(mesh, "weights", new float[targets]);
+        model.morphNames.add(names);
+        model.morphDefaults.add(java.util.Arrays.copyOf(defaults, targets));
+        int group = model.morphNames.size() - 1;
+        morphGroups.put(meshIndex, group);
+        return group;
+    }
+
     private void readParts(Model model) {
         List<Object> nodes = Json.list(root, "nodes");
         List<Object> meshList = Json.list(root, "meshes");
@@ -277,7 +311,10 @@ final class Gltf {
             }
 
             int skin = Json.integer(node, "skin", -1);
-            List<Object> primitives = Json.list(Json.object(meshList.get(meshIndex)), "primitives");
+            Map<String, Object> meshData = Json.object(meshList.get(meshIndex));
+            List<Object> primitives = Json.list(meshData, "primitives");
+            int group = morphGroup(model, meshIndex, meshData);
+            nodeMorphs.put(n, group);
 
             for (int p = 0; p < primitives.size(); p++) {
                 Map<String, Object> primitive = Json.object(primitives.get(p));
@@ -291,6 +328,7 @@ final class Gltf {
                 part.material = material(Json.integer(primitive, "material", -1));
                 part.node = n;
                 part.skin = skin;
+                part.morphs = group;
                 model.parts.add(part);
             }
         }
@@ -347,6 +385,22 @@ final class Gltf {
 
         if (skinned && joints >= 0 && weights >= 0) {
             mesh.skin(floats(joints), floats(weights));
+        }
+
+        List<Object> targets = Json.list(primitive, "targets");
+
+        if (!targets.isEmpty()) {
+            float[][] positions = new float[targets.size()][];
+            float[][] normals = new float[targets.size()][];
+
+            for (int t = 0; t < targets.size(); t++) {
+                Map<String, Object> target = Json.object(targets.get(t));
+                int p = Json.integer(target, "POSITION", -1);
+                int n = Json.integer(target, "NORMAL", -1);
+                positions[t] = p >= 0 ? floats(p) : new float[count * 3];
+                normals[t] = n >= 0 ? floats(n) : null;
+            }
+            mesh.morph(null, positions, normals);
         }
         return mesh;
     }
@@ -513,15 +567,26 @@ final class Gltf {
                 String path = Json.string(target, "path", "");
                 int node = Json.integer(target, "node", -1);
 
-                if (node < 0 || !(path.equals("translation") || path.equals("rotation") || path.equals("scale"))) {
+                boolean weights = path.equals("weights");
+
+                if (node < 0 || !(weights || path.equals("translation") || path.equals("rotation") || path.equals("scale"))) {
                     continue;
+                }
+                if (weights) {
+                    Integer group = nodeMorphs.get(node);
+
+                    if (group == null || group < 0) {
+                        continue;
+                    }
+                    node = group;
                 }
 
                 Map<String, Object> sampler = Json.object(samplers.get(Json.integer(channel, "sampler", 0)));
                 Model.Channel read = new Model.Channel();
 
                 read.node = node;
-                read.path = path.equals("translation") ? Model.TRANSLATION : path.equals("rotation") ? Model.ROTATION : Model.SCALE;
+                read.path = weights ? Model.WEIGHTS : path.equals("translation") ? Model.TRANSLATION
+                        : path.equals("rotation") ? Model.ROTATION : Model.SCALE;
                 read.times = floats(Json.integer(sampler, "input", -1));
                 read.values = floats(Json.integer(sampler, "output", -1));
 

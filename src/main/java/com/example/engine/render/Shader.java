@@ -2,14 +2,53 @@ package com.example.engine.render;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.IntBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.lwjgl.opengl.GL43C;
+import org.lwjgl.system.MemoryStack;
+
+import com.example.engine.assets.Resources;
 
 import static org.lwjgl.opengl.GL33.*;
 
 public class Shader {
     private static final String FOLDER = "/shaders/";
 
+    private static final int VERTEX = 0;
+    private static final int FEEDBACK = 1;
+    private static final int COMPUTE = 2;
+
+    private final Map<Integer, Recipe> recipes = new LinkedHashMap<>();
     private ShaderCache cache;
+
+    private static final class Recipe {
+        final int kind;
+        final String vertex;
+        final String fragment;
+        final String[] defines;
+        final String[] varyings;
+
+        Recipe(int kind, String vertex, String fragment, String[] defines, String[] varyings) {
+            this.kind = kind;
+            this.vertex = vertex;
+            this.fragment = fragment;
+            this.defines = defines;
+            this.varyings = varyings;
+        }
+
+        boolean uses(String file) {
+            return switch (kind) {
+                case VERTEX -> file.equals(vertex + ".vert") || file.equals(fragment + ".frag");
+                case FEEDBACK -> file.equals(vertex + ".vert");
+                default -> file.equals(vertex + ".comp");
+            };
+        }
+    }
 
     void cache(ShaderCache cache) {
         this.cache = cache;
@@ -30,7 +69,7 @@ public class Shader {
         int known = key == null ? 0 : cache.load(key);
 
         if (known != 0) {
-            return named(known, vertexName + "/" + fragmentName);
+            return remember(named(known, vertexName + "/" + fragmentName), VERTEX, vertexName, fragmentName, defines, null);
         }
 
         int vertex = compile(vertexSource, GL_VERTEX_SHADER, vertexName);
@@ -42,7 +81,7 @@ public class Shader {
         link(program, fragmentName, key);
         glDeleteShader(vertex);
         glDeleteShader(fragment);
-        return named(program, vertexName + "/" + fragmentName);
+        return remember(named(program, vertexName + "/" + fragmentName), VERTEX, vertexName, fragmentName, defines, null);
     }
 
     private void link(int program, String name, String key) {
@@ -71,7 +110,7 @@ public class Shader {
         int known = key == null ? 0 : cache.load(key);
 
         if (known != 0) {
-            return named(known, name);
+            return remember(named(known, name), FEEDBACK, name, null, new String[0], varyings);
         }
 
         int vertex = compile(source, GL_VERTEX_SHADER, name);
@@ -80,7 +119,7 @@ public class Shader {
         glTransformFeedbackVaryings(program, varyings, GL_INTERLEAVED_ATTRIBS);
         link(program, name, key);
         glDeleteShader(vertex);
-        return named(program, name);
+        return remember(named(program, name), FEEDBACK, name, null, new String[0], varyings);
     }
 
     public int compute(String name) {
@@ -89,7 +128,7 @@ public class Shader {
         int known = key == null ? 0 : cache.load(key);
 
         if (known != 0) {
-            return named(known, name);
+            return remember(named(known, name), COMPUTE, name, null, new String[0], null);
         }
 
         int program = Modern.compute(source, name, key != null);
@@ -97,7 +136,182 @@ public class Shader {
         if (key != null) {
             cache.save(key, program);
         }
-        return named(program, name);
+        return remember(named(program, name), COMPUTE, name, null, new String[0], null);
+    }
+
+    private int remember(int program, int kind, String vertex, String fragment, String[] defines, String[] varyings) {
+        recipes.put(program, new Recipe(kind, vertex, fragment, defines, varyings));
+        return program;
+    }
+
+    public int reload(String file) {
+        int done = 0;
+
+        for (Map.Entry<Integer, Recipe> entry : recipes.entrySet()) {
+            if (entry.getValue().uses(file)) {
+                try {
+                    relink(entry.getKey(), entry.getValue());
+                    done++;
+                } catch (RuntimeException failure) {
+                    System.err.println("Shader bleibt beim alten Stand: " + failure.getMessage());
+                }
+            }
+        }
+        return done;
+    }
+
+    private void relink(int program, Recipe recipe) {
+        int[] fresh = stages(recipe);
+
+        try {
+            int test = glCreateProgram();
+
+            try {
+                build(test, fresh, recipe);
+
+                if (glGetProgrami(test, GL_LINK_STATUS) == GL_FALSE) {
+                    throw new RuntimeException(recipe.vertex + " nicht gelinkt:\n" + glGetProgramInfoLog(test));
+                }
+            } finally {
+                glDeleteProgram(test);
+            }
+
+            List<Kept> kept = keep(program);
+            int[] attached = new int[8];
+            int[] count = new int[1];
+            glGetAttachedShaders(program, count, attached);
+
+            for (int i = 0; i < count[0]; i++) {
+                glDetachShader(program, attached[i]);
+            }
+
+            build(program, fresh, recipe);
+            restore(program, kept);
+        } finally {
+            for (int stage : fresh) {
+                glDeleteShader(stage);
+            }
+        }
+    }
+
+    private int[] stages(Recipe recipe) {
+        if (recipe.kind == COMPUTE) {
+            return new int[] { compile(read(recipe.vertex + ".comp"), GL43C.GL_COMPUTE_SHADER, recipe.vertex) };
+        }
+
+        int vertex = compile(define(read(recipe.vertex + ".vert"), recipe.defines), GL_VERTEX_SHADER, recipe.vertex);
+
+        if (recipe.kind == FEEDBACK) {
+            return new int[] { vertex };
+        }
+
+        try {
+            return new int[] { vertex, compile(define(read(recipe.fragment + ".frag"), recipe.defines),
+                    GL_FRAGMENT_SHADER, recipe.fragment) };
+        } catch (RuntimeException failure) {
+            glDeleteShader(vertex);
+            throw failure;
+        }
+    }
+
+    private static void build(int program, int[] stages, Recipe recipe) {
+        for (int stage : stages) {
+            glAttachShader(program, stage);
+        }
+        if (recipe.varyings != null) {
+            glTransformFeedbackVaryings(program, recipe.varyings, GL_INTERLEAVED_ATTRIBS);
+        }
+        glLinkProgram(program);
+
+        for (int stage : stages) {
+            glDetachShader(program, stage);
+        }
+    }
+
+    private static final class Kept {
+        final String name;
+        final int components;
+        final float[] value = new float[4];
+
+        Kept(String name, int components) {
+            this.name = name;
+            this.components = components;
+        }
+    }
+
+    private static List<Kept> keep(int program) {
+        List<Kept> kept = new ArrayList<>();
+        int count = glGetProgrami(program, GL_ACTIVE_UNIFORMS);
+
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            IntBuffer size = stack.mallocInt(1);
+            IntBuffer type = stack.mallocInt(1);
+
+            for (int i = 0; i < count; i++) {
+                String name = glGetActiveUniform(program, i, size, type);
+                int location = glGetUniformLocation(program, name);
+                int components = components(type.get(0));
+
+                if (location < 0 || components == 0) {
+                    continue;
+                }
+
+                Kept one = new Kept(name, components);
+
+                if (components < 0) {
+                    one.value[0] = glGetUniformi(program, location);
+                } else {
+                    glGetUniformfv(program, location, one.value);
+                }
+                kept.add(one);
+            }
+        }
+        return kept;
+    }
+
+    private static void restore(int program, List<Kept> kept) {
+        int previous = glGetInteger(GL_CURRENT_PROGRAM);
+        glUseProgram(program);
+
+        for (Kept one : kept) {
+            int location = glGetUniformLocation(program, one.name);
+            float[] v = one.value;
+
+            if (location < 0) {
+                continue;
+            }
+
+            switch (one.components) {
+                case -1 -> glUniform1i(location, (int) v[0]);
+                case 1 -> glUniform1f(location, v[0]);
+                case 2 -> glUniform2f(location, v[0], v[1]);
+                case 3 -> glUniform3f(location, v[0], v[1], v[2]);
+                default -> glUniform4f(location, v[0], v[1], v[2], v[3]);
+            }
+        }
+        glUseProgram(previous);
+    }
+
+    private static int components(int type) {
+        return switch (type) {
+            case GL_FLOAT -> 1;
+            case GL_FLOAT_VEC2 -> 2;
+            case GL_FLOAT_VEC3 -> 3;
+            case GL_FLOAT_VEC4 -> 4;
+            case GL_INT, GL_BOOL, GL_SAMPLER_2D, GL_SAMPLER_3D, GL_SAMPLER_CUBE, GL_SAMPLER_2D_SHADOW,
+                    GL_SAMPLER_2D_ARRAY, GL_SAMPLER_2D_ARRAY_SHADOW, GL_SAMPLER_2D_MULTISAMPLE, GL_SAMPLER_BUFFER,
+                    GL_INT_SAMPLER_2D, GL_UNSIGNED_INT_SAMPLER_2D, GL_SAMPLER_CUBE_SHADOW -> -1;
+            default -> 0;
+        };
+    }
+
+    public static String[] names(String prefix, int count) {
+        String[] names = new String[count];
+
+        for (int i = 0; i < count; i++) {
+            names[i] = prefix + i + "]";
+        }
+        return names;
     }
 
     static String define(String source, String... defines) {
@@ -115,7 +329,7 @@ public class Shader {
     }
 
     private String read(String file) {
-        try (InputStream in = Shader.class.getResourceAsStream(FOLDER + file)) {
+        try (InputStream in = Resources.open(FOLDER + file)) {
             if (in == null) {
                 throw new RuntimeException("Shader nicht gefunden: " + FOLDER + file);
             }

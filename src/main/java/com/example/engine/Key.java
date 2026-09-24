@@ -58,6 +58,9 @@ public final class Key {
     public static final int F2 = GLFW_KEY_F2;
     public static final int F3 = GLFW_KEY_F3;
     public static final int F4 = GLFW_KEY_F4;
+    public static final int F5 = GLFW_KEY_F5;
+    public static final int DELETE = GLFW_KEY_DELETE;
+    public static final int RIGHT_CONTROL = GLFW_KEY_RIGHT_CONTROL;
 
     private Key() {
     }

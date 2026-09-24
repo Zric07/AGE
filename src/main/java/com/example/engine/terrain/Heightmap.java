@@ -4,13 +4,23 @@ import java.awt.image.BufferedImage;
 import java.awt.image.Raster;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Random;
 
 import javax.imageio.ImageIO;
 
+import com.example.engine.assets.Resources;
 import com.example.engine.math.Vertex;
 
 public final class Heightmap {
+    private static final Map<String, float[]> MADE = new LinkedHashMap<>(4, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, float[]> eldest) {
+            return size() > 2;
+        }
+    };
+
     public final int size;
     public final float spacing;
     public final float[] heights;
@@ -119,7 +129,18 @@ public final class Heightmap {
     }
 
     public static Heightmap generate(int size, float spacing, float height, long seed) {
+        String key = size + "|" + spacing + "|" + height + "|" + seed;
         Heightmap map = new Heightmap(size, spacing);
+
+        synchronized (MADE) {
+            float[] known = MADE.get(key);
+
+            if (known != null) {
+                System.arraycopy(known, 0, map.heights, 0, known.length);
+                return map;
+            }
+        }
+
         Noise noise = new Noise(seed);
         Noise warp = new Noise(seed + 101);
         float scale = 1.0f / 260.0f;
@@ -144,11 +165,15 @@ public final class Heightmap {
         map.erode(size * size / 4, seed);
         map.smooth(0.35f);
         map.stretch(0.0f, height);
+
+        synchronized (MADE) {
+            MADE.put(key, map.heights.clone());
+        }
         return map;
     }
 
     public static Heightmap load(String resource, float spacing, float height) {
-        try (InputStream in = Heightmap.class.getResourceAsStream(resource)) {
+        try (InputStream in = Resources.open(resource)) {
             if (in == null) {
                 throw new IllegalArgumentException("Hoehenbild nicht gefunden: " + resource);
             }

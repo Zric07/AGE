@@ -3,8 +3,9 @@ package com.example.engine.ui;
 public class TextField extends Widget {
     public StringBuilder value = new StringBuilder();
     public String placeholder = "";
+    public String placeholderKey;
     public int maxLength = 64;
-    public boolean focused;
+    public boolean typing;
 
     public TextField text(String start) {
         value.setLength(0);
@@ -21,19 +22,63 @@ public class TextField extends Widget {
         return this;
     }
 
+    public TextField hint(String key) {
+        this.placeholderKey = key;
+        translate();
+        return this;
+    }
+
+    @Override
+    public void translate() {
+        super.translate();
+
+        if (placeholderKey != null) {
+            placeholder = Language.text(placeholderKey);
+        }
+    }
+
+    @Override
+    public boolean focusable() {
+        return true;
+    }
+
+    @Override
+    protected float naturalWidth(Text text, Theme theme) {
+        return 220.0f;
+    }
+
+    @Override
+    protected float naturalHeight(Text text, Theme theme) {
+        return buttonHeight(text, theme);
+    }
+
     @Override
     public void onClick(Gui gui) {
         gui.focus(this);
     }
 
+    @Override
+    public void activate(Gui gui) {
+        gui.focus(typing ? null : this);
+    }
+
+    @Override
+    public boolean cancel(Gui gui) {
+        if (typing) {
+            gui.focus(null);
+            return true;
+        }
+        return false;
+    }
+
     public void onCharacter(char character) {
-        if (focused && value.length() < maxLength && FontAtlas.CHARS.indexOf(character) >= 0) {
+        if (typing && value.length() < maxLength && FontAtlas.known(character)) {
             value.append(character);
         }
     }
 
     public void onBackspace() {
-        if (focused && value.length() > 0) {
+        if (typing && value.length() > 0) {
             value.setLength(value.length() - 1);
         }
     }
@@ -41,7 +86,7 @@ public class TextField extends Widget {
     @Override
     public void draw(Text text, Theme theme) {
         fill(text, theme.field);
-        border(text, focused ? theme.fieldFocus : theme.frameBorder, theme.border);
+        border(text, typing ? theme.fieldFocus : focused ? theme.focus : theme.frameBorder, theme.border);
 
         float scale = theme.scale;
         float tx = x + theme.padding;
@@ -57,7 +102,7 @@ public class TextField extends Widget {
 
         text.draw(shown, tx, ty, scale, empty ? theme.textOff : theme.text);
 
-        if (focused && System.currentTimeMillis() / 500 % 2 == 0) {
+        if (typing && System.currentTimeMillis() / 500 % 2 == 0) {
             float caret = empty ? tx : tx + text.width(shown, scale);
             text.rect(caret, ty, 2.0f, text.height(scale), theme.text);
         }

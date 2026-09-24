@@ -6,4 +6,8 @@ public interface Animated {
     void update(float dt);
 
     void detach();
+
+    default boolean parallel() {
+        return false;
+    }
 }

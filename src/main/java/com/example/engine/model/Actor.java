@@ -12,12 +12,12 @@ import com.example.engine.scene.Scene;
 import com.example.engine.scene.Skin;
 
 public class Actor implements Animated {
-    private static final class Pose implements Skin {
+    private static final class Palette implements Skin {
         final Model.SkinData data;
         final float[] palette;
         long version;
 
-        Pose(Model.SkinData data) {
+        Palette(Model.SkinData data) {
             this.data = data;
             this.palette = new float[data.joints.length * 16];
         }
@@ -61,11 +61,19 @@ public class Actor implements Animated {
 
     private final Scene scene;
     private final List<Node> nodes = new ArrayList<>();
-    private final List<Pose> poses = new ArrayList<>();
+    private final List<Palette> poses = new ArrayList<>();
     private final List<Attachment> attachments = new ArrayList<>();
     private final float[] local;
-    private final float[] blend;
     private final float[] world;
+    private final Pose pose;
+    private final Pose blendPose;
+    private final float[][] morphs;
+    private Animator animator;
+    private Ik ik;
+    private Face face;
+    private float lastDt;
+    private boolean moveSelf = true;
+    private final Vertex motion = new Vertex();
     private final float[] placed = new float[9];
 
     private String name = "";
@@ -75,18 +83,25 @@ public class Actor implements Animated {
     private float fadeTime;
     private boolean dirty = true;
     private boolean attached = true;
+    private float[] driven;
 
     Actor(Model model, Scene scene) {
         this.model = model;
         this.scene = scene;
 
         int count = model.nodes.size();
-        local = new float[count * 10];
-        blend = new float[count * 10];
+        pose = new Pose(model);
+        blendPose = new Pose(model);
+        local = pose.joints;
         world = new float[count * 16];
+        morphs = new float[model.morphNames.size()][];
+
+        for (int g = 0; g < morphs.length; g++) {
+            morphs[g] = model.morphDefaults.get(g).clone();
+        }
 
         for (Model.SkinData data : model.skins) {
-            poses.add(new Pose(data));
+            poses.add(new Palette(data));
         }
 
         for (Model.Part part : model.parts) {
@@ -94,6 +109,13 @@ public class Actor implements Animated {
 
             if (part.skin >= 0) {
                 node.skeleton = poses.get(part.skin);
+            }
+            if (part.morphs >= 0) {
+                node.morphWeights = morphs[part.morphs];
+
+                if (part.mesh.morphNames == null) {
+                    part.mesh.morphNames = model.morphNames.get(part.morphs);
+                }
             }
             nodes.add(node);
         }
@@ -202,6 +224,152 @@ public class Actor implements Animated {
         return nodes;
     }
 
+    public Animator animator() {
+        if (animator == null) {
+            animator = new Animator(model);
+            current = null;
+            previous = null;
+        }
+        return animator;
+    }
+
+    public Face face() {
+        if (face == null) {
+            face = new Face(this);
+        }
+        return face;
+    }
+
+    public Actor lookAt(Vertex target) {
+        rig().lookTarget = target == null ? null : target.copy();
+        dirty = true;
+        return this;
+    }
+
+    public Actor lookAt(Vertex target, float weight) {
+        lookAt(target);
+        rig().lookWanted = Math.max(0.0f, Math.min(weight, 1.0f));
+        return this;
+    }
+
+    public Actor lookLimit(float degrees) {
+        rig().lookLimit = degrees;
+        return this;
+    }
+
+    public Actor feet(Ground ground) {
+        rig().ground = ground;
+        dirty = true;
+        return this;
+    }
+
+    public Actor feet(float weight) {
+        rig().footWeight = Math.max(0.0f, Math.min(weight, 1.0f));
+        return this;
+    }
+
+    public boolean hasFeet() {
+        Ik rig = rig();
+        return rig.left != null && rig.right != null;
+    }
+
+    private Ik rig() {
+        if (ik == null) {
+            ik = new Ik(model);
+        }
+        return ik;
+    }
+
+    public Actor rootMotion(boolean on) {
+        animator().rootMotion(on);
+        return this;
+    }
+
+    public Actor rootMotion(boolean on, boolean moveSelf) {
+        rootMotion(on);
+        this.moveSelf = moveSelf;
+        return this;
+    }
+
+    public boolean rootMotion() {
+        return animator != null && animator.rootMotion();
+    }
+
+    public Vertex takeMotion() {
+        Vertex out = motion.copy();
+        motion.set(0, 0, 0);
+        return out;
+    }
+
+    private void takeRoot(Vertex delta) {
+        if (delta.x == 0.0f && delta.y == 0.0f && delta.z == 0.0f) {
+            return;
+        }
+        Matrix turn = Matrix.rotate(rotation);
+        float[] m = turn.m;
+        Vertex world = new Vertex((m[0] * delta.x + m[4] * delta.y + m[8] * delta.z) * size.x,
+                (m[1] * delta.x + m[5] * delta.y + m[9] * delta.z) * size.y,
+                (m[2] * delta.x + m[6] * delta.y + m[10] * delta.z) * size.z);
+
+        if (moveSelf) {
+            position.set(position.x + world.x, position.y + world.y, position.z + world.z);
+        } else {
+            motion.set(motion.x + world.x, motion.y + world.y, motion.z + world.z);
+        }
+    }
+
+    public float morph(String shape) {
+        for (int g = 0; g < morphs.length; g++) {
+            String[] names = model.morphNames.get(g);
+
+            for (int i = 0; i < names.length; i++) {
+                if (names[i].equalsIgnoreCase(shape)) {
+                    return morphs[g][i];
+                }
+            }
+        }
+        return 0.0f;
+    }
+
+    public int joints() {
+        return model.nodes.size();
+    }
+
+    public String jointName(int joint) {
+        return model.nodes.get(joint).name;
+    }
+
+    public boolean bone(int joint) {
+        for (Model.SkinData data : model.skins) {
+            for (int j : data.joints) {
+                if (j == joint) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    public int jointParent(int joint) {
+        return model.nodes.get(joint).parent;
+    }
+
+    public Matrix jointWorld(int joint) {
+        refresh();
+        return root().multiply(matrix(joint));
+    }
+
+    public Actor drive(float[] worlds) {
+        driven = worlds;
+        dirty = true;
+        refresh();
+        return this;
+    }
+
+    public boolean driven() {
+        return driven != null;
+    }
+
     public Vertex point(String joint) {
         int index = model.node(joint);
 
@@ -247,6 +415,25 @@ public class Actor implements Animated {
             return;
         }
 
+        lastDt = dt;
+
+        if (driven != null) {
+            refresh();
+            return;
+        }
+
+        if (animator != null) {
+            animator.update(dt * speed, pose);
+            takeRoot(animator.rootDelta());
+            dirty = true;
+            refresh();
+            return;
+        }
+
+        if (ik != null || face != null) {
+            dirty = true;
+        }
+
         if (current != null) {
             advance(current, dt);
             dirty = true;
@@ -268,6 +455,11 @@ public class Actor implements Animated {
         refresh();
         scene.animated().remove(this);
         return this;
+    }
+
+    @Override
+    public boolean parallel() {
+        return ik == null;
     }
 
     @Override
@@ -313,20 +505,41 @@ public class Actor implements Animated {
         }
 
         if (dirty) {
-            rest(local);
+            if (animator == null) {
+                pose.rest(model);
 
-            if (current != null) {
-                sample(current, local);
-            }
-            if (previous != null && fadeTime > 0.0f) {
-                rest(blend);
-                sample(previous, blend);
-                mix(blend, local, smooth(fade / fadeTime), local);
+                if (current != null) {
+                    Motions.sample(current.motion, current.time, pose);
+                }
+                if (previous != null && fadeTime > 0.0f) {
+                    blendPose.rest(model);
+                    Motions.sample(previous.motion, previous.time, blendPose);
+                    Pose.mix(blendPose, pose, smooth(fade / fadeTime), pose, null);
+                }
             }
 
             compose(model, local, world);
 
-            for (Pose pose : poses) {
+            if (ik != null && driven == null) {
+                ik.apply(this, local, world, root(), lastDt);
+            }
+
+            for (int g = 0; g < morphs.length; g++) {
+                System.arraycopy(pose.morphs[g], 0, morphs[g], 0, morphs[g].length);
+            }
+            if (face != null) {
+                face.apply(lastDt, morphs);
+            }
+
+            if (driven != null) {
+                float[] back = Matrix.inverse(root()).m;
+
+                for (int i = 0; i < model.nodes.size(); i++) {
+                    Quat.multiply(back, 0, driven, i * 16, world, i * 16);
+                }
+            }
+
+            for (Palette pose : poses) {
                 for (int j = 0; j < pose.data.joints.length; j++) {
                     Quat.multiply(world, pose.data.joints[j] * 16, pose.data.inverseBind, j * 16, pose.palette, j * 16);
                 }
@@ -348,13 +561,13 @@ public class Actor implements Animated {
     }
 
     private boolean placedChanged() {
-        float[] now = { position.x, position.y, position.z, rotation.x, rotation.y, rotation.z, size.x, size.y, size.z };
-        boolean changed = false;
+        return swap(0, position.x) | swap(1, position.y) | swap(2, position.z) | swap(3, rotation.x)
+                | swap(4, rotation.y) | swap(5, rotation.z) | swap(6, size.x) | swap(7, size.y) | swap(8, size.z);
+    }
 
-        for (int i = 0; i < 9; i++) {
-            changed |= now[i] != placed[i];
-            placed[i] = now[i];
-        }
+    private boolean swap(int index, float value) {
+        boolean changed = placed[index] != value;
+        placed[index] = value;
         return changed;
     }
 
@@ -368,15 +581,6 @@ public class Actor implements Animated {
         Matrix m = new Matrix();
         System.arraycopy(world, node * 16, m.m, 0, 16);
         return m;
-    }
-
-    private void rest(float[] target) {
-        for (int i = 0; i < model.nodes.size(); i++) {
-            Model.Joint joint = model.nodes.get(i);
-            System.arraycopy(joint.t, 0, target, i * 10, 3);
-            System.arraycopy(joint.r, 0, target, i * 10 + 3, 4);
-            System.arraycopy(joint.s, 0, target, i * 10 + 7, 3);
-        }
     }
 
     static float[] restWorld(Model model) {
@@ -394,7 +598,7 @@ public class Actor implements Animated {
         return out;
     }
 
-    private static void compose(Model model, float[] pose, float[] out) {
+    static void compose(Model model, float[] pose, float[] out) {
         float[] own = new float[16];
 
         for (int i : model.order) {
@@ -409,39 +613,12 @@ public class Actor implements Animated {
         }
     }
 
-    private static void mix(float[] from, float[] to, float weight, float[] out) {
-        for (int i = 0; i < from.length; i += 10) {
-            for (int k = 0; k < 3; k++) {
-                out[i + k] = from[i + k] + (to[i + k] - from[i + k]) * weight;
-                out[i + 7 + k] = from[i + 7 + k] + (to[i + 7 + k] - from[i + 7 + k]) * weight;
-            }
-            Quat.slerp(from, i + 3, to, i + 3, weight, out, i + 3);
-        }
-    }
-
     private static float smooth(float t) {
         t = Math.min(Math.max(t, 0.0f), 1.0f);
         return t * t * (3.0f - 2.0f * t);
     }
 
-    static void sample(Model.Motion motion, float time, float[] target) {
-        for (Model.Channel channel : motion.channels) {
-            int width = channel.path == Model.ROTATION ? 4 : 3;
-            int offset = channel.node * 10 + (channel.path == Model.TRANSLATION ? 0 : channel.path == Model.ROTATION ? 3 : 7);
-
-            value(channel, width, time, target, offset);
-
-            if (width == 4) {
-                Quat.normalize(target, offset);
-            }
-        }
-    }
-
-    private void sample(Playing playing, float[] target) {
-        sample(playing.motion, playing.time, target);
-    }
-
-    private static void value(Model.Channel channel, int width, float time, float[] out, int at) {
+    static void value(Model.Channel channel, int width, float time, float[] out, int at) {
         float[] times = channel.times;
         float[] values = channel.values;
         boolean cubic = channel.interpolation == Model.CUBIC;

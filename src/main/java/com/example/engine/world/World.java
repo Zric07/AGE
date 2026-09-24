@@ -6,6 +6,17 @@ import java.util.List;
 import com.example.engine.audio.ReverbZone;
 import com.example.engine.audio.SoundSpot;
 import com.example.engine.math.Vertex;
+import com.example.engine.math.Rotation;
+import com.example.engine.model.Ground;
+import com.example.engine.nav.NavConfig;
+import com.example.engine.nav.NavInput;
+import com.example.engine.nav.NavMesh;
+import com.example.engine.physics.Part;
+import com.example.engine.physics.PhysicsHit;
+import com.example.engine.physics.Ragdoll;
+import com.example.engine.physics.RigidBody;
+import com.example.engine.physics.Shape;
+import com.example.engine.physics.Vehicle;
 import com.example.engine.scene.Scene;
 
 public class World {
@@ -13,6 +24,8 @@ public class World {
     public final Physics physics = new Physics();
 
     private final List<Collider> colliders = new ArrayList<>();
+    private final List<Vehicle> vehicles = new ArrayList<>();
+    private final List<Ragdoll> ragdolls = new ArrayList<>();
     private final List<Mob> mobs = new ArrayList<>();
     private final List<Emitter> emitters = new ArrayList<>();
     private final List<Item> items = new ArrayList<>();
@@ -23,6 +36,7 @@ public class World {
 
     private Player player;
     private PathFinder pathFinder;
+    private NavMesh navMesh;
     private Streaming streaming;
 
     public World(Scene scene) {
@@ -36,6 +50,9 @@ public class World {
         }
         scene.clear();
         colliders.clear();
+        vehicles.clear();
+        ragdolls.clear();
+        physics.clear();
         mobs.clear();
         emitters.clear();
         items.clear();
@@ -45,6 +62,7 @@ public class World {
         acoustics = null;
         player = null;
         pathFinder = null;
+        navMesh = null;
     }
 
     public Streaming streaming() {
@@ -216,8 +234,125 @@ public class World {
         return pathFinder;
     }
 
+    public NavMesh navMesh() {
+        return navMesh;
+    }
+
+    public void navMesh(NavMesh mesh) {
+        navMesh = mesh;
+    }
+
+    public NavMesh bakeNav(float halfExtent) {
+        return bakeNav(NavConfig.around(new Vertex(), halfExtent));
+    }
+
+    public NavMesh bakeNav(NavConfig config) {
+        navMesh = NavMesh.bake(navInput(config), config);
+        return navMesh;
+    }
+
+    public NavInput navInput(NavConfig config) {
+        NavInput input = new NavInput();
+
+        for (Collider collider : colliders) {
+            if (!collider.solid || collider.trigger) {
+                continue;
+            }
+            if (collider.shape == Collider.Shape.SPHERE) {
+                input.sphere(collider.center, collider.radius);
+            } else {
+                input.box(collider.center, collider.halfSize, null);
+            }
+        }
+
+        for (RigidBody body : physics.dynamics.bodies()) {
+            if (body.type == RigidBody.Type.DYNAMIC || body.group == RigidBody.CHARACTER
+                    || body.owner instanceof Collider) {
+                continue;
+            }
+            for (Part part : body.parts()) {
+                addPart(input, body, part);
+            }
+        }
+
+        if (scene != null && scene.terrain != null) {
+            input.terrain(scene.terrain.map, config);
+        }
+        return input;
+    }
+
+    private static void addPart(NavInput input, RigidBody body, Part part) {
+        Vertex centre = body.position.add(body.rotation.rotate(part.offset));
+        Rotation turn = body.rotation.times(part.turn);
+        Shape shape = part.shape;
+
+        switch (shape.kind) {
+            case BOX:
+                input.box(centre, shape.half, turn);
+                break;
+            case SPHERE:
+                input.sphere(centre, shape.radius);
+                break;
+            case CAPSULE:
+                input.capsule(centre, shape.radius, shape.halfHeight, turn);
+                break;
+            case MESH:
+                float[] t = shape.mesh.corners();
+
+                for (int o = 0; o + 8 < t.length; o += 9) {
+                    Vertex a = centre.add(turn.rotate(new Vertex(t[o], t[o + 1], t[o + 2])));
+                    Vertex b = centre.add(turn.rotate(new Vertex(t[o + 3], t[o + 4], t[o + 5])));
+                    Vertex c = centre.add(turn.rotate(new Vertex(t[o + 6], t[o + 7], t[o + 8])));
+                    input.triangle(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+                }
+                break;
+            default:
+                break;
+        }
+    }
+
     public List<Collider> colliders() {
         return colliders;
+    }
+
+    public RigidBody add(RigidBody body) {
+        return physics.dynamics.add(body);
+    }
+
+    public Vehicle add(Vehicle vehicle) {
+        if (!vehicles.contains(vehicle)) {
+            vehicles.add(vehicle);
+        }
+        physics.dynamics.add(vehicle);
+        return vehicle;
+    }
+
+    public Ragdoll add(Ragdoll ragdoll) {
+        if (!ragdolls.contains(ragdoll)) {
+            ragdolls.add(ragdoll);
+        }
+        physics.dynamics.add(ragdoll);
+        return ragdoll;
+    }
+
+    public List<Vehicle> vehicles() {
+        return vehicles;
+    }
+
+    public Vehicle vehicle() {
+        return vehicles.isEmpty() ? null : vehicles.get(0);
+    }
+
+    public List<Ragdoll> ragdolls() {
+        return ragdolls;
+    }
+
+    public void remove(RigidBody body) {
+        physics.dynamics.remove(body);
+    }
+
+    public List<RigidBody> bodies() {
+        return physics.dynamics.bodies();
     }
 
     public void update(float dt) {
@@ -226,6 +361,8 @@ public class World {
             physics.waters = scene.waters();
         }
 
+        physics.prepare(colliders, dt);
+
         if (player != null) {
             player.update(this, dt);
         }
@@ -233,6 +370,10 @@ public class World {
         for (Mob mob : mobs) {
             mob.update(this, dt);
         }
+
+        physics.dynamics.update(dt);
+        physics.dynamics.show(1.0f);
+        physics.finish();
 
         for (Item item : items) {
             item.follow();
@@ -268,7 +409,27 @@ public class World {
             }
         }
 
+        PhysicsHit solid = physics.dynamics.raycast(origin, ray, nearest.hit ? nearest.distance : maxDistance);
+
+        if (solid.hit && !(solid.body.owner instanceof Collider) && solid.body.shape().kind != Shape.Kind.TERRAIN) {
+            nearest.hit = true;
+            nearest.distance = solid.distance;
+            nearest.point = solid.point.copy();
+            nearest.normal = solid.normal.copy();
+            nearest.collider = null;
+            nearest.body = solid.body;
+        }
+
         return nearest;
+    }
+
+    public float groundBelow(float x, float y, float z) {
+        Hit hit = raycast(new Vertex(x, y, z), new Vertex(0, -1, 0), 4.0f);
+        return hit.hit ? hit.point.y : Float.NaN;
+    }
+
+    public Ground ground() {
+        return this::groundBelow;
     }
 
     public List<Collider> triggersAt(Vertex point, float radius) {

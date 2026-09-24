@@ -1,20 +1,34 @@
 package com.example.game.arena;
 
 import java.util.ArrayList;
+import java.util.Locale;
 
 import com.example.engine.Game;
-import com.example.engine.Key;
+import com.example.engine.ai.Tree;
 import com.example.engine.math.Vertex;
 import com.example.engine.mesh.Mesh;
+import com.example.engine.netcode.Command;
+import com.example.engine.netcode.EntityState;
+import com.example.engine.netcode.NetClient;
 import com.example.engine.scene.Material;
 import com.example.engine.ui.Bar;
 import com.example.engine.ui.Button;
 import com.example.engine.ui.Frame;
 import com.example.engine.ui.Label;
+import com.example.engine.ui.Language;
+import com.example.engine.ui.TextField;
 import com.example.engine.world.Mob;
+import com.example.engine.world.MobTasks;
 import com.example.engine.world.Player;
 
+import static com.example.engine.ai.Tree.priority;
+import static com.example.engine.ai.Tree.sequence;
+
 public class Arena extends Game {
+    private static final Tree HUNTER = new Tree(priority(
+            sequence(MobTasks.inReach(), MobTasks.attack()).named("Angreifen"),
+            MobTasks.chase().named("Jagen")));
+
     private final Material red = Material.matt(0.8f, 0.15f, 0.12f);
     private Player player;
     private Vertex start;
@@ -22,6 +36,13 @@ public class Arena extends Game {
     private Label info;
     private Label result;
     private int wave;
+    private final Command command = new Command();
+    private Online online;
+    private TextField address;
+    private Label note;
+    private Label netInfo;
+    private Label news;
+    private Frame cross;
 
     public Arena() {
         super("AGEJ - Arena", 1280, 720);
@@ -32,55 +53,177 @@ public class Arena extends Game {
         start = load("default");
         player = world.player(new Player(start.x, start.y, start.z));
         player.health.onDeath((health, amount) -> {
-            result.caption = "Du hast Welle " + wave + " erreicht.";
+            result.key("arena.ergebnis", wave);
             menus.show("verloren");
         });
-        world.bakePath(20.0f, 0.5f, 0.5f);
+        world.bakeNav(20.0f);
 
         buildMenus();
         menus.show("start");
     }
 
     private void buildMenus() {
-        Frame title = menus.page("start");
-        title.stack(new Label("ARENA").centred(true).size(2.2f));
-        title.gap(24.0f);
-        title.stack(new Button("Spielen").onPress(this::newGame));
-        title.stack(new Button("Steuerung").onPress(() -> menus.show("steuerung")));
-        title.stack(new Button("Beenden").onPress(this::quit));
+        Language.bundle("arena");
 
-        Frame help = menus.page("steuerung");
-        help.stack(new Label("Steuerung").centred(true).size(1.6f));
-        help.stack(new Label("W A S D laufen, Maus umsehen"));
-        help.stack(new Label("Klick schiessen, Esc Pause"));
-        help.gap(24.0f);
-        help.stack(new Button("Zurueck").onPress(menus::back));
+        Frame title = menus.page("start").column(420.0f);
+        title.stack(new Label("").centred(true).size(2.2f)).key("arena.titel");
+        title.stack(new Label("").centred(true).tint(gui.theme.textOff)).key("arena.untertitel");
+        title.gap(24.0f);
+        button(title, "arena.spielen", this::newGame);
+        title.gap(10.0f);
+        address = title.stack(new TextField().hint("arena.online.adresse").text("127.0.0.1"));
+        address.prefHeight = 40.0f;
+        button(title, "arena.online.eroeffnen", this::hostOnline);
+        button(title, "arena.online.beitreten", this::joinOnline);
+        note = title.stack(new Label("").centred(true).tint(gui.theme.textOff));
+        title.gap(10.0f);
+        button(title, "optionen.titel", this::openOptions);
+        button(title, "arena.beenden", this::quit);
 
         Frame pause = menus.page("pause").column(340.0f).colour(0.0f, 0.0f, 0.0f, 0.6f);
-        pause.stack(new Label("PAUSE").centred(true).size(1.6f));
-        pause.stack(new Button("Weiter").onPress(menus::close));
-        pause.stack(new Button("Steuerung").onPress(() -> menus.show("steuerung")));
-        pause.stack(new Button("Hauptmenue").onPress(() -> menus.show("start")));
+        pause.stack(new Label("").centred(true).size(1.6f)).key("arena.pause");
+        pause.gap(16.0f);
+        button(pause, "arena.weiter", menus::close);
+        button(pause, "optionen.titel", this::openOptions);
+        button(pause, "arena.hauptmenue", this::toMenu);
 
-        Frame over = menus.page("verloren");
-        over.stack(new Label("VERLOREN").centred(true).size(2.0f));
+        Frame over = menus.page("verloren").column(420.0f);
+        over.stack(new Label("").centred(true).size(2.0f)).key("arena.verloren");
         result = over.stack(new Label("").centred(true));
         over.gap(24.0f);
-        over.stack(new Button("Nochmal").onPress(this::newGame));
-        over.stack(new Button("Hauptmenue").onPress(() -> menus.show("start")));
+        button(over, "arena.nochmal", this::newGame);
+        button(over, "arena.hauptmenue", () -> menus.show("start"));
 
         Frame hud = menus.overlay("hud");
         hud.at(24.0f, 24.0f);
         hud.size(320.0f, 0.0f);
-        life = hud.stack(new Bar("Leben").fraction(1.0f));
-        info = hud.stack(new Label(""));
         hud.fitHeight();
+        life = hud.stack(new Bar("").fraction(1.0f));
+        life.key("arena.leben");
+        info = hud.stack(new Label(""));
+        netInfo = hud.stack(new Label("").tint(gui.theme.textOff));
+        news = hud.stack(new Label(""));
         menus.open("hud");
+
+        cross = menus.overlay("kreuz");
+        cross.size(6.0f, 6.0f);
+        cross.centred();
+        cross.colour(0.92f, 0.93f, 0.95f, 0.6f);
+        menus.open("kreuz");
+    }
+
+    private static void button(Frame frame, String key, Button.Action action) {
+        Button made = frame.stack(new Button("").onPress(action));
+
+        made.key(key);
+        made.prefHeight = 44.0f;
+    }
+
+    protected void hostOnline() {
+        goOnline(true);
+    }
+
+    protected void joinOnline() {
+        goOnline(false);
+    }
+
+    private void goOnline(boolean hosting) {
+        leaveOnline();
+        clearOffline();
+
+        Online made = new Online(world, scene, camera, HUNTER, start);
+        boolean ok = hosting ? made.host("Spieler") : made.join(address.text(), "Spieler");
+
+        if (!ok) {
+            note.key(hosting ? "arena.online.belegt" : "arena.online.fehler");
+            made.close();
+            return;
+        }
+
+        online = made;
+        world.player(null);
+        note.key = null;
+        note.caption = "";
+        menus.close();
+    }
+
+    private void leaveOnline() {
+        if (online != null) {
+            online.close();
+            online = null;
+            world.player(player);
+        }
+        netInfo.caption = "";
+        news.caption = "";
+    }
+
+    private void toMenu() {
+        leaveOnline();
+        menus.show("start");
+    }
+
+    private void clearOffline() {
+        for (Mob mob : new ArrayList<>(world.mobs())) {
+            removeEnemy(mob);
+        }
+    }
+
+    private void updateOnline(float dt) {
+        if (pressed("pause")) {
+            if (!menus.isOpen()) {
+                menus.show("pause");
+            } else if ("pause".equals(menus.current())) {
+                menus.close();
+            }
+        }
+
+        turnCamera();
+        online.update(dt, input(command));
+
+        NetClient client = online.client();
+        EntityState me = online.me();
+
+        if (client.state() == NetClient.State.DENIED || client.state() == NetClient.State.CLOSED) {
+            String reason = client.reason();
+            leaveOnline();
+            menus.show("start");
+            note.key = null;
+            note.caption = Language.text("arena.online.getrennt", reason);
+            return;
+        }
+
+        life.fraction(me == null ? 1.0f : me.health / 100.0f);
+        info.key("arena.welle", online.wave());
+        netInfo.key("arena.online.info", client.ping(), Math.round(client.loss() * 100.0f), online.players(),
+                String.format(Locale.ROOT, "%.1f", client.kilobytesIn()),
+                String.format(Locale.ROOT, "%.1f", client.kilobytesOut()));
+
+        StringBuilder lines = new StringBuilder();
+
+        for (String entry : online.news()) {
+            String[] part = entry.split("\\|", 2);
+
+            if (part.length == 2) {
+                if (lines.length() > 0) {
+                    lines.append('\n');
+                }
+                lines.append(Language.text("arena.online." + part[0], part[1]));
+            }
+        }
+        news.caption = lines.toString();
+        cross.colour[0] = 0.92f;
+        cross.colour[1] = 0.93f - online.flash() * 0.8f;
+        cross.colour[2] = 0.95f - online.flash() * 0.8f;
     }
 
     @Override
     protected void update(float dt) {
-        if (pressed(Key.ESCAPE)) {
+        if (online != null) {
+            updateOnline(dt);
+            return;
+        }
+
+        if (pressed("pause")) {
             if (!menus.isOpen()) {
                 menus.show("pause");
             } else if (menus.current().equals("pause")) {
@@ -99,8 +242,13 @@ public class Arena extends Game {
     }
 
     @Override
+    protected void stop() {
+        leaveOnline();
+    }
+
+    @Override
     protected void fixedUpdate(float dt) {
-        if (menus.isOpen()) {
+        if (online != null || menus.isOpen()) {
             return;
         }
 
@@ -126,7 +274,7 @@ public class Arena extends Game {
 
     private void nextWave() {
         wave++;
-        info.caption = "Welle " + wave;
+        info.key("arena.welle", wave);
 
         for (int i = 0; i < wave * 2; i++) {
             float angle = i * 6.2832f / (wave * 2);
@@ -140,6 +288,7 @@ public class Arena extends Game {
         enemy.sightRange = 40.0f;
         enemy.sightAngle = 180.0f;
         enemy.show(scene.add(Mesh.capsule(1.4f, 0.35f, 12, 6), red));
+        enemy.brain(HUNTER);
         enemy.behaviour((mob, world, dt) -> mob.think(world, player.body.position, dt));
         enemy.onAttack((mob, damage) -> player.health.damage(damage));
         world.spawn(enemy);

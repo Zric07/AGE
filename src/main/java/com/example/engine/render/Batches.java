@@ -187,7 +187,7 @@ public final class Batches {
 
     private static boolean fits(Batch batch, Node node, int level, int probe, boolean shadow) {
         if (batch.mesh != node.mesh || batch.level != level || batch.probe != probe
-                || node.skinned() || batch.node.skinned()) {
+                || node.skinned() || batch.node.skinned() || node.morphing() || batch.node.morphing()) {
             return false;
         }
         if (batch.material == node.material) {

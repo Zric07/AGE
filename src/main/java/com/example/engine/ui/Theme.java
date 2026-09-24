@@ -5,6 +5,7 @@ public class Theme {
     public float[] frame = { 0.075f, 0.082f, 0.098f, 0.96f };
     public float[] frameBorder = { 0.20f, 0.22f, 0.27f, 1.00f };
     public float[] title = { 0.105f, 0.115f, 0.135f, 1.00f };
+    public float[] section = { 0.055f, 0.060f, 0.072f, 1.00f };
 
     public float[] button = { 0.145f, 0.160f, 0.192f, 1.00f };
     public float[] buttonHover = { 0.225f, 0.255f, 0.310f, 1.00f };
@@ -19,9 +20,11 @@ public class Theme {
     public float[] mark = { 0.900f, 0.370f, 0.300f, 1.00f };
 
     public float[] accent = { 0.900f, 0.370f, 0.300f, 1.00f };
+    public float[] focus = { 1.000f, 0.780f, 0.350f, 1.00f };
 
     public float scale = 0.56f;
     public float titleScale = 0.62f;
     public float padding = 12.0f;
+    public float spacing = 8.0f;
     public float border = 1.0f;
 }

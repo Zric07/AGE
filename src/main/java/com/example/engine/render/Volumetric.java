@@ -9,6 +9,9 @@ import com.example.engine.scene.Scene;
 import static org.lwjgl.opengl.GL33.*;
 
 final class Volumetric {
+    private static final String[] NAME_CASCADE_CENTRE = Shader.names("uCascadeCentre[", 32);
+    private static final String[] NAME_CASCADE_END = Shader.names("uCascadeEnd[", 32);
+    private static final String[] NAME_CASCADE_MATRIX = Shader.names("uCascadeMatrix[", 32);
     private static final float REACH = 60.0f;
 
     private int marchProgram;
@@ -83,10 +86,10 @@ final class Volumetric {
         glUniform1i(location(marchProgram, "uCascadeCount"), inputs.cascades.count());
 
         for (int i = 0; i < inputs.cascades.count(); i++) {
-            glUniformMatrix4fv(location(marchProgram, "uCascadeMatrix[" + i + "]"), false, inputs.cascades.matrix(i).toArray());
+            glUniformMatrix4fv(location(marchProgram, NAME_CASCADE_MATRIX[i]), false, inputs.cascades.matrix(i).toArray());
             Vertex centre = inputs.cascades.centre(i);
-            glUniform3f(location(marchProgram, "uCascadeCentre[" + i + "]"), centre.x, centre.y, centre.z);
-            glUniform1f(location(marchProgram, "uCascadeEnd[" + i + "]"), inputs.cascades.end(i));
+            glUniform3f(location(marchProgram, NAME_CASCADE_CENTRE[i]), centre.x, centre.y, centre.z);
+            glUniform1f(location(marchProgram, NAME_CASCADE_END[i]), inputs.cascades.end(i));
         }
 
         glUniform1i(location(marchProgram, "uShadowBase"), inputs.shadowBase);

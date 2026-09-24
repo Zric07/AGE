@@ -24,6 +24,10 @@ public class Camera {
         return yaw;
     }
 
+    public float pitch() {
+        return pitch;
+    }
+
     public Camera look(float yaw, float pitch) {
         this.yaw = yaw;
         this.pitch = pitch;

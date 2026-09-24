@@ -40,6 +40,8 @@ public class PostProcess {
 
     private int width;
     private int height;
+    private int outputWidth;
+    private int outputHeight;
     private int samples;
     private int frame;
     private int adapted;
@@ -255,6 +257,11 @@ public class PostProcess {
         lut = lutTexture;
     }
 
+    void output(int width, int height) {
+        outputWidth = width;
+        outputHeight = height;
+    }
+
     void finish(Scene scene, int source, float sharpen) {
         glDisable(GL_DEPTH_TEST);
         glDisable(GL_BLEND);
@@ -264,7 +271,7 @@ public class PostProcess {
         }
 
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        glViewport(0, 0, width, height);
+        glViewport(0, 0, outputWidth > 0 ? outputWidth : width, outputHeight > 0 ? outputHeight : height);
 
         glUseProgram(compositeProgram);
         bind(compositeProgram, 0, "uScene", source);

@@ -5,6 +5,8 @@ import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
+import com.example.engine.assets.Resources;
+
 public final class Ktx2 {
     private static final byte[] IDENTIFIER = { (byte) 0xAB, 'K', 'T', 'X', ' ', '2', '0', (byte) 0xBB, '\r', '\n',
             0x1A, '\n' };
@@ -13,7 +15,7 @@ public final class Ktx2 {
     }
 
     public static TextureData read(String resource) {
-        try (InputStream in = Ktx2.class.getResourceAsStream(resource)) {
+        try (InputStream in = Resources.open(resource)) {
             if (in == null) {
                 throw new IllegalArgumentException("KTX2 nicht gefunden: " + resource);
             }

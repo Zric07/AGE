@@ -20,6 +20,9 @@ public class Settings {
         String name;
         FloatValue value;
         float initial;
+        Supplier<String> text;
+        Consumer<String> change;
+        String initialText;
     }
 
     private final List<Entry> entries = new ArrayList<>();
@@ -47,19 +50,36 @@ public class Settings {
         });
     }
 
+    public Settings text(String name, Supplier<String> get, Consumer<String> set) {
+        Entry entry = new Entry();
+
+        entry.name = name;
+        entry.text = get;
+        entry.change = set;
+        entry.initialText = get.get();
+
+        entries.add(entry);
+        return this;
+    }
+
+    public String text(String name) {
+        Entry entry = find(name);
+        return entry == null || entry.text == null ? "" : entry.text.get();
+    }
+
     public boolean has(String name) {
         return find(name) != null;
     }
 
     public float get(String name) {
         Entry entry = find(name);
-        return entry == null ? 0.0f : entry.value.get();
+        return entry == null || entry.value == null ? 0.0f : entry.value.get();
     }
 
     public boolean set(String name, float value) {
         Entry entry = find(name);
 
-        if (entry == null) {
+        if (entry == null || entry.value == null) {
             return false;
         }
 
@@ -69,7 +89,11 @@ public class Settings {
 
     public void reset() {
         for (Entry entry : entries) {
-            entry.value.set(entry.initial);
+            if (entry.value != null) {
+                entry.value.set(entry.initial);
+            } else {
+                entry.change.accept(entry.initialText);
+            }
         }
     }
 
@@ -77,7 +101,8 @@ public class Settings {
         StringBuilder text = new StringBuilder();
 
         for (Entry entry : entries) {
-            text.append(entry.name).append(' ').append(entry.value.get()).append('\n');
+            String value = entry.value != null ? String.valueOf(entry.value.get()) : entry.text.get();
+            text.append(entry.name).append(' ').append(value).append('\n');
         }
         return text.toString();
     }
@@ -92,9 +117,17 @@ public class Settings {
                 continue;
             }
 
-            String[] word = trimmed.split("\\s+");
+            String[] word = trimmed.split("\\s+", 2);
 
             if (word.length < 2) {
+                continue;
+            }
+
+            Entry entry = find(word[0]);
+
+            if (entry != null && entry.change != null) {
+                entry.change.accept(word[1]);
+                applied++;
                 continue;
             }
 
@@ -112,6 +145,11 @@ public class Settings {
 
     public boolean save(Path file) {
         try {
+            Path folder = file.toAbsolutePath().getParent();
+
+            if (folder != null) {
+                Files.createDirectories(folder);
+            }
             Files.writeString(file, write(), StandardCharsets.UTF_8);
             return true;
         } catch (IOException failure) {

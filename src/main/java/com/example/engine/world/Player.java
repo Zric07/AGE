@@ -28,6 +28,8 @@ public class Player {
     public boolean right;
     public boolean sprinting;
     public boolean crouching;
+    public float moveForward;
+    public float moveRight;
 
     private boolean jumpWanted;
     private float eye;
@@ -122,13 +124,10 @@ public class Player {
     }
 
     private Vertex wishDirection() {
-        Vertex wish = new Vertex();
+        float ahead = moveForward + (forward ? 1.0f : 0.0f) - (back ? 1.0f : 0.0f);
+        float side = moveRight + (right ? 1.0f : 0.0f) - (left ? 1.0f : 0.0f);
+        Vertex wish = aimForward.mul(ahead).add(aimRight.mul(side));
 
-        if (forward) wish = wish.add(aimForward);
-        if (back) wish = wish.subtract(aimForward);
-        if (right) wish = wish.add(aimRight);
-        if (left) wish = wish.subtract(aimRight);
-
-        return wish.normalize();
+        return wish.length() > 1.0f ? wish.normalize() : wish;
     }
 }

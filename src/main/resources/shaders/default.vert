@@ -16,6 +16,21 @@ uniform float uSway;
 uniform vec3  uWind;
 uniform float uTime;
 uniform samplerBuffer uBones;
+uniform int   uMorphCount;
+uniform int   uMorphTarget[8];
+uniform float uMorphWeight[8];
+uniform int   uMorphVertices;
+uniform samplerBuffer uMorphs;
+
+vec3 morphed(vec3 base, int part) {
+    for (int i = 0; i < 8; i++) {
+        if (i >= uMorphCount) {
+            break;
+        }
+        base += texelFetch(uMorphs, (uMorphTarget[i] * uMorphVertices + gl_VertexID) * 2 + part).xyz * uMorphWeight[i];
+    }
+    return base;
+}
 
 mat4 bone(float index) {
     int base = int(index) * 4;
@@ -41,11 +56,16 @@ void main() {
     vec3 localNormal = aNormal;
     vec3 localTangent = aTangent.xyz;
 
+    if (uMorphCount > 0) {
+        localPos = morphed(aPos, 0);
+        localNormal = morphed(aNormal, 1);
+    }
+
     if (uSkinned == 1) {
         mat4 skin = skinMatrix();
 
-        localPos     = (skin * vec4(aPos, 1.0)).xyz;
-        localNormal  = (skin * vec4(aNormal, 0.0)).xyz;
+        localPos     = (skin * vec4(localPos, 1.0)).xyz;
+        localNormal  = (skin * vec4(localNormal, 0.0)).xyz;
         localTangent = (skin * vec4(aTangent.xyz, 0.0)).xyz;
     }
 

@@ -1,14 +1,11 @@
 package com.example.game.night;
 
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
 import com.example.engine.Game;
-import com.example.engine.Key;
-import com.example.engine.audio.Bus;
 import com.example.engine.math.Vertex;
+import com.example.engine.ui.Language;
 import com.example.engine.mesh.Mesh;
 import com.example.engine.net.LanGame;
 import com.example.engine.net.Multiplayer;
@@ -16,20 +13,18 @@ import com.example.engine.net.Peer;
 import com.example.engine.scene.Light;
 import com.example.engine.scene.Material;
 import com.example.engine.world.Mob;
+import com.example.engine.world.MobTasks;
 import com.example.engine.world.Player;
-import com.example.engine.world.Settings;
 import com.example.engine.world.WorldFile;
 import com.example.engine.world.WorldLoader;
 
 public class NightGame extends Game implements Screens.Actions {
     private static final int PORT = 7777;
     private static final float MONSTER_SPEED = 1.22f;
-    private static final Path SETTINGS_FILE = Path.of("agej.cfg");
 
     public boolean monsters = true;
     public boolean daylight;
 
-    private final Settings settings = new Settings();
     private final Multiplayer net = new Multiplayer();
     private final WorldLoader loader = new WorldLoader();
     private final Match match = new Match();
@@ -55,13 +50,12 @@ public class NightGame extends Game implements Screens.Actions {
     private int watching;
 
     public NightGame() {
-        super("AGEJ - Ueberlebe die Nacht", 1280, 720);
+        super("AGEJ - Ueberlebe die Nacht", 800, 600);
     }
 
     @Override
     protected void start() {
-        registerSettings();
-        settings.load(SETTINGS_FILE);
+        settings.register("spiegelung", () -> scene.reflection, v -> scene.reflection = v);
 
         loadNow(match.map());
         screens = new Screens(menus, gui.theme, this);
@@ -73,18 +67,8 @@ public class NightGame extends Game implements Screens.Actions {
 
     @Override
     protected void stop() {
-        settings.save(SETTINGS_FILE);
         sounds.stop();
         net.leave();
-    }
-
-    private void registerSettings() {
-        settings.register("sichtfeld", () -> camera.fieldOfView, v -> camera.fieldOfView = v);
-        settings.register("empfindlichkeit", () -> camera.sensitivity, v -> camera.sensitivity = v);
-        settings.register("spiegelung", () -> scene.reflection, v -> scene.reflection = v);
-        settings.register("lautstaerke", () -> audio.master(), v -> audio.master(v));
-        settings.register("musik", () -> audio.volume(Bus.MUSIC), v -> audio.volume(Bus.MUSIC, v));
-        settings.register("effekte", () -> audio.volume(Bus.EFFECTS), v -> audio.volume(Bus.EFFECTS, v));
     }
 
     @Override
@@ -137,17 +121,14 @@ public class NightGame extends Game implements Screens.Actions {
     }
 
     private void keys() {
-        if (pressed(Key.ESCAPE) && match.phase() == Match.Phase.HUNT) {
+        if (pressed("pause") && match.phase() == Match.Phase.HUNT) {
             paused = !paused;
         }
-        if (pressed(Key.SPACE) && spectating()) {
+        if (pressed("springen") && spectating()) {
             watching++;
         }
-        if (pressed(Key.F) && flashlight != null && match.phase() == Match.Phase.HUNT && !spectating()) {
+        if (pressed("licht") && flashlight != null && match.phase() == Match.Phase.HUNT && !spectating()) {
             flashlight.enabled = !flashlight.enabled;
-        }
-        if (pressed(Key.F3)) {
-            System.out.println(renderer.report());
         }
     }
 
@@ -295,7 +276,7 @@ public class NightGame extends Game implements Screens.Actions {
     }
 
     private void show() {
-        String mapTitle = GameMap.byFile(match.map()).title;
+        String mapTitle = GameMap.byFile(match.map()).name();
 
         if (pendingNight) {
             screens.showLoading(mapTitle);
@@ -322,12 +303,12 @@ public class NightGame extends Game implements Screens.Actions {
                         player.staminaFraction(),
                         watchedName());
             }
-            case WIPED -> screens.showBanner("Alle gefangen",
-                    "Die Nacht beginnt von vorn  (" + (int) Math.ceil(match.pause()) + ")",
-                    "Noch " + (Match.ATTEMPTS - match.attempt()) + " Versuche", false);
-            case SURVIVED -> screens.showBanner("Die Nacht ist vorbei",
-                    "Ihr habt 15 Minuten ueberlebt.", result(), false);
-            case OVER -> screens.showBanner(match.aliveCount() > 0 ? "Ueberlebt" : "Alle Versuche verbraucht",
+            case WIPED -> screens.showBanner(Language.text("nacht.gefangen"),
+                    Language.text("nacht.vonvorn", (int) Math.ceil(match.pause())),
+                    Language.text("nacht.nochversuche", Match.ATTEMPTS - match.attempt()), false);
+            case SURVIVED -> screens.showBanner(Language.text("nacht.vorbei"),
+                    Language.text("nacht.geschafft"), result(), false);
+            case OVER -> screens.showBanner(Language.text(match.aliveCount() > 0 ? "nacht.ueberlebt" : "nacht.verbraucht"),
                     mapTitle, result(), true);
         }
     }
@@ -339,16 +320,15 @@ public class NightGame extends Game implements Screens.Actions {
 
         Participant seen = watched();
 
-        return seen == null ? "niemand" : seen.name;
+        return seen == null ? Language.text("nacht.niemand") : seen.name;
     }
 
     private String result() {
         Participant monster = match.player(match.monsterId());
 
-        return String.format(Locale.ROOT, "Versuch %d von %d   %d von %d ueberlebt   Monster: %s",
-                match.attempt(), Match.ATTEMPTS,
+        return Language.text("nacht.ergebnis", match.attempt(), Match.ATTEMPTS,
                 match.aliveCount(), match.survivors().size(),
-                monster == null ? "der Rechner" : monster.name);
+                monster == null ? Language.text("nacht.rechner") : monster.name);
     }
 
     private void loadNow(String name) {
@@ -376,7 +356,7 @@ public class NightGame extends Game implements Screens.Actions {
             System.err.println("Karte nicht geladen: " + loader.error());
             wantedMap = loadedMap;
             toMenu();
-            screens.note("Karte " + name + " liess sich nicht laden.");
+            screens.note(Language.text("nacht.ladefehler", name));
             return;
         }
 
@@ -403,7 +383,7 @@ public class NightGame extends Game implements Screens.Actions {
         player = world.player(new Player(start.x, start.y, start.z));
         player.health.max(100.0f).regeneration(3.0f);
 
-        world.bakePath(30.0f, 0.6f, 0.5f);
+        world.bakeNav(30.0f);
         camera.position(start.x, start.y + 1.62f, start.z);
 
         flashlight = scene.addSpot(start.x, start.y + 1.5f, start.z, 0, 0, -1, 14.0f, 13.0f, 11.0f, 18.0f, 24.0f);
@@ -473,6 +453,7 @@ public class NightGame extends Game implements Screens.Actions {
 
         beast = world.spawn(new Mob(14.0f, 0.0f, 14.0f).name("Monster")
                 .show(scene.add(Mesh.capsule(1.9f, 0.38f, 12, 6), skin)));
+        beast.brain(MobTasks.hunter());
         beast.speed = 3.5f;
         beast.sightRange = 24.0f;
         beast.damage = 30.0f;
@@ -509,7 +490,7 @@ public class NightGame extends Game implements Screens.Actions {
         match.join(net.id(), screens.playerName());
 
         if (match.start()) {
-            screens.note("Viel Glueck.");
+            screens.note(Language.text("nacht.glueck"));
         }
     }
 
@@ -518,12 +499,12 @@ public class NightGame extends Game implements Screens.Actions {
         net.name(screens.playerName());
 
         if (!net.running() && !net.host(PORT)) {
-            screens.note("Port " + PORT + " ist belegt.");
+            screens.note(Language.text("nacht.portbelegt", PORT));
             return;
         }
 
         net.enter(screens.roomName());
-        screens.note("Raum " + screens.roomName() + " wird geoeffnet.");
+        screens.note(Language.text("nacht.oeffnen", screens.roomName()));
     }
 
     @Override
@@ -536,27 +517,27 @@ public class NightGame extends Game implements Screens.Actions {
         if (net.join(address[0], port)) {
             searching = false;
             net.stopSearch();
-            screens.note("Verbunden mit " + screens.hostName() + ".");
+            screens.note(Language.text("nacht.verbunden", screens.hostName()));
         } else {
-            screens.note("Keine Verbindung zu " + screens.hostName() + ".");
+            screens.note(Language.text("nacht.keineverbindung", screens.hostName()));
         }
     }
 
     @Override
     public void searchLan() {
         searching = net.search();
-        screens.note(searching ? "Suche Spiele im Netzwerk ..." : "Netzsuche nicht moeglich.");
+        screens.note(Language.text(searching ? "nacht.suche" : "nacht.suchefehler"));
     }
 
     @Override
     public void enterRoom() {
         if (!net.running()) {
-            screens.note("Erst verbinden oder einen Raum erstellen.");
+            screens.note(Language.text("nacht.erstverbinden"));
             return;
         }
 
         net.enter(screens.roomName());
-        screens.note("Raum " + screens.roomName() + " wird betreten.");
+        screens.note(Language.text("nacht.betreten.info", screens.roomName()));
     }
 
     private void netNews() {
@@ -572,7 +553,7 @@ public class NightGame extends Game implements Screens.Actions {
             searching = false;
             net.stopSearch();
             screens.hostName(game.address + ":" + game.port);
-            screens.note("Gefunden: " + game.name + ". Jetzt verbinden.");
+            screens.note(Language.text("nacht.gefunden", game.name));
         }
     }
 
@@ -606,6 +587,11 @@ public class NightGame extends Game implements Screens.Actions {
     @Override
     public void backToMenu() {
         toMenu();
+    }
+
+    @Override
+    public void options() {
+        openOptions();
     }
 
     @Override

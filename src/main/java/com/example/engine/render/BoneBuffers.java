@@ -33,7 +33,12 @@ final class BoneBuffers {
     private int empty;
 
     int texture(Skin skin, long frame) {
-        Entry entry = entries.computeIfAbsent(skin, key -> create());
+        Entry entry = entries.get(skin);
+
+        if (entry == null) {
+            entry = create();
+            entries.put(skin, entry);
+        }
         boolean stale = skin.version() < 0 ? entry.frame != frame : entry.version != skin.version();
 
         if (stale && entry.frame != frame) {

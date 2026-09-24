@@ -5,40 +5,40 @@ import java.util.List;
 
 public final class Frame extends Widget {
     private static final float TITLE_HEIGHT = 36.0f;
+    private static final float MARGIN = 14.0f;
+    private static final float TOP = 12.0f;
 
-    public String title;
     public boolean draggable = true;
     public boolean fullscreen;
     public boolean bare;
+    public boolean fit;
+    public boolean fitWidth;
+    public boolean scrollable;
+    public float scroll;
     public float column;
     public float columnAnchor = 0.5f;
     public float anchorX = -1.0f;
     public float anchorY = -1.0f;
     public float[] colour;
 
-    private final List<Widget> children = new ArrayList<>();
-    private final List<Widget> stacked = new ArrayList<>();
-    private final List<Float> stackedY = new ArrayList<>();
+    public final Panel body = new Panel();
 
-    public float scroll;
-    public boolean scrollable;
-
-    private float nextY;
+    private final List<Widget> loose = new ArrayList<>();
     private boolean dragging;
     private float grabX;
     private float grabY;
 
     public Frame(String title) {
-        this.title = title;
+        this.caption = title;
         this.width = 260.0f;
         this.height = 200.0f;
-        this.nextY = TITLE_HEIGHT + 12.0f;
+        body.frame = this;
+        body.spacing = 9.0f;
     }
 
     public Frame bare() {
         bare = true;
         draggable = false;
-        nextY = 12.0f;
         return this;
     }
 
@@ -67,21 +67,15 @@ public final class Frame extends Widget {
         return anchor(0.5f, 0.5f);
     }
 
-    public void layout() {
-        float inner = column > 0.0f ? Math.min(column, width - 28.0f) : width - 28.0f;
-        float left = (width - inner) * columnAnchor;
-        float top = titleHeight() + 12.0f;
-        float shift = column > 0.0f
-                ? Math.max((height - (nextY - top)) * 0.5f - top, 0.0f)
-                : 0.0f;
+    public Frame fitHeight() {
+        fit = true;
+        return this;
+    }
 
-        for (int i = 0; i < stacked.size(); i++) {
-            Widget child = stacked.get(i);
-
-            child.x = left;
-            child.width = inner;
-            child.y = stackedY.get(i) + shift;
-        }
+    public Frame fitContent() {
+        fit = true;
+        fitWidth = true;
+        return this;
     }
 
     public float titleHeight() {
@@ -93,70 +87,104 @@ public final class Frame extends Widget {
     }
 
     public <T extends Widget> T add(T child) {
-        children.add(child);
+        loose.add(child);
         return child;
     }
 
     public <T extends Widget> T stack(T child) {
-        child.x = 14.0f;
-        child.y = nextY;
-        child.width = width - 28.0f;
-
-        stacked.add(child);
-        stackedY.add(nextY);
-
-        nextY += child.height + 9.0f;
-        children.add(child);
-
-        return child;
+        return body.add(child);
     }
 
     public void gap(float pixels) {
-        nextY += pixels;
-    }
-
-    public float contentHeight() {
-        return nextY + 4.0f;
-    }
-
-    public Frame fitHeight() {
-        height = contentHeight();
-        return this;
+        body.gap(pixels);
     }
 
     public List<Widget> children() {
-        return children;
+        List<Widget> all = new ArrayList<>(body.children());
+        all.addAll(loose);
+        return all;
     }
 
+    public void layout(Text text, Theme theme) {
+        float top = titleHeight() + TOP;
+
+        body.scrollable = scrollable;
+        body.measure(text, theme);
+
+        if (fitWidth) {
+            width = body.measuredWidth + MARGIN * 2.0f;
+        }
+        if (fit) {
+            height = top + body.measuredHeight + TOP;
+        }
+
+        float inner = Math.max(column > 0.0f ? Math.min(column, width - MARGIN * 2.0f) : width - MARGIN * 2.0f, 0.0f);
+        float room = Math.max(height - top - TOP, 0.0f);
+        float tall = scrollable ? room : body.measuredHeight;
+        float left = column > 0.0f ? (width - inner) * columnAnchor : MARGIN;
+        float shift = column > 0.0f && !scrollable ? Math.max((room - tall) * 0.5f, 0.0f) : 0.0f;
+
+        body.arrange(left, top + shift, inner, tall);
+        body.scroll = Math.min(Math.max(body.scroll, 0.0f), body.overflow());
+        scroll = body.scroll;
+
+        for (Widget child : loose) {
+            child.measure(text, theme);
+        }
+    }
+
+    public float contentHeight() {
+        return titleHeight() + TOP * 2.0f + body.contentHeight();
+    }
+
+    public float overflow() {
+        return body.overflow();
+    }
+
+    public void scrollBy(float amount) {
+        body.scrollBy(amount);
+        scroll = body.scroll;
+    }
+
+    @Override
+    public void translate() {
+        super.translate();
+        body.translate();
+
+        for (Widget child : loose) {
+            child.translate();
+        }
+    }
+
+    @Override
+    public void collect(List<Widget> into) {
+        if (!visible) {
+            return;
+        }
+        body.collect(into);
+
+        for (Widget child : loose) {
+            child.collect(into);
+        }
+    }
+
+    @Override
     public Widget pick(float mouseX, float mouseY) {
         if (!visible || !contains(mouseX, mouseY)) {
             return null;
         }
 
-        for (int i = children.size() - 1; i >= 0; i--) {
-            Widget child = children.get(i);
+        float lx = mouseX - x;
+        float ly = mouseY - y;
 
-            if (!child.visible || !child.enabled
-                    || !child.contains(mouseX - x, mouseY - y + scroll)) {
-                continue;
-            }
+        for (int i = loose.size() - 1; i >= 0; i--) {
+            Widget hit = loose.get(i).pick(lx, ly);
 
-            float top = child.y - scroll;
-
-            if (top + child.height > titleHeight() && top < height) {
-                return child;
+            if (hit != null) {
+                return hit;
             }
         }
-
-        return null;
-    }
-
-    public float overflow() {
-        return Math.max(0.0f, contentHeight() - height);
-    }
-
-    public void scrollBy(float amount) {
-        scroll = Math.min(Math.max(scroll + amount, 0.0f), overflow());
+        return body.pick(lx, ly);
     }
 
     public boolean startDrag(float mouseX, float mouseY) {
@@ -171,6 +199,8 @@ public final class Frame extends Widget {
             dragging = true;
             grabX = mouseX - x;
             grabY = mouseY - y;
+            anchorX = -1.0f;
+            anchorY = -1.0f;
         }
 
         return dragging;
@@ -190,10 +220,11 @@ public final class Frame extends Widget {
     @Override
     public void update(Gui gui, float mouseX, float mouseY) {
         super.update(gui, mouseX, mouseY);
+        body.update(gui, mouseX - x, mouseY - y);
 
-        for (Widget child : children) {
+        for (Widget child : loose) {
             if (child.visible) {
-                child.update(gui, mouseX - x, mouseY - y + scroll);
+                child.update(gui, mouseX - x, mouseY - y);
             }
         }
     }
@@ -208,34 +239,40 @@ public final class Frame extends Widget {
 
         if (titleHeight() > 0.0f) {
             text.rect(x, y, width, titleHeight(), theme.title);
-            text.draw(title, x + 14.0f, y + (titleHeight() - text.height(theme.titleScale)) * 0.5f,
-                    theme.titleScale, theme.text);
+            text.draw(text.fit(caption, width - 28.0f, theme.titleScale), x + 14.0f,
+                    y + (titleHeight() - text.height(theme.titleScale)) * 0.5f, theme.titleScale, theme.text);
         }
 
-        if (scrollable && overflow() > 0.0f) {
-            float barHeight = Math.max(20.0f, height * height / contentHeight());
-            float barY = y + (height - barHeight) * (scroll / overflow());
+        float ox = text.offsetX();
+        float oy = text.offsetY();
 
-            text.rect(x + width - 6.0f, y, 6.0f, height, theme.field);
-            text.rect(x + width - 6.0f, barY, 6.0f, barHeight, theme.frameBorder);
-        }
+        text.clip(x, y + titleHeight(), width, height - titleHeight());
+        text.offset(ox + x, oy + y);
+        body.paint(text, theme);
 
-        for (Widget child : children) {
-            if (!child.visible) {
-                continue;
+        for (Widget child : loose) {
+            if (child.visible) {
+                child.paint(text, theme);
             }
-
-            float childX = child.x;
-            float childY = child.y;
-
-            child.x += x;
-            child.y += y - scroll;
-
-            if (child.y + child.height > y + titleHeight() && child.y < y + height) {
-                child.draw(text, theme);
-            }
-            child.x = childX;
-            child.y = childY;
         }
+
+        text.offset(ox, oy);
+        text.unclip();
+    }
+
+    @Override
+    public void drawOver(Text text, Theme theme) {
+        float ox = text.offsetX();
+        float oy = text.offsetY();
+
+        text.offset(ox + x, oy + y);
+        body.drawOver(text, theme);
+
+        for (Widget child : loose) {
+            if (child.visible) {
+                child.drawOver(text, theme);
+            }
+        }
+        text.offset(ox, oy);
     }
 }

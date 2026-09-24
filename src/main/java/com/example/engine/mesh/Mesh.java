@@ -4,6 +4,7 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -11,6 +12,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import com.example.engine.assets.Baked;
+import com.example.engine.assets.Resources;
+import com.example.engine.jobs.Jobs;
 import com.example.engine.math.Vertex;
 import com.example.engine.render.Modern;
 
@@ -22,6 +26,8 @@ public class Mesh {
     public static final int MAX_LEVELS = 5;
     private static final int PLAIN = 8;
     private static final int LOD_TRIANGLES = 96;
+    private static final int CACHE_TRIANGLES = 4096;
+    private static final int LOD_VERSION = 1;
     private static final AtomicInteger NEXT = new AtomicInteger();
 
     public final int id = NEXT.incrementAndGet();
@@ -30,6 +36,11 @@ public class Mesh {
 
     public float[] boneIndex;
     public float[] boneWeight;
+    public float[][] morphs;
+    public float[][] morphNormals;
+    public String[] morphNames;
+    private int morphBuffer;
+    private int morphTexture;
 
     private int vao;
     private int vbo;
@@ -123,11 +134,33 @@ public class Mesh {
         return levelStart[level];
     }
 
+    public static void prepare(List<Mesh> meshes) {
+        Jobs.parallel(meshes.size(), 1, (from, to) -> {
+            for (int i = from; i < to; i++) {
+                meshes.get(i).detail();
+            }
+        });
+    }
+
     private void detail() {
         if (all != null) {
             return;
         }
 
+        String name = indices.length / 3 >= CACHE_TRIANGLES ? lodName() : null;
+
+        if (name != null && readLevels(Baked.find("lod", name))) {
+            return;
+        }
+
+        simplify();
+
+        if (name != null) {
+            Baked.keep("lod", name, writeLevels());
+        }
+    }
+
+    private void simplify() {
         List<int[]> chain = new ArrayList<>();
         List<Float> errors = new ArrayList<>();
         int[] current = indices;
@@ -175,6 +208,69 @@ public class Mesh {
         levelCount = counts;
         levelError = limits;
         all = joined;
+    }
+
+    private String lodName() {
+        long hash = 0xcbf29ce484222325L ^ LOD_VERSION;
+
+        for (float value : verts) {
+            hash = (hash ^ Float.floatToIntBits(value)) * 0x100000001b3L;
+        }
+        for (int index : indices) {
+            hash = (hash ^ index) * 0x100000001b3L;
+        }
+        return String.format("%016x-%d-%d.lod", hash, verts.length, indices.length);
+    }
+
+    private byte[] writeLevels() {
+        ByteBuffer out = ByteBuffer.allocate(8 + levelStart.length * 8 + all.length * 4);
+        out.putInt(levelStart.length);
+        out.putInt(all.length);
+
+        for (int i = 0; i < levelStart.length; i++) {
+            out.putInt(levelCount[i]);
+            out.putFloat(levelError[i]);
+        }
+        out.asIntBuffer().put(all);
+        return out.array();
+    }
+
+    private boolean readLevels(byte[] data) {
+        if (data == null || data.length < 8) {
+            return false;
+        }
+
+        ByteBuffer in = ByteBuffer.wrap(data);
+        int levels = in.getInt();
+        int total = in.getInt();
+
+        if (levels < 1 || levels > MAX_LEVELS || total < indices.length || data.length != 8 + levels * 8 + total * 4) {
+            return false;
+        }
+
+        int[] starts = new int[levels];
+        int[] counts = new int[levels];
+        float[] limits = new float[levels];
+        int at = 0;
+
+        for (int i = 0; i < levels; i++) {
+            starts[i] = at;
+            counts[i] = in.getInt();
+            limits[i] = in.getFloat();
+            at += counts[i];
+        }
+
+        if (at != total) {
+            return false;
+        }
+
+        int[] joined = new int[total];
+        in.asIntBuffer().get(joined);
+        levelStart = starts;
+        levelCount = counts;
+        levelError = limits;
+        all = joined;
+        return true;
     }
 
     private void bounds() {
@@ -241,6 +337,58 @@ public class Mesh {
         }
     }
 
+    public Mesh morph(String[] names, float[][] positions, float[][] normals) {
+        morphNames = names;
+        morphs = positions;
+        morphNormals = normals;
+        return this;
+    }
+
+    public int morphCount() {
+        return morphs == null ? 0 : morphs.length;
+    }
+
+    public int vertexCount() {
+        return verts.length / STRIDE;
+    }
+
+    public int morphIndex(String name) {
+        for (int i = 0; morphNames != null && i < morphNames.length; i++) {
+            if (morphNames[i].equals(name)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    public int morphTexture() {
+        if (morphTexture == 0 && morphs != null) {
+            int count = vertexCount();
+            float[] data = new float[morphs.length * count * 8];
+
+            for (int t = 0; t < morphs.length; t++) {
+                for (int v = 0; v < count; v++) {
+                    int o = (t * count + v) * 8;
+                    System.arraycopy(morphs[t], v * 3, data, o, 3);
+
+                    if (morphNormals != null && morphNormals[t] != null) {
+                        System.arraycopy(morphNormals[t], v * 3, data, o + 4, 3);
+                    }
+                }
+            }
+
+            morphBuffer = glGenBuffers();
+            glBindBuffer(GL_TEXTURE_BUFFER, morphBuffer);
+            glBufferData(GL_TEXTURE_BUFFER, data, GL_STATIC_DRAW);
+            morphTexture = glGenTextures();
+            glBindTexture(GL_TEXTURE_BUFFER, morphTexture);
+            glTexBuffer(GL_TEXTURE_BUFFER, GL_RGBA32F, morphBuffer);
+            glBindTexture(GL_TEXTURE_BUFFER, 0);
+            glBindBuffer(GL_TEXTURE_BUFFER, 0);
+        }
+        return morphTexture;
+    }
+
     public boolean skinned() {
         return boneIndex != null && boneWeight != null;
     }
@@ -281,6 +429,12 @@ public class Mesh {
 
         if (skinBuffer != 0) {
             glDeleteBuffers(skinBuffer);
+        }
+        if (morphTexture != 0) {
+            glDeleteTextures(morphTexture);
+            glDeleteBuffers(morphBuffer);
+            morphTexture = 0;
+            morphBuffer = 0;
         }
 
         vao = 0;
@@ -508,7 +662,7 @@ public class Mesh {
         Map<String, Integer> known = new HashMap<>();
         Builder b = new Builder();
 
-        try (InputStream in = Mesh.class.getResourceAsStream(classpathResource)) {
+        try (InputStream in = Resources.open(classpathResource)) {
             if (in == null) {
                 throw new RuntimeException("OBJ nicht gefunden: " + classpathResource);
             }

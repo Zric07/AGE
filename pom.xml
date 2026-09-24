@@ -15,6 +15,10 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <lwjgl.version>3.3.3</lwjgl.version>
         <exec.mainClass>com.example.game.Main</exec.mainClass>
+        <spiel.name>AGEJ</spiel.name>
+        <installer.typ>app-image</installer.typ>
+        <installer.module>java.base,java.desktop,java.logging,java.management,jdk.management,jdk.unsupported,jdk.zipfs</installer.module>
+        <installer.optionen>-XX:+UseG1GC -XX:MaxGCPauseMillis=4 -XX:+ParallelRefProcEnabled -Xms512m -Xss2m -Dfile.encoding=UTF-8 -Dagej.quellen=aus -Dagej.installiert=true</installer.optionen>
     </properties>
 
     <dependencies>
@@ -76,4 +80,116 @@
             </plugin>
         </plugins>
     </build>
+    <profiles>
+        <profile>
+            <id>backen</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.codehaus.mojo</groupId>
+                        <artifactId>exec-maven-plugin</artifactId>
+                        <version>3.1.1</version>
+                        <executions>
+                            <execution>
+                                <id>backen</id>
+                                <phase>prepare-package</phase>
+                                <goals><goal>java</goal></goals>
+                                <configuration>
+                                    <mainClass>com.example.engine.assets.AssetBaker</mainClass>
+                                    <classpathScope>runtime</classpathScope>
+                                    <arguments>
+                                        <argument>${project.build.outputDirectory}/baked</argument>
+                                    </arguments>
+                                    <systemProperties>
+                                        <systemProperty><key>agej.speicher</key><value>aus</value></systemProperty>
+                                    </systemProperties>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <profile>
+            <id>installer</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.codehaus.mojo</groupId>
+                        <artifactId>exec-maven-plugin</artifactId>
+                        <version>3.1.1</version>
+                        <executions>
+                            <execution>
+                                <id>backen-fuer-installer</id>
+                                <phase>prepare-package</phase>
+                                <goals><goal>java</goal></goals>
+                                <configuration>
+                                    <mainClass>com.example.engine.assets.AssetBaker</mainClass>
+                                    <classpathScope>runtime</classpathScope>
+                                    <arguments>
+                                        <argument>${project.build.outputDirectory}/baked</argument>
+                                    </arguments>
+                                    <systemProperties>
+                                        <systemProperty><key>agej.speicher</key><value>aus</value></systemProperty>
+                                    </systemProperties>
+                                </configuration>
+                            </execution>
+                            <execution>
+                                <id>installer</id>
+                                <phase>verify</phase>
+                                <goals><goal>exec</goal></goals>
+                                <configuration>
+                                    <executable>jpackage</executable>
+                                    <arguments>
+                                        <argument>--type</argument>
+                                        <argument>${installer.typ}</argument>
+                                        <argument>--name</argument>
+                                        <argument>${spiel.name}</argument>
+                                        <argument>--app-version</argument>
+                                        <argument>1.0.0</argument>
+                                        <argument>--vendor</argument>
+                                        <argument>AGEJ</argument>
+                                        <argument>--input</argument>
+                                        <argument>${project.build.directory}/paket</argument>
+                                        <argument>--main-jar</argument>
+                                        <argument>${project.artifactId}.jar</argument>
+                                        <argument>--main-class</argument>
+                                        <argument>com.example.game.Main</argument>
+                                        <argument>--add-modules</argument>
+                                        <argument>${installer.module}</argument>
+                                        <argument>--jlink-options</argument>
+                                        <argument>--strip-debug --no-man-pages --no-header-files</argument>
+                                        <argument>--java-options</argument>
+                                        <argument>${installer.optionen}</argument>
+                                        <argument>--dest</argument>
+                                        <argument>${project.build.directory}/installer</argument>
+                                    </arguments>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-shade-plugin</artifactId>
+                        <version>3.5.1</version>
+                        <executions>
+                            <execution>
+                                <id>paket</id>
+                                <phase>package</phase>
+                                <goals><goal>shade</goal></goals>
+                                <configuration>
+                                    <outputFile>${project.build.directory}/paket/${project.artifactId}.jar</outputFile>
+                                    <transformers>
+                                        <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+                                            <mainClass>com.example.game.Main</mainClass>
+                                        </transformer>
+                                    </transformers>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>

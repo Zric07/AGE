@@ -4,12 +4,16 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
+import com.example.engine.ai.Brain;
+import com.example.engine.ai.Tree;
 import com.example.engine.math.Vertex;
 import com.example.engine.model.Actor;
+import com.example.engine.nav.NavAgent;
+import com.example.engine.nav.NavMesh;
 import com.example.engine.scene.Node;
 
 public class Mob {
-    public enum State { IDLE, PATROL, CHASE, ATTACK, DEAD }
+    public enum State { IDLE, PATROL, CHASE, SEARCH, FLEE, ATTACK, DEAD }
 
     public interface Behaviour {
         void update(Mob mob, World world, float dt);
@@ -20,6 +24,7 @@ public class Mob {
     }
 
     public final Body body = new Body();
+    public final NavAgent agent = new NavAgent();
 
     public String name = "Mob";
     public float speed = 2.0f;
@@ -34,6 +39,7 @@ public class Mob {
     public float damage = 12.0f;
     public float attackDelay = 1.0f;
     public float facing;
+    public float personalSpace = 0.4f;
 
     private final List<Vertex> path = new ArrayList<>();
     private int waypoint;
@@ -43,6 +49,7 @@ public class Mob {
     private float replan;
 
     private Behaviour behaviour;
+    private Brain brain;
     private Strike strike;
     private float attackTimer;
 
@@ -70,6 +77,15 @@ public class Mob {
     public Mob behaviour(Behaviour behaviour) {
         this.behaviour = behaviour;
         return this;
+    }
+
+    public Mob brain(Tree tree) {
+        brain = tree == null ? null : tree.brain(this);
+        return this;
+    }
+
+    public Brain brain() {
+        return brain;
     }
 
     public Mob onAttack(Strike strike) {
@@ -122,6 +138,13 @@ public class Mob {
             return;
         }
 
+        if (brain != null) {
+            brain.memory.set(MobTasks.WORLD, world);
+            brain.memory.set(MobTasks.TARGET, target);
+            brain.update(dt);
+            return;
+        }
+
         float distance = distanceTo(target);
 
         switch (state) {
@@ -152,12 +175,19 @@ public class Mob {
                 }
                 break;
 
-            case DEAD:
+            default:
                 break;
         }
     }
 
-    private void chase(World world, Vertex target, float dt) {
+    public void chase(World world, Vertex target, float dt) {
+        NavMesh mesh = world.navMesh();
+
+        if (mesh != null) {
+            walkTowards(agent.steer(mesh, body.position, target, dt), dt);
+            return;
+        }
+
         PathFinder finder = world.pathFinder();
 
         if (finder == null) {
@@ -186,7 +216,11 @@ public class Mob {
         walkTowards(route.get(routeStep), dt);
     }
 
-    private void followPath(float dt) {
+    boolean patrols() {
+        return !path.isEmpty();
+    }
+
+    void followPath(float dt) {
         Vertex goal = path.get(waypoint);
 
         if (distanceTo(goal) < 0.4f) {
@@ -195,6 +229,14 @@ public class Mob {
         }
 
         walkTowards(goal, dt);
+    }
+
+    public void face(Vertex target) {
+        Vertex toTarget = flat(target);
+
+        if (toTarget.length() > 0.001f) {
+            facing = (float) Math.toDegrees(Math.atan2(toTarget.x, -toTarget.z));
+        }
     }
 
     public void walkTowards(Vertex target, float dt) {
@@ -215,6 +257,31 @@ public class Mob {
         facing = (float) Math.toDegrees(Math.atan2(toTarget.x, -toTarget.z));
     }
 
+    private void keepApart(World world, float dt) {
+        float blend = Math.min(dt * 8.0f, 1.0f);
+
+        for (Mob other : world.mobs()) {
+            if (other == this || !other.alive()) {
+                continue;
+            }
+
+            float dx = body.position.x - other.body.position.x;
+            float dz = body.position.z - other.body.position.z;
+            float room = body.radius + other.body.radius + personalSpace;
+            float squared = dx * dx + dz * dz;
+
+            if (squared >= room * room || squared < 1e-8f) {
+                continue;
+            }
+
+            float distance = (float) Math.sqrt(squared);
+            float push = (room - distance) / room * speed * blend;
+
+            body.velocity.x += dx / distance * push;
+            body.velocity.z += dz / distance * push;
+        }
+    }
+
     public boolean alive() {
         return health > 0.0f;
     }
@@ -227,7 +294,7 @@ public class Mob {
         }
     }
 
-    private void attack(float dt) {
+    void attack(float dt) {
         attackTimer -= dt;
 
         if (attackTimer > 0.0f) {
@@ -244,6 +311,18 @@ public class Mob {
     public void update(World world, float dt) {
         if (behaviour != null) {
             behaviour.update(this, world, dt);
+        }
+
+        body.driven = actor != null && actor.rootMotion();
+
+        if (alive()) {
+            keepApart(world, dt);
+        }
+
+        if (body.driven) {
+            Vertex moved = actor.takeMotion();
+            body.velocity.x = moved.x / dt;
+            body.velocity.z = moved.z / dt;
         }
 
         world.physics.step(body, world.colliders(), dt);

@@ -46,11 +46,15 @@ public class Cascades {
     }
 
     public static Vertex snap(Vertex point, Vertex sun, float span) {
+        return snap(point, sun, span, ShadowMap.SIZE);
+    }
+
+    public static Vertex snap(Vertex point, Vertex sun, float span, int resolution) {
         Vertex dir = sun.normalize();
         Vertex right = dir.cross(up(dir)).normalize();
         Vertex up = right.cross(dir).normalize();
 
-        float texel = span / ShadowMap.SIZE;
+        float texel = span / resolution;
 
         float x = Math.round(point.dot(right) / texel) * texel;
         float y = Math.round(point.dot(up) / texel) * texel;
@@ -141,7 +145,7 @@ public class Cascades {
         if (forward != null) {
             centre = eye.add(forward.normalize().mul(radii[level] * 0.45f));
         }
-        centres[level] = snap(centre, sun, span(level));
+        centres[level] = snap(centre, sun, span(level), map.size());
         matrices[level] = lightMatrix(sun, radii[level], centres[level]);
     }
 

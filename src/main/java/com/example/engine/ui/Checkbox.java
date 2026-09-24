@@ -5,7 +5,6 @@ public class Checkbox extends Widget {
         void changed(boolean checked);
     }
 
-    public String caption;
     public boolean checked;
 
     private Change change;
@@ -25,17 +24,47 @@ public class Checkbox extends Widget {
         return this;
     }
 
-    @Override
-    public void onRelease(Gui gui) {
-        if (!hovered) {
-            return;
-        }
-
+    public void toggle() {
         checked = !checked;
 
         if (change != null) {
             change.changed(checked);
         }
+    }
+
+    @Override
+    public boolean focusable() {
+        return true;
+    }
+
+    @Override
+    protected float naturalWidth(Text text, Theme theme) {
+        return text.height(theme.scale) + theme.padding * 2.0f + text.width(caption, theme.scale);
+    }
+
+    @Override
+    protected float naturalHeight(Text text, Theme theme) {
+        return text.height(theme.scale) + 10.0f;
+    }
+
+    @Override
+    public void onRelease(Gui gui) {
+        if (hovered) {
+            toggle();
+        }
+    }
+
+    @Override
+    public void activate(Gui gui) {
+        toggle();
+    }
+
+    @Override
+    public boolean adjust(Gui gui, int direction) {
+        if (checked != direction > 0) {
+            toggle();
+        }
+        return true;
     }
 
     @Override

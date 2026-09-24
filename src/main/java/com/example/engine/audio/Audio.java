@@ -19,6 +19,7 @@ import javax.sound.sampled.AudioSystem;
 import javax.sound.sampled.LineUnavailableException;
 import javax.sound.sampled.SourceDataLine;
 
+import com.example.engine.assets.Resources;
 import com.example.engine.math.Vertex;
 import com.example.engine.world.Hit;
 import com.example.engine.world.World;
@@ -194,7 +195,7 @@ public class Audio {
             return null;
         }
 
-        try (InputStream in = Audio.class.getResourceAsStream(resource)) {
+        try (InputStream in = Resources.open(resource)) {
             if (in == null) {
                 System.err.println("Klang nicht gefunden: " + resource);
                 missing.add(resource);

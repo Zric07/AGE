@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import com.example.engine.jobs.Jobs;
 import com.example.engine.math.Matrix;
 import com.example.engine.math.Vertex;
 import com.example.engine.mesh.Mesh;
@@ -47,15 +48,20 @@ public class Renderer {
     private static final int GRASS_GROUND_UNIT = 17;
     private static final int GRASS_SPLAT_UNIT = 18;
     private static final int PREVIOUS_BONE_UNIT = 19;
+    private static final int MORPH_UNIT = 20;
+    private static final int MOST_MORPHS = 8;
+    private static final String[] MORPH_TARGET = Shader.names("uMorphTarget[", MOST_MORPHS);
+    private static final String[] MORPH_WEIGHT = Shader.names("uMorphWeight[", MOST_MORPHS);
+    private final int[] morphPick = new int[MOST_MORPHS];
     private static final float CUT_DISTANCE = 3.0f;
     private static final float SHARPEN = 0.2f;
 
-    private static final String[] CASCADE_MATRIX = names("uCascadeMatrix[", Cascades.MAX);
-    private static final String[] CASCADE_CENTRE = names("uCascadeCentre[", Cascades.MAX);
-    private static final String[] CASCADE_END = names("uCascadeEnd[", Cascades.MAX);
-    private static final String[] CASCADE_TEXEL = names("uCascadeTexel[", Cascades.MAX);
-    private static final String[] CASCADE_DEPTH = names("uCascadeDepth[", Cascades.MAX);
-    private static final String[] SKY_LIGHT = names("uSkyLight[", 4);
+    private static final String[] CASCADE_MATRIX = Shader.names("uCascadeMatrix[", Cascades.MAX);
+    private static final String[] CASCADE_CENTRE = Shader.names("uCascadeCentre[", Cascades.MAX);
+    private static final String[] CASCADE_END = Shader.names("uCascadeEnd[", Cascades.MAX);
+    private static final String[] CASCADE_TEXEL = Shader.names("uCascadeTexel[", Cascades.MAX);
+    private static final String[] CASCADE_DEPTH = Shader.names("uCascadeDepth[", Cascades.MAX);
+    private static final String[] SKY_LIGHT = Shader.names("uSkyLight[", 4);
     private static final Vertex ZERO = new Vertex();
 
     static final class LightInputs {
@@ -129,11 +135,15 @@ public class Renderer {
     private float giBudget = 1.0f;
     private final List<Node> found = new ArrayList<>();
     private final List<Node> nearby = new ArrayList<>();
+    private final Jobs.Range testSome = this::testSome;
+    private boolean[] covered = new boolean[256];
     private final List<Node> glassy = new ArrayList<>();
     private final List<Node> occluders = new ArrayList<>();
     private final List<Light> ranked = new ArrayList<>();
     private final float[] sphere = new float[6];
     private final Map<Integer, Map<String, Integer>> locations = new HashMap<>();
+    private Map<String, Integer> lastLocations;
+    private int lastTarget = -1;
 
     private Scene scene;
     private Vertex shadowSun;
@@ -150,6 +160,14 @@ public class Renderer {
     public static final String SHADER_CACHE = "agej.shaderspeicher";
     private int width = 1;
     private int height = 1;
+    private float renderScale = 1.0f;
+    private int cascadeLimit = Cascades.MAX;
+    private int pointShadowLimit = ShadowAtlas.POINT_SLOTS;
+    private boolean ambientOcclusion = true;
+    private boolean volumetrics = true;
+    private boolean motionBlur = true;
+    private int multisample = PostProcess.MSAA;
+    private float viewScale = 1.0f;
 
     private int drawCalls;
     private long triangles;
@@ -193,7 +211,7 @@ public class Renderer {
         exposure.init(shader);
         blur.init(shader);
 
-        cascades.create(Cascades.levels(scene.cascades, scene.view), Cascades.reach(scene.view, FAR_PLANE), SHADOW_RANGE);
+        cascades.create(Cascades.levels(cascadesWanted(scene), scene.view), Cascades.reach(scene.view, FAR_PLANE), SHADOW_RANGE);
         atlas.create();
         lightBuffers = new LightBuffers();
 
@@ -283,7 +301,7 @@ public class Renderer {
 
         rank(centre, null);
         atlas.forget();
-        atlas.assign(ranked, scene.pointShadows);
+        atlas.assign(ranked, Math.min(scene.pointShadows, pointShadowLimit));
         drawLocalShadows(atlas.all());
 
         grid.build(scene.lights(), centre, null, Matrix.identity(), Matrix.identity(), NEAR_PLANE, FAR_PLANE, atlas, true);
@@ -415,6 +433,18 @@ public class Renderer {
         triangles += ground.triangles(count);
     }
 
+    public int drawCalls() {
+        return drawCalls;
+    }
+
+    public long triangles() {
+        return triangles;
+    }
+
+    public Profiler gpuTimes() {
+        return profiler;
+    }
+
     public Particles particles() {
         return particles;
     }
@@ -472,6 +502,11 @@ public class Renderer {
     }
 
     public void draw(Scene scene, Camera camera, int width, int height, float dt) {
+        int outputWidth = width;
+        int outputHeight = height;
+
+        width = Math.max(1, Math.round(width * renderScale));
+        height = Math.max(1, Math.round(height * renderScale));
         this.scene = scene;
         this.width = width;
         this.height = height;
@@ -482,13 +517,13 @@ public class Renderer {
             culler.forget();
         }
 
-        post.resize(width, height, smooth ? 0 : PostProcess.MSAA);
+        post.resize(width, height, smooth ? 0 : multisample);
         ssao.resize(width, height);
         shafts.resize(width, height);
         temporal.resize(width, height, ssao.depthTexture());
         dof.resize(width, height);
 
-        far = Math.max(scene.view, 10.0f);
+        far = Math.max(scene.view * viewScale, 10.0f);
         Matrix projection = Matrix.perspective(
                 camera.fieldOfView, (float) width / height, NEAR_PLANE, far);
         Matrix view = camera.viewMatrix();
@@ -524,7 +559,7 @@ public class Renderer {
         rank(camera.position, frustum);
         cullTime = (System.nanoTime() - start) / 1e6f;
 
-        atlas.assign(ranked, scene.pointShadows);
+        atlas.assign(ranked, Math.min(scene.pointShadows, pointShadowLimit));
         decals.prepare(scene.decals());
 
         profiler.collect();
@@ -558,7 +593,11 @@ public class Renderer {
 
         profiler.begin("Verdeckung");
         ssao.copyDepth(post.sceneFbo());
-        ssao.drawOcclusion(lens, view, scene.sun.negate());
+        if (ambientOcclusion) {
+            ssao.drawOcclusion(lens, view, scene.sun.negate());
+        } else {
+            ssao.blank();
+        }
         done("Verdeckung");
 
         if (smooth && !movers.isEmpty()) {
@@ -567,7 +606,7 @@ public class Renderer {
             done("Bewegung");
         }
 
-        boolean volumetric = Volumetric.wanted(scene);
+        boolean volumetric = volumetrics && Volumetric.wanted(scene);
 
         if (volumetric) {
             profiler.begin("Lichtstrahlen");
@@ -639,7 +678,7 @@ public class Renderer {
         }
         previousViewProjection = viewProjection;
 
-        if (scene.motionBlur > 0.0f && !cut) {
+        if (motionBlur && scene.motionBlur > 0.0f && !cut) {
             color = blur.apply(color, ssao.depthTexture(), temporal.velocityTexture(), smooth && !movers.isEmpty(),
                     reproject, lens, width, height, scene.motionBlur);
         }
@@ -656,6 +695,7 @@ public class Renderer {
         post.camera(exposure.texture(), scene.autoExposure,
                 graded ? grade.update(scene.saturation, scene.contrast, scene.warmth, scene.tint, scene.lut) : 0);
 
+        post.output(outputWidth, outputHeight);
         post.finish(scene, color, smooth ? SHARPEN : 0.0f);
 
         if (ring != null) {
@@ -733,7 +773,7 @@ public class Renderer {
     }
 
     private int probeNear(Vertex position) {
-        return env.probeCount() > 1 ? env.nearest(position) : 0;
+        return probesReady() ? env.nearest(position) : 0;
     }
 
     private void updateLight(Vertex eye) {
@@ -785,6 +825,79 @@ public class Renderer {
 
         float[] up = ambientUp();
         return new float[] { up[0] * 0.5f, up[1] * 0.5f, up[2] * 0.5f, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    }
+
+    public void renderScale(float scale) {
+        renderScale = Math.min(Math.max(scale, 0.5f), 1.0f);
+    }
+
+    public float renderScale() {
+        return renderScale;
+    }
+
+    public void shadowResolution(int texels) {
+        int size = Math.min(Math.max(texels, 512), 4096);
+
+        if (size == cascades.map().size()) {
+            return;
+        }
+
+        int count = cascades.count();
+        float reach = cascades.reach();
+
+        if (count > 0) {
+            cascades.destroy();
+        }
+        cascades.map().size(size);
+
+        if (count > 0) {
+            cascades.create(count, reach, SHADOW_RANGE);
+            shadowSun = null;
+        }
+    }
+
+    public int shadowResolution() {
+        return cascades.map().size();
+    }
+
+    public void shadowCascades(int most) {
+        cascadeLimit = Math.min(Math.max(most, 1), Cascades.MAX);
+    }
+
+    public void pointShadows(int most) {
+        pointShadowLimit = Math.min(Math.max(most, 0), ShadowAtlas.POINT_SLOTS);
+    }
+
+    public void ambientOcclusion(boolean on) {
+        ambientOcclusion = on;
+    }
+
+    public void volumetrics(boolean on) {
+        volumetrics = on;
+    }
+
+    public void motionBlur(boolean on) {
+        motionBlur = on;
+    }
+
+    public void multisample(int samples) {
+        multisample = samples <= 1 ? 0 : Math.min(samples, 8);
+    }
+
+    public void viewDistance(float scale) {
+        viewScale = Math.min(Math.max(scale, 0.25f), 2.0f);
+    }
+
+    public void grassDensity(float share) {
+        grass.density = Math.min(Math.max(share, 0.0f), 2.0f);
+    }
+
+    public boolean temporalAntialiasing() {
+        return smooth;
+    }
+
+    private int cascadesWanted(Scene scene) {
+        return Math.min(scene.cascades, cascadeLimit);
     }
 
     public void contactShadows(float meters) {
@@ -859,7 +972,7 @@ public class Renderer {
 
     public void shadowLevels(int count) {
         float view = scene != null ? scene.view : FAR_PLANE;
-        int wanted = Cascades.levels(count, view);
+        int wanted = Cascades.levels(Math.min(count, cascadeLimit), view);
         float reach = Cascades.reach(view, FAR_PLANE);
 
         if (wanted == cascades.count() && Math.abs(reach - cascades.reach()) < 1.0f) {
@@ -923,15 +1036,6 @@ public class Renderer {
         glDeleteProgram(velocityProgram);
     }
 
-    private static String[] names(String prefix, int count) {
-        String[] names = new String[count];
-
-        for (int i = 0; i < count; i++) {
-            names[i] = prefix + i + "]";
-        }
-        return names;
-    }
-
     private void assignUnits() {
         assignLitUnits(program);
         assignLitUnits(grass.litProgram());
@@ -957,6 +1061,7 @@ public class Renderer {
             glUniform1i(location(depth, "uColorMap"), COLOR_UNIT);
             glUniform1i(location(depth, "uBones"), BONE_UNIT);
             glUniform1i(location(depth, "uBonesBefore"), PREVIOUS_BONE_UNIT);
+            glUniform1i(location(depth, "uMorphs"), MORPH_UNIT);
             glUniform1i(location(depth, "uGround"), COLOR_UNIT);
         }
 
@@ -981,6 +1086,7 @@ public class Renderer {
         setInt("uSurfaceMap", SURFACE_UNIT);
         setInt("uEmissiveMap", EMISSIVE_UNIT);
         setInt("uBones", BONE_UNIT);
+        setInt("uMorphs", MORPH_UNIT);
 
         setInt("uLights", LIGHTS_UNIT);
         setInt("uClusters", CLUSTERS_UNIT);
@@ -1046,8 +1152,17 @@ public class Renderer {
         movers.clear();
         hidden = 0;
 
-        for (Node node : nearby) {
-            if (occluding && !occlusion.visible(node.box())) {
+        if (occluding) {
+            if (covered.length < nearby.size()) {
+                covered = new boolean[nearby.size() * 2];
+            }
+            Jobs.parallel(nearby.size(), 128, testSome);
+        }
+
+        for (int i = 0; i < nearby.size(); i++) {
+            Node node = nearby.get(i);
+
+            if (occluding && covered[i]) {
                 hidden++;
             } else if (node.material.transparent()) {
                 glassy.add(node);
@@ -1070,6 +1185,12 @@ public class Renderer {
 
         solid.build(true, false);
         transparent.build(false, false);
+    }
+
+    private void testSome(int from, int to) {
+        for (int i = from; i < to; i++) {
+            covered[i] = !occlusion.visible(nearby.get(i).box());
+        }
     }
 
     private void fillOcclusion(Matrix viewProjection) {
@@ -1134,7 +1255,11 @@ public class Renderer {
     }
 
     private int probeOf(Node node) {
-        return env.probeCount() > 1 ? env.nearest(node.center()) : 0;
+        return probesReady() ? env.nearest(node.center()) : 0;
+    }
+
+    private boolean probesReady() {
+        return env.probeCount() > 1 && env.probeCount() == scene.probes().size();
     }
 
     private void rank(Vertex eye, Frustum visible) {
@@ -1172,7 +1297,7 @@ public class Renderer {
     }
 
     private void drawSunShadows(Vertex eye, Vertex forward) {
-        if (Cascades.levels(scene.cascades, scene.view) != cascades.count()
+        if (Cascades.levels(cascadesWanted(scene), scene.view) != cascades.count()
                 || Math.abs(Cascades.reach(scene.view, FAR_PLANE) - cascades.reach()) >= 1.0f) {
             shadowLevels(scene.cascades);
         }
@@ -1193,7 +1318,7 @@ public class Renderer {
 
     private void drawCascade(int level) {
         Matrix light = cascades.matrix(level);
-        float texel = cascades.span(level) / ShadowMap.SIZE;
+        float texel = cascades.span(level) / cascades.map().size();
 
         lightFrustum.update(light, false);
         found.clear();
@@ -1454,7 +1579,7 @@ public class Renderer {
             setMatrix(target, CASCADE_MATRIX[i], cascades.matrix(i));
             setVertex(CASCADE_CENTRE[i], cascades.centre(i));
             setFloat(CASCADE_END[i], cascades.end(i));
-            setFloat(CASCADE_TEXEL[i], cascades.span(i) / ShadowMap.SIZE);
+            setFloat(CASCADE_TEXEL[i], cascades.span(i) / cascades.map().size());
             setFloat(CASCADE_DEPTH[i], cascades.depthRange(i));
         }
 
@@ -1538,7 +1663,7 @@ public class Renderer {
     }
 
     private void drawBatch(Batches batches, Batches.Batch batch) {
-        if (env.probeCount() > 1) {
+        if (probesReady()) {
             bind(PREFILTER_UNIT, GL_TEXTURE_CUBE_MAP, env.prefilterMap(batch.probe));
             setVertex("uProbePos", scene.probes().get(batch.probe));
         }
@@ -1576,6 +1701,52 @@ public class Renderer {
         glUniform1i(location(target, "uSkinned"), skinned ? 1 : 0);
         glActiveTexture(GL_TEXTURE0 + BONE_UNIT);
         glBindTexture(GL_TEXTURE_BUFFER, skinned ? boneBuffers.texture(node.skeleton, frame) : boneBuffers.empty());
+        bindMorphs(target, node);
+    }
+
+    private void bindMorphs(int target, Node node) {
+        int count = node.morphing() ? pickMorphs(node.morphWeights, node.mesh.morphCount()) : 0;
+        glUniform1i(location(target, "uMorphCount"), count);
+
+        if (count == 0) {
+            return;
+        }
+
+        glUniform1i(location(target, "uMorphVertices"), node.mesh.vertexCount());
+
+        for (int i = 0; i < count; i++) {
+            glUniform1i(location(target, MORPH_TARGET[i]), morphPick[i]);
+            glUniform1f(location(target, MORPH_WEIGHT[i]), node.morphWeights[morphPick[i]]);
+        }
+        glActiveTexture(GL_TEXTURE0 + MORPH_UNIT);
+        glBindTexture(GL_TEXTURE_BUFFER, node.mesh.morphTexture());
+    }
+
+    private int pickMorphs(float[] weights, int targets) {
+        int count = 0;
+
+        for (int t = 0; t < Math.min(targets, weights.length); t++) {
+            float w = Math.abs(weights[t]);
+
+            if (w < 0.001f) {
+                continue;
+            }
+            if (count < MOST_MORPHS) {
+                morphPick[count++] = t;
+                continue;
+            }
+            int weakest = 0;
+
+            for (int k = 1; k < MOST_MORPHS; k++) {
+                if (Math.abs(weights[morphPick[k]]) < Math.abs(weights[morphPick[weakest]])) {
+                    weakest = k;
+                }
+            }
+            if (w > Math.abs(weights[morphPick[weakest]])) {
+                morphPick[weakest] = t;
+            }
+        }
+        return count;
     }
 
     private static void cullFor(Material material, boolean culling) {
@@ -1609,8 +1780,42 @@ public class Renderer {
     }
 
     private int location(int target, String name) {
-        return locations.computeIfAbsent(target, key -> new HashMap<>())
-                .computeIfAbsent(name, key -> glGetUniformLocation(target, key));
+        if (target != lastTarget || lastLocations == null) {
+            lastLocations = locations.get(target);
+
+            if (lastLocations == null) {
+                lastLocations = new HashMap<>();
+                locations.put(target, lastLocations);
+            }
+            lastTarget = target;
+        }
+
+        Integer known = lastLocations.get(name);
+
+        if (known == null) {
+            known = glGetUniformLocation(target, name);
+            lastLocations.put(name, known);
+        }
+        return known;
+    }
+
+    public int reloadShader(String file) {
+        int count = shader.reload(file);
+
+        if (count > 0) {
+            forgetLocations();
+        }
+        return count;
+    }
+
+    public int reloadTexture(String resource) {
+        return textures.forget(resource);
+    }
+
+    public void forgetLocations() {
+        locations.clear();
+        lastLocations = null;
+        lastTarget = -1;
     }
 
     private void setMatrix(int target, String name, Matrix value) {

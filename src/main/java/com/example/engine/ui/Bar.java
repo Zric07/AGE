@@ -1,7 +1,6 @@
 package com.example.engine.ui;
 
 public class Bar extends Widget {
-    public String caption;
     public float fraction;
 
     public float[] fill = { 0.78f, 0.24f, 0.22f, 1.0f };
@@ -19,6 +18,16 @@ public class Bar extends Widget {
     public Bar color(float r, float g, float b) {
         fill = new float[] { r, g, b, 1.0f };
         return this;
+    }
+
+    @Override
+    protected float naturalWidth(Text text, Theme theme) {
+        return Math.max(200.0f, text.width(caption, theme.scale) + theme.padding * 2.0f);
+    }
+
+    @Override
+    protected float naturalHeight(Text text, Theme theme) {
+        return text.height(theme.scale) + 8.0f;
     }
 
     @Override

@@ -1,11 +1,16 @@
 package com.example.engine.ui;
 
+import java.util.Locale;
+
 public final class Slider extends Widget {
     public interface Change {
         void changed(float value);
     }
 
-    public String caption;
+    public interface Shown {
+        String text(float value);
+    }
+
     public float minimum;
     public float maximum = 1.0f;
     public float step;
@@ -15,6 +20,7 @@ public final class Slider extends Widget {
     private boolean dragging;
     private float grabbed;
     private Change change;
+    private Shown shown;
 
     public Slider(String caption, float minimum, float maximum) {
         this.caption = caption;
@@ -26,6 +32,11 @@ public final class Slider extends Widget {
 
     public Slider step(float step) {
         this.step = step;
+        return this;
+    }
+
+    public Slider shown(Shown shown) {
+        this.shown = shown;
         return this;
     }
 
@@ -61,6 +72,28 @@ public final class Slider extends Widget {
     }
 
     @Override
+    public boolean focusable() {
+        return true;
+    }
+
+    @Override
+    protected float naturalWidth(Text text, Theme theme) {
+        return Math.max(220.0f, text.width(caption, theme.scale) + 90.0f);
+    }
+
+    @Override
+    protected float naturalHeight(Text text, Theme theme) {
+        return text.height(theme.scale) + 16.0f;
+    }
+
+    @Override
+    public boolean adjust(Gui gui, int direction) {
+        float stride = step > 0.0f ? step : (maximum - minimum) * 0.05f;
+        value(value + stride * direction);
+        return true;
+    }
+
+    @Override
     public void onClick(Gui gui) {
         dragging = true;
         slideTo(grabbed);
@@ -88,15 +121,19 @@ public final class Slider extends Widget {
         float trackY = y + height - 8.0f;
         float trackHeight = 5.0f;
         float knob = 10.0f;
-        String shown = String.format(format, value);
+        String label = this.shown != null ? this.shown.text(value) : String.format(Locale.ROOT, format, value);
 
         text.draw(caption, x, y, scale, theme.text);
-        text.draw(shown, x + width - text.width(shown, scale), y, scale, theme.mark);
+        text.draw(label, x + width - text.width(label, scale), y, scale, theme.mark);
 
         text.rect(x, trackY, width, trackHeight, theme.field);
         text.rect(x, trackY, width * fraction(), trackHeight, theme.mark);
         text.rect(x + width * fraction() - knob * 0.5f, trackY - 5.0f, knob, trackHeight + 10.0f,
-                dragging ? theme.buttonDown : hovered ? theme.buttonHover : theme.button);
+                dragging ? theme.buttonDown : hovered || focused ? theme.buttonHover : theme.button);
+
+        if (focused) {
+            text.outline(x - 3.0f, y - 2.0f, width + 6.0f, height + 4.0f, theme.focus, theme.border);
+        }
     }
 
     private void slideTo(float localX) {

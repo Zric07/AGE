@@ -13,6 +13,21 @@ uniform mat4 uCurrent;
 uniform mat4 uPrevious;
 uniform int  uSkinned;
 uniform samplerBuffer uBones;
+uniform int   uMorphCount;
+uniform int   uMorphTarget[8];
+uniform float uMorphWeight[8];
+uniform int   uMorphVertices;
+uniform samplerBuffer uMorphs;
+
+vec3 morphed(vec3 base, int part) {
+    for (int i = 0; i < 8; i++) {
+        if (i >= uMorphCount) {
+            break;
+        }
+        base += texelFetch(uMorphs, (uMorphTarget[i] * uMorphVertices + gl_VertexID) * 2 + part).xyz * uMorphWeight[i];
+    }
+    return base;
+}
 uniform samplerBuffer uBonesBefore;
 
 out vec4 vNow;
@@ -33,16 +48,16 @@ mat4 boneBefore(float index) {
 }
 
 void main() {
-    vec3 localPos = aPos;
-    vec3 localBefore = aPos;
+    vec3 localPos = uMorphCount > 0 ? morphed(aPos, 0) : aPos;
+    vec3 localBefore = localPos;
 
     if (uSkinned == 1) {
         mat4 skin = bone(aJoints.x) * aWeights.x + bone(aJoints.y) * aWeights.y
                   + bone(aJoints.z) * aWeights.z + bone(aJoints.w) * aWeights.w;
         mat4 skinBefore = boneBefore(aJoints.x) * aWeights.x + boneBefore(aJoints.y) * aWeights.y
                         + boneBefore(aJoints.z) * aWeights.z + boneBefore(aJoints.w) * aWeights.w;
-        localPos = (skin * vec4(aPos, 1.0)).xyz;
-        localBefore = (skinBefore * vec4(aPos, 1.0)).xyz;
+        localBefore = (skinBefore * vec4(localPos, 1.0)).xyz;
+        localPos = (skin * vec4(localPos, 1.0)).xyz;
     }
 
     vec4 world = aModel * vec4(localPos, 1.0);

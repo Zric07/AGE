@@ -3,6 +3,7 @@ package com.example.engine.terrain;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.example.engine.jobs.Jobs;
 import com.example.engine.math.Vertex;
 import com.example.engine.render.Frustum;
 import com.example.engine.scene.Material;
@@ -198,25 +199,27 @@ public final class Terrain {
             dz[d] = (float) Math.sin(d * Math.PI * 2 / directions);
         }
 
-        for (int j = 0; j < size; j++) {
-            for (int i = 0; i < size; i++) {
-                float here = map.sample(i, j);
-                float open = 0.0f;
+        Jobs.parallel(size, 16, (from, to) -> {
+            for (int j = from; j < to; j++) {
+                for (int i = 0; i < size; i++) {
+                    float here = map.sample(i, j);
+                    float open = 0.0f;
 
-                for (int d = 0; d < directions; d++) {
-                    float horizon = 0.0f;
-                    float step = 1.0f;
+                    for (int d = 0; d < directions; d++) {
+                        float horizon = 0.0f;
+                        float step = 1.0f;
 
-                    for (float t = 1.0f; t < 96.0f; t += step, step *= 1.35f) {
-                        float rise = map.sample(Math.round(i + dx[d] * t), Math.round(j + dz[d] * t)) - here;
-                        horizon = Math.max(horizon, rise / (t * map.spacing));
+                        for (float t = 1.0f; t < 96.0f; t += step, step *= 1.35f) {
+                            float rise = map.sample(Math.round(i + dx[d] * t), Math.round(j + dz[d] * t)) - here;
+                            horizon = Math.max(horizon, rise / (t * map.spacing));
+                        }
+                        open += 1.0f - horizon / (float) Math.sqrt(1.0f + horizon * horizon);
                     }
-                    open += 1.0f - horizon / (float) Math.sqrt(1.0f + horizon * horizon);
-                }
 
-                visibility[j * size + i] = (byte) Math.round(open / directions * 255.0f);
+                    visibility[j * size + i] = (byte) Math.round(open / directions * 255.0f);
+                }
             }
-        }
+        });
 
         shade = visibility;
         version++;

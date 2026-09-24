@@ -2,6 +2,7 @@ package com.example.engine.render;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
@@ -65,6 +66,7 @@ final class TextureStreamer {
     private final boolean bptc;
     private final float anisotropy;
     private ExecutorService workers;
+    private ByteBuffer staging;
     private long budget = 1024L * MB;
     private long perFrame = 24L * MB;
     private long resident;
@@ -140,6 +142,16 @@ final class TextureStreamer {
         return slot.name;
     }
 
+    int find(String key) {
+        Slot slot = slots.get(key);
+
+        if (slot == null) {
+            return 0;
+        }
+        slot.lastUsed = frame;
+        return slot.name;
+    }
+
     void update(long now) {
         frame = now;
         Slot finished;
@@ -186,6 +198,24 @@ final class TextureStreamer {
                 it.remove();
             }
         }
+    }
+
+    int forget(String resource) {
+        int count = 0;
+        Iterator<Map.Entry<String, Slot>> it = slots.entrySet().iterator();
+
+        while (it.hasNext()) {
+            Slot slot = it.next().getValue();
+
+            if (Arrays.asList(slot.resources).contains(resource)) {
+                resident -= slot.resident;
+                uploading.remove(slot);
+                glDeleteTextures(slot.name);
+                it.remove();
+                count++;
+            }
+        }
+        return count;
     }
 
     void destroy() {
@@ -276,8 +306,7 @@ final class TextureStreamer {
         while (slot.base > 0 && (spent == 0 || spent + data.levels[slot.base - 1].length <= allowance)) {
             int level = slot.base - 1;
             byte[] bytes = data.levels[level];
-            ByteBuffer buffer = BufferUtils.createByteBuffer(bytes.length);
-            buffer.put(bytes).flip();
+            ByteBuffer buffer = staging(bytes);
             int w = data.levelWidth(level);
             int h = data.levelHeight(level);
 
@@ -301,6 +330,15 @@ final class TextureStreamer {
         glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
         glBindTexture(GL_TEXTURE_2D, 0);
         return spent;
+    }
+
+    private ByteBuffer staging(byte[] bytes) {
+        if (staging == null || staging.capacity() < bytes.length) {
+            staging = BufferUtils.createByteBuffer(Math.max(bytes.length, 1 << 20));
+        }
+        staging.clear();
+        staging.put(bytes).flip();
+        return staging;
     }
 
     private void evict() {

@@ -1,9 +1,17 @@
 package com.example.engine.world;
 
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 
 import com.example.engine.math.Vertex;
+import com.example.engine.physics.Character;
+import com.example.engine.physics.Controller;
+import com.example.engine.physics.PhysicsWorld;
+import com.example.engine.physics.RigidBody;
+import com.example.engine.physics.Shape;
 import com.example.engine.terrain.Terrain;
 import com.example.engine.terrain.Water;
 
@@ -12,16 +20,54 @@ public class Physics {
     public float groundFriction = 10.0f;
     public float airFriction = 0.6f;
     public float terminalSpeed = 55.0f;
+    public float stepHeight = 0.35f;
+    public float slopeLimit = 50.0f;
 
     public Terrain terrain;
     public List<Water> waters = new ArrayList<>();
     public float buoyancy = 1.15f;
     public float waterDrag = 2.5f;
+    public float waterDensity = 1000.0f;
 
-    private static final int SPHERES_PER_BODY = 3;
-    private static final float GROUND_SLOPE = 0.5f;
+    public final PhysicsWorld dynamics = new PhysicsWorld();
+
+    private final Map<Collider, RigidBody> proxies = new IdentityHashMap<>();
+    private final Map<Collider, Boolean> seen = new IdentityHashMap<>();
+    private RigidBody ground;
+    private Terrain groundOf;
+    private int syncedStep = -1;
+    private boolean prepared;
+
+    public Physics() {
+        dynamics.add((Controller) (world, dt) -> floating(dt));
+    }
+
+    public void prepare(List<Collider> colliders, float dt) {
+        sync(colliders, dt);
+        prepared = true;
+    }
+
+    public void finish() {
+        prepared = false;
+    }
+
+    public void clear() {
+        dynamics.clear();
+        dynamics.add((Controller) (world, dt) -> floating(dt));
+        proxies.clear();
+        ground = null;
+        groundOf = null;
+    }
+
+    public RigidBody proxy(Collider collider) {
+        return proxies.get(collider);
+    }
 
     public void step(Body body, List<Collider> colliders, float dt) {
+        if (!prepared) {
+            sync(colliders, dt);
+        }
+
         body.submerged = submerged(body);
 
         if (body.gravity) {
@@ -32,18 +78,27 @@ public class Physics {
             }
         }
 
-        applyFriction(body, dt);
-
-        if (body.submerged > 0.0f) {
-            float damping = Math.max(0.0f, 1.0f - waterDrag * body.submerged * dt);
-            body.velocity = body.velocity.mul(damping);
+        if (!body.driven) {
+            float friction = body.onGround ? groundFriction : airFriction;
+            float damping = Math.max(0.0f, 1.0f - friction * dt);
+            body.velocity.x *= damping;
+            body.velocity.z *= damping;
         }
 
-        body.position = body.position.add(body.velocity.mul(dt));
-        body.onGround = false;
+        if (body.submerged > 0.0f) {
+            body.velocity = body.velocity.mul(Math.max(0.0f, 1.0f - waterDrag * body.submerged * dt));
+        }
 
-        resolve(body, colliders);
-        ground(body);
+        Character character = body.character;
+        character.radius = body.radius;
+        character.height = body.height;
+        character.stepHeight = stepHeight;
+        character.slopeLimit = slopeLimit;
+        character.onGround = body.onGround;
+
+        body.position = character.move(dynamics, body.position, body.velocity, dt);
+        body.onGround = character.onGround;
+        floor(body);
     }
 
     public float submerged(Body body) {
@@ -57,97 +112,130 @@ public class Physics {
         return 0.0f;
     }
 
-    private void ground(Body body) {
+    private void floor(Body body) {
         if (terrain == null || !terrain.endless && !terrain.map.inside(body.position.x, body.position.z)) {
             return;
         }
 
         float floor = terrain.height(body.position.x, body.position.z);
 
-        if (body.position.y >= floor) {
-            return;
-        }
-
-        Vertex normal = terrain.normal(body.position.x, body.position.z);
-        body.position = new Vertex(body.position.x, floor, body.position.z);
-
-        if (normal.y > GROUND_SLOPE) {
-            body.onGround = true;
+        if (body.position.y < floor - 0.05f) {
+            body.position = new Vertex(body.position.x, floor, body.position.z);
 
             if (body.velocity.y < 0.0f) {
                 body.velocity.y = 0.0f;
             }
+            body.onGround = terrain.normal(body.position.x, body.position.z).y > 0.5f;
+        }
+    }
+
+    private void sync(List<Collider> colliders, float dt) {
+        boolean stepped = dynamics.steps() != syncedStep;
+        syncedStep = dynamics.steps();
+        seen.clear();
+
+        for (Collider collider : colliders) {
+            if (!collider.solid || collider.trigger) {
+                continue;
+            }
+            seen.put(collider, Boolean.TRUE);
+            RigidBody proxy = proxies.get(collider);
+
+            if (proxy != null && !fits(proxy, collider)) {
+                dynamics.remove(proxy);
+                proxy = null;
+            }
+            if (proxy == null) {
+                Shape shape = collider.shape == Collider.Shape.SPHERE ? Shape.sphere(collider.radius)
+                        : Shape.box(collider.halfSize.x, collider.halfSize.y, collider.halfSize.z);
+                proxy = new RigidBody(shape, 0.0f).at(collider.center.x, collider.center.y, collider.center.z);
+                proxy.name = collider.name;
+                proxy.owner = collider;
+                proxies.put(collider, proxy);
+                dynamics.add(proxy);
+                continue;
+            }
+
+            Vertex delta = collider.center.subtract(proxy.position);
+
+            if (delta.lengthSquared() > 1e-12f) {
+                proxy.type = RigidBody.Type.KINEMATIC;
+
+                if (stepped && dt > 0.0f && delta.length() < 5.0f) {
+                    proxy.velocity.set(delta.mul(1.0f / dt));
+                } else {
+                    proxy.velocity.set(0, 0, 0);
+                    proxy.at(collider.center.x, collider.center.y, collider.center.z);
+                }
+            } else if (proxy.type == RigidBody.Type.KINEMATIC) {
+                proxy.velocity.set(0, 0, 0);
+            }
+        }
+
+        Iterator<Map.Entry<Collider, RigidBody>> it = proxies.entrySet().iterator();
+
+        while (it.hasNext()) {
+            Map.Entry<Collider, RigidBody> entry = it.next();
+
+            if (!seen.containsKey(entry.getKey())) {
+                dynamics.remove(entry.getValue());
+                it.remove();
+            }
+        }
+
+        if (terrain != groundOf) {
+            if (ground != null) {
+                dynamics.remove(ground);
+                ground = null;
+            }
+            if (terrain != null) {
+                ground = dynamics.add(new RigidBody(Shape.terrain(terrain.map), 0.0f));
+                ground.name = "Gelaende";
+            }
+            groundOf = terrain;
+        }
+    }
+
+    private static boolean fits(RigidBody proxy, Collider collider) {
+        Shape shape = proxy.shape();
+
+        if (collider.shape == Collider.Shape.SPHERE) {
+            return shape.kind == Shape.Kind.SPHERE && shape.radius == collider.radius;
+        }
+        return shape.kind == Shape.Kind.BOX && shape.half.x == collider.halfSize.x && shape.half.y == collider.halfSize.y
+                && shape.half.z == collider.halfSize.z;
+    }
+
+    private void floating(float dt) {
+        if (waters.isEmpty()) {
             return;
         }
 
-        float into = body.velocity.dot(normal);
+        for (RigidBody body : dynamics.bodies()) {
+            if (!body.dynamic() || body.sleeping()) {
+                continue;
+            }
 
-        if (into < 0.0f) {
-            body.velocity = body.velocity.subtract(normal.mul(into));
-        }
-    }
+            float[] box = body.bounds();
 
-    private void applyFriction(Body body, float dt) {
-        float friction = body.onGround ? groundFriction : airFriction;
-        float damping = Math.max(0.0f, 1.0f - friction * dt);
-
-        body.velocity.x *= damping;
-        body.velocity.z *= damping;
-    }
-
-    private void resolve(Body body, List<Collider> colliders) {
-        for (int pass = 0; pass < 2; pass++) {
-            for (Collider collider : colliders) {
-                if (!collider.solid) {
+            for (Water water : waters) {
+                if (!water.covers(body.position.x, body.position.z)) {
                     continue;
                 }
 
-                for (int i = 0; i < SPHERES_PER_BODY; i++) {
-                    Vertex sample = samplePoint(body, i);
-                    Vertex push = collider.resolve(sample, body.radius);
+                float tall = Math.max(box[4] - box[1], 1e-3f);
+                float share = Math.min(Math.max((water.height - box[1]) / tall, 0.0f), 1.0f);
 
-                    if (push.length() == 0.0f) {
-                        continue;
-                    }
-
-                    body.position = body.position.add(push);
-                    absorb(body, push);
+                if (share <= 0.0f) {
+                    break;
                 }
+
+                float lift = waterDensity * -dynamics.gravity.y * body.volume() * share;
+                body.force(new Vertex(0, lift, 0));
+                body.force(body.velocity.mul(-body.mass() * 1.5f * share));
+                body.spin.set(body.spin.mul(Math.max(0.0f, 1.0f - 1.5f * share * dt)));
+                break;
             }
         }
-    }
-
-    private void absorb(Body body, Vertex push) {
-        Vertex direction = push.normalize();
-
-        if (direction.y > GROUND_SLOPE) {
-            body.onGround = true;
-
-            if (body.velocity.y < 0.0f) {
-                body.velocity.y = 0.0f;
-            }
-            return;
-        }
-
-        if (direction.y < -GROUND_SLOPE && body.velocity.y > 0.0f) {
-            body.velocity.y = 0.0f;
-            return;
-        }
-
-        float into = body.velocity.dot(direction);
-
-        if (into < 0.0f) {
-            body.velocity = body.velocity.subtract(direction.mul(into));
-        }
-    }
-
-    private Vertex samplePoint(Body body, int index) {
-        float bottom = body.radius;
-        float top = body.height - body.radius;
-        float t = (float) index / (SPHERES_PER_BODY - 1);
-
-        return new Vertex(body.position.x,
-                body.position.y + bottom + (top - bottom) * t,
-                body.position.z);
     }
 }
