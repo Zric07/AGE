@@ -48,6 +48,7 @@ public final class Key {
     public static final int SHIFT = GLFW_KEY_LEFT_SHIFT;
     public static final int CONTROL = GLFW_KEY_LEFT_CONTROL;
     public static final int ALT = GLFW_KEY_LEFT_ALT;
+    public static final int RIGHT_SHIFT = GLFW_KEY_RIGHT_SHIFT;
 
     public static final int UP = GLFW_KEY_UP;
     public static final int DOWN = GLFW_KEY_DOWN;

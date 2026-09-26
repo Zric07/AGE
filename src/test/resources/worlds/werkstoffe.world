@@ -1,0 +1,29 @@
+# Werkstoffe: Standard, Haut, Haare, Stoff und ein Tuch im Wind
+sky   0.62 0.72 0.85   0.25 0.45 0.80   0.30 0.28 0.25
+sun   -0.5 -1.0 -0.4 3.0
+probe 0.0 1.5 2.0
+mesh boden plane 30.0 10
+mesh kugel sphere 32 48
+material grund 0.55 0.55 0.52 0.0 0.9
+material glatt 0.75 0.55 0.45 0.0 0.45
+material haut 0.80 0.56 0.45 0.0 0.5
+skin 1.0 0.35 0.2 0.9
+material haar 0.28 0.16 0.08 0.0 0.35
+hair 1.0 0.8 0.6 0.08
+material samt 0.35 0.05 0.12 0.0 0.8
+sheen 1.0 0.6 0.75 1.0
+material fahne 0.8 0.15 0.1 0.0 0.8
+sheen 1.0 0.8 0.7 0.6
+object boden grund 0.0 0.0 0.0 boden
+collider box 15.0 0.05 15.0
+object kugel glatt -2.4 0.6 0.0 standard
+scale 0.6
+object kugel haut -0.8 0.6 0.0 haut
+scale 0.6
+object kugel haar 0.8 0.6 0.0 haare
+scale 0.6
+object kugel samt 2.4 0.6 0.0 samt
+scale 0.6
+wind 9.0 0.0 2.0
+cloth fahne -1.2 3.2 -2.0 2.4 1.6 16 11 links
+player 0.0 0.0 4.0

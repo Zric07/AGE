@@ -1,0 +1,24 @@
+# Animationsgraph schritte: klassische Zustaende mit Mischung nach Tempo
+model /models/mensch.glb
+parameter tempo number 0.0 0.0 4.0
+parameter seite number 0.0 -1.5 1.5
+parameter winken trigger 0.0
+
+layer Basis
+state Stehen clip Stehen at 240.0 120.0
+state Laufen line tempo at 540.0 120.0
+point 0.0 Stehen
+point 1.4 Gehen
+point 3.6 Rennen
+state Seitlich line seite at 540.0 300.0
+point -1.1 SeitRechts
+point 0.0 Stehen
+point 1.1 SeitLinks
+state Winken clip Winken once at 240.0 300.0
+link Stehen Laufen 0.25 when tempo > 0.1
+link Laufen Stehen 0.3 when tempo < 0.1
+link Stehen Seitlich 0.25 when seite > 0.2
+link Stehen Seitlich 0.25 when seite < -0.2
+link Seitlich Stehen 0.3 when seite > -0.2 when seite < 0.2
+link * Winken 0.2 on winken
+link Winken Stehen 0.3 after 0.95

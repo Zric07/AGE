@@ -1,0 +1,11 @@
+# Zwischensequenz zum Pruefen
+length 4.0
+camera 0.0 0.0 2.0 10.0 0.0 1.0 0.0 60.0
+camera 2.0 10.0 2.0 0.0 0.0 1.0 0.0 50.0
+camera 4.0 0.0 2.0 -10.0 0.0 1.0 0.0 60.0
+move tuer 0.0 0.0 0.0 0.0
+move tuer 2.0 3.0 0.0 0.0 0.0 90.0 0.0
+subtitle 1.0 1.5 Die Tuer geht auf.
+event 1.5 tuer_auf
+event 3.5 ende
+fade 3.0 1.0 out

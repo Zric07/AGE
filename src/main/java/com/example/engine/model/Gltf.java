@@ -162,7 +162,7 @@ final class Gltf {
         model.order = order(model);
     }
 
-    private static int[] order(Model model) {
+    static int[] order(Model model) {
         int count = model.nodes.size();
         int[] order = new int[count];
         boolean[] placed = new boolean[count];
@@ -187,7 +187,7 @@ final class Gltf {
         return order;
     }
 
-    private static void split(float[] m, Model.Joint joint) {
+    static void split(float[] m, Model.Joint joint) {
         float sx = length(m[0], m[1], m[2]);
         float sy = length(m[4], m[5], m[6]);
         float sz = length(m[8], m[9], m[10]);
@@ -455,6 +455,16 @@ final class Gltf {
         }
         if (surface >= 0 || occlusion >= 0) {
             material.ormMap = surface == occlusion ? image(surface) : packed(occlusion, surface);
+        }
+
+        Map<String, Object> sheen = Json.object(extensions, "KHR_materials_sheen");
+
+        if (!sheen.isEmpty()) {
+            float[] shine = Json.numbers(sheen, "sheenColorFactor", new float[] { 0, 0, 0 });
+
+            if (shine[0] + shine[1] + shine[2] > 0.0f) {
+                material.sheen(new Vertex(shine[0], shine[1], shine[2]), 1.0f);
+            }
         }
 
         Map<String, Object> transmission = Json.object(extensions, "KHR_materials_transmission");

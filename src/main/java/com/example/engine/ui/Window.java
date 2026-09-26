@@ -41,6 +41,8 @@ public class Window {
         }
     }
 
+    private static final int[][] VERSIONS = { { 4, 6 }, { 4, 5 }, { 4, 4 }, { 4, 3 }, { 4, 1 }, { 3, 3 } };
+
     private final long handle;
     private final int[] frameWidth = new int[1];
     private final int[] frameHeight = new int[1];
@@ -58,15 +60,27 @@ public class Window {
             throw new IllegalStateException("GLFW konnte nicht initialisiert werden.");
         }
 
-        glfwDefaultWindowHints();
-        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-        glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-        glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
-        glfwWindowHint(GLFW_OPENGL_DEBUG_CONTEXT, Boolean.getBoolean("agej.debug") ? GLFW_TRUE : GLFW_FALSE);
-        glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
+        long made = NULL;
 
-        handle = glfwCreateWindow(width, height, title, NULL, NULL);
+        for (int[] version : VERSIONS) {
+            glfwDefaultWindowHints();
+            glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, version[0]);
+            glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, version[1]);
+            glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+            glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
+            glfwWindowHint(GLFW_OPENGL_DEBUG_CONTEXT, Boolean.getBoolean("agej.debug") ? GLFW_TRUE : GLFW_FALSE);
+            glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
+            glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+
+            made = glfwCreateWindow(width, height, title, NULL, NULL);
+
+            if (made != NULL) {
+                break;
+            }
+        }
+
+        handle = made;
+
         if (handle == NULL) {
             glfwTerminate();
             throw new RuntimeException("Fenster konnte nicht erstellt werden.");

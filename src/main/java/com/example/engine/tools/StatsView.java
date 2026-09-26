@@ -97,6 +97,8 @@ public final class StatsView extends Widget {
 
         lines.add(String.format("Grafikkarte  %6.2f ms, %d Aufrufe, %d Tsd. Dreiecke", total, renderer.drawCalls(),
                 renderer.triangles() / 1000));
+        lines.add(String.format("Aufloesung     %.0f%%%s, Bildzeit Grafikkarte %.2f ms", renderer.currentScale() * 100.0f,
+                renderer.frameBudget() > 0.0f ? " (dynamisch)" : "", renderer.gpuMilliseconds()));
         lines.add(stats.measuresAllocation()
                 ? String.format("Neu belegt     %6.1f KB pro Bild", stats.averageAllocation() / 1024.0f)
                 : "Neu belegt     nicht messbar");

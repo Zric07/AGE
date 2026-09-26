@@ -74,6 +74,7 @@ public class Actor implements Animated {
     private float lastDt;
     private boolean moveSelf = true;
     private final Vertex motion = new Vertex();
+    private float turned;
     private final float[] placed = new float[9];
 
     private String name = "";
@@ -209,6 +210,9 @@ public class Actor implements Animated {
     }
 
     public String playing() {
+        if (current == null && animator != null) {
+            return animator.state();
+        }
         return current == null ? null : current.motion.name;
     }
 
@@ -224,9 +228,17 @@ public class Actor implements Animated {
         return nodes;
     }
 
+    public Animator animator(boolean fresh) {
+        if (fresh) {
+            animator = null;
+        }
+        return animator();
+    }
+
     public Animator animator() {
         if (animator == null) {
             animator = new Animator(model);
+            animator.owner = this;
             current = null;
             previous = null;
         }
@@ -301,20 +313,31 @@ public class Actor implements Animated {
         return out;
     }
 
-    private void takeRoot(Vertex delta) {
-        if (delta.x == 0.0f && delta.y == 0.0f && delta.z == 0.0f) {
-            return;
-        }
-        Matrix turn = Matrix.rotate(rotation);
-        float[] m = turn.m;
-        Vertex world = new Vertex((m[0] * delta.x + m[4] * delta.y + m[8] * delta.z) * size.x,
-                (m[1] * delta.x + m[5] * delta.y + m[9] * delta.z) * size.y,
-                (m[2] * delta.x + m[6] * delta.y + m[10] * delta.z) * size.z);
+    public float takeTurn() {
+        float out = turned;
+        turned = 0.0f;
+        return out;
+    }
 
-        if (moveSelf) {
-            position.set(position.x + world.x, position.y + world.y, position.z + world.z);
-        } else {
-            motion.set(motion.x + world.x, motion.y + world.y, motion.z + world.z);
+    private void takeRoot(Vertex delta, float turn) {
+        if (delta.x != 0.0f || delta.y != 0.0f || delta.z != 0.0f) {
+            float[] m = Matrix.rotate(rotation).m;
+            Vertex world = new Vertex((m[0] * delta.x + m[4] * delta.y + m[8] * delta.z) * size.x,
+                    (m[1] * delta.x + m[5] * delta.y + m[9] * delta.z) * size.y,
+                    (m[2] * delta.x + m[6] * delta.y + m[10] * delta.z) * size.z);
+
+            if (moveSelf) {
+                position.set(position.x + world.x, position.y + world.y, position.z + world.z);
+            } else {
+                motion.set(motion.x + world.x, motion.y + world.y, motion.z + world.z);
+            }
+        }
+        if (turn != 0.0f) {
+            if (moveSelf) {
+                rotation.set(rotation.x, rotation.y + (float) Math.toDegrees(turn), rotation.z);
+            } else {
+                turned += (float) Math.toDegrees(turn);
+            }
         }
     }
 
@@ -424,7 +447,7 @@ public class Actor implements Animated {
 
         if (animator != null) {
             animator.update(dt * speed, pose);
-            takeRoot(animator.rootDelta());
+            takeRoot(animator.rootDelta(), animator.rootTurn());
             dirty = true;
             refresh();
             return;

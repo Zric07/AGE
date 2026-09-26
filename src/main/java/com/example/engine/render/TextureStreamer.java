@@ -40,6 +40,8 @@ final class TextureStreamer {
         volatile String error;
         volatile boolean loading;
         int base = -1;
+        int wanted;
+        long wantedAt = -1000;
         int count;
         int width;
         int height;
@@ -142,6 +144,51 @@ final class TextureStreamer {
         return slot.name;
     }
 
+    void want(String key, float pixelsPerUv, long now) {
+        Slot slot = slots.get(key);
+
+        if (slot == null || slot.width <= 0 || slot.count <= 0) {
+            return;
+        }
+
+        double exact = Math.log(slot.width / Math.max(pixelsPerUv, 1e-6)) / Math.log(2.0) - 0.5;
+        int level = (int) Math.max(0, Math.min(slot.count - 1, Math.floor(exact)));
+
+        if (slot.wantedAt != now) {
+            slot.wanted = level;
+            slot.wantedAt = now;
+        } else {
+            slot.wanted = Math.min(slot.wanted, level);
+        }
+    }
+
+    long saved() {
+        long bytes = 0;
+
+        for (Slot slot : slots.values()) {
+            for (int level = 0; level < Math.min(slot.base, slot.count); level++) {
+                bytes += full(slot, level);
+            }
+        }
+        return bytes;
+    }
+
+    private static long full(Slot slot, int level) {
+        int w = Math.max(1, slot.width >> level);
+        int h = Math.max(1, slot.height >> level);
+        long blocks = (long) ((w + 3) / 4) * ((h + 3) / 4);
+
+        switch (slot.format) {
+            case BlockCompress.BC1:
+            case BlockCompress.BC4:
+                return blocks * 8;
+            case TextureData.RAW:
+                return (long) w * h * 4;
+            default:
+                return blocks * 16;
+        }
+    }
+
     int find(String key) {
         Slot slot = slots.get(key);
 
@@ -175,13 +222,14 @@ final class TextureStreamer {
             Slot slot = it.next();
             spent += uploadSome(slot, perFrame - spent);
 
-            if (slot.base == 0 || slot.data == null) {
+            if (slot.base <= slot.wanted || slot.data == null) {
                 slot.data = null;
                 it.remove();
             }
         }
 
         evict();
+        trim();
         regrow();
     }
 
@@ -303,7 +351,7 @@ final class TextureStreamer {
         glBindTexture(GL_TEXTURE_2D, slot.name);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 
-        while (slot.base > 0 && (spent == 0 || spent + data.levels[slot.base - 1].length <= allowance)) {
+        while (slot.base > slot.wanted && (spent == 0 || spent + data.levels[slot.base - 1].length <= allowance)) {
             int level = slot.base - 1;
             byte[] bytes = data.levels[level];
             ByteBuffer buffer = staging(bytes);
@@ -358,30 +406,53 @@ final class TextureStreamer {
             }
 
             while (slot.base < slot.count - 3 && resident > budget * 9 / 10) {
-                int level = slot.base;
-                glBindTexture(GL_TEXTURE_2D, slot.name);
-                slot.base = level + 1;
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, slot.base);
-
-                if (slot.format == TextureData.RAW) {
-                    glTexImage2D(GL_TEXTURE_2D, level, slot.srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8, 0, 0, 0, GL_RGBA,
-                            GL_UNSIGNED_BYTE, (ByteBuffer) null);
-                } else {
-                    glCompressedTexImage2D(GL_TEXTURE_2D, level, internal(slot.format, slot.srgb), 0, 0, 0,
-                            (ByteBuffer) null);
-                }
-
-                resident -= slot.sizes[level];
-                slot.resident -= slot.sizes[level];
-                slot.sizes[level] = 0;
+                drop(slot);
             }
         }
         glBindTexture(GL_TEXTURE_2D, 0);
     }
 
+    private void trim() {
+        int dropped = 0;
+
+        for (Slot slot : slots.values()) {
+            if (dropped >= 4) {
+                return;
+            }
+            if (slot.base < 0 || slot.loading || slot.base >= slot.wanted - 1 || frame - slot.wantedAt > 30
+                    || uploading.contains(slot)) {
+                continue;
+            }
+
+            while (slot.base < slot.wanted && slot.base < slot.count - 1) {
+                drop(slot);
+            }
+            dropped++;
+        }
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
+
+    private void drop(Slot slot) {
+        int level = slot.base;
+        glBindTexture(GL_TEXTURE_2D, slot.name);
+        slot.base = level + 1;
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, slot.base);
+
+        if (slot.format == TextureData.RAW) {
+            glTexImage2D(GL_TEXTURE_2D, level, slot.srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8, 0, 0, 0, GL_RGBA,
+                    GL_UNSIGNED_BYTE, (ByteBuffer) null);
+        } else {
+            glCompressedTexImage2D(GL_TEXTURE_2D, level, internal(slot.format, slot.srgb), 0, 0, 0, (ByteBuffer) null);
+        }
+
+        resident -= slot.sizes[level];
+        slot.resident -= slot.sizes[level];
+        slot.sizes[level] = 0;
+    }
+
     private void regrow() {
         for (Slot slot : slots.values()) {
-            if (slot.base > 0 && !slot.loading && slot.data == null && frame - slot.lastUsed < 2
+            if (slot.base > slot.wanted && !slot.loading && slot.data == null && frame - slot.lastUsed < 2
                     && resident < budget * 9 / 10) {
                 schedule(slot);
                 return;

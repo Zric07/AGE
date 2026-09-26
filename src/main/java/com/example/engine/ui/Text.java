@@ -34,6 +34,7 @@ public class Text {
     private boolean measuring;
     private float density = 1.0f;
     private int frame;
+    private int images;
 
     public static Text measuring() {
         Text text = new Text();
@@ -76,6 +77,16 @@ public class Text {
         offsetX = 0.0f;
         offsetY = 0.0f;
         clipDepth = 0;
+    }
+
+    public void images(int texture) {
+        images = texture;
+    }
+
+    public void image(float x, float y, float w, float h, float u0, float v0, float u1, float v1, float[] color) {
+        if (images != 0) {
+            quad(x, y, w, h, u0 + 2.0f, u1 + 2.0f, v0, v1, color);
+        }
     }
 
     public int frame() {
@@ -153,6 +164,10 @@ public class Text {
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, font.texture());
         glUniform1i(glGetUniformLocation(program, "uAtlas"), 0);
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, images != 0 ? images : font.texture());
+        glUniform1i(glGetUniformLocation(program, "uImages"), 1);
+        glActiveTexture(GL_TEXTURE0);
 
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);

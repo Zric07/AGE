@@ -5,6 +5,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 import com.example.engine.math.Vertex;
 
 public class Material {
+    public static final int STANDARD = 0;
+    public static final int SKIN = 1;
+    public static final int HAIR = 2;
+    public static final int CLOTH = 3;
+
     private static final AtomicInteger NEXT = new AtomicInteger();
 
     public final int id = NEXT.incrementAndGet();
@@ -43,6 +48,9 @@ public class Material {
     public float wind;
     public float translucency;
     public float wetness;
+    public int model = STANDARD;
+    public Vertex modelColor = new Vertex(1.0f, 1.0f, 1.0f);
+    public float modelAmount;
 
     public Material(Vertex albedo, float metallic, float roughness) {
         this.albedo = albedo;
@@ -75,6 +83,27 @@ public class Material {
 
     public Material specular(float specular) {
         this.specular = Math.min(Math.max(specular, 0.0f), 1.0f);
+        return this;
+    }
+
+    public Material skin(Vertex scatter, float amount) {
+        model = SKIN;
+        modelColor = scatter;
+        modelAmount = Math.min(Math.max(amount, 0.0f), 1.0f);
+        return this;
+    }
+
+    public Material hair(Vertex tint, float shift) {
+        model = HAIR;
+        modelColor = tint;
+        modelAmount = Math.min(Math.max(shift, -0.5f), 0.5f);
+        return this;
+    }
+
+    public Material sheen(Vertex color, float amount) {
+        model = CLOTH;
+        modelColor = color;
+        modelAmount = Math.min(Math.max(amount, 0.0f), 1.0f);
         return this;
     }
 

@@ -15,6 +15,7 @@ import static org.lwjgl.opengl.GL33.*;
 
 public final class GrassRenderer {
     public static final float CELL = 16.0f;
+    public static final float SIMPLE = 0.35f;
 
     public float density = 1.0f;
 
@@ -23,6 +24,7 @@ public final class GrassRenderer {
         final int z;
         final float[] box = new float[6];
         int draw;
+        boolean simple;
 
         Cell(int x, int z) {
             this.x = x;
@@ -34,6 +36,8 @@ public final class GrassRenderer {
     private int depthProgram;
     private int vao;
     private int bladeBuffer;
+    private int simpleVao;
+    private int simpleBuffer;
 
     private final Map<Long, Cell> cells = new HashMap<>();
     private int filledX;
@@ -45,6 +49,7 @@ public final class GrassRenderer {
     private Water water;
     private int version = -1;
     private int blades;
+    private int triangles;
 
     void init(Shader shader) {
         litProgram = shader.load("grass", "default");
@@ -57,6 +62,16 @@ public final class GrassRenderer {
         glBindVertexArray(vao);
         glBindBuffer(GL_ARRAY_BUFFER, bladeBuffer);
         glBufferData(GL_ARRAY_BUFFER, blade, GL_STATIC_DRAW);
+        glVertexAttribPointer(0, 2, GL_FLOAT, false, 0, 0L);
+        glEnableVertexAttribArray(0);
+
+        float[] simple = { -0.5f, 0.0f, 0.5f, 0.0f, 0.0f, 1.0f };
+
+        simpleVao = glGenVertexArrays();
+        simpleBuffer = glGenBuffers();
+        glBindVertexArray(simpleVao);
+        glBindBuffer(GL_ARRAY_BUFFER, simpleBuffer);
+        glBufferData(GL_ARRAY_BUFFER, simple, GL_STATIC_DRAW);
         glVertexAttribPointer(0, 2, GL_FLOAT, false, 0, 0L);
         glEnableVertexAttribArray(0);
         glBindVertexArray(0);
@@ -152,6 +167,7 @@ public final class GrassRenderer {
     int select(Vertex eye, Frustum frustum, Occlusion occlusion, boolean occluding) {
         visible.clear();
         blades = 0;
+        triangles = 0;
 
         if (!active()) {
             return 0;
@@ -169,10 +185,12 @@ public final class GrassRenderer {
             }
 
             cell.draw = (int) (drawn(count, distance, reach) * density);
+            cell.simple = distance > reach * SIMPLE;
 
             if (cell.draw > 0) {
                 visible.add(cell);
                 blades += cell.draw;
+                triangles += cell.draw * (cell.simple ? 1 : 5);
             }
         }
         return visible.size();
@@ -207,11 +225,17 @@ public final class GrassRenderer {
 
     int draw(int program) {
         int cell = glGetUniformLocation(program, "uCell");
-        glBindVertexArray(vao);
 
-        for (Cell c : visible) {
-            glUniform2i(cell, c.x, c.z);
-            glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 7, c.draw);
+        for (int pass = 0; pass < 2; pass++) {
+            boolean simple = pass == 1;
+            glBindVertexArray(simple ? simpleVao : vao);
+
+            for (Cell c : visible) {
+                if (c.simple == simple) {
+                    glUniform2i(cell, c.x, c.z);
+                    glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, simple ? 3 : 7, c.draw);
+                }
+            }
         }
 
         glBindVertexArray(0);
@@ -219,7 +243,7 @@ public final class GrassRenderer {
     }
 
     int triangles() {
-        return blades * 5;
+        return triangles;
     }
 
     void destroy() {
@@ -227,6 +251,8 @@ public final class GrassRenderer {
         filledAround = -1;
         glDeleteVertexArrays(vao);
         glDeleteBuffers(bladeBuffer);
+        glDeleteVertexArrays(simpleVao);
+        glDeleteBuffers(simpleBuffer);
         glDeleteProgram(litProgram);
         glDeleteProgram(depthProgram);
     }

@@ -7,6 +7,8 @@ uniform sampler2D uDepth;
 uniform sampler2D uVelocity;
 uniform mat4  uReproject;
 uniform vec2  uTexel;
+uniform vec2  uInputTexel;
+uniform vec2  uJitter;
 uniform int   uMotion;
 uniform int   uReset;
 
@@ -28,8 +30,9 @@ vec3 untame(vec3 c) {
     return c / max(1.0 - max(c.r, max(c.g, c.b)), 0.0001);
 }
 
-vec3 load(vec2 uv) {
-    return toYCoCg(tame(max(texture(uCurrent, uv).rgb, vec3(0.0))));
+vec3 fetch(ivec2 pixel) {
+    ivec2 limit = textureSize(uCurrent, 0) - 1;
+    return toYCoCg(tame(max(texelFetch(uCurrent, clamp(pixel, ivec2(0), limit), 0).rgb, vec3(0.0))));
 }
 
 vec3 history(vec2 uv) {
@@ -58,20 +61,36 @@ vec3 history(vec2 uv) {
 }
 
 void main() {
-    vec3 centre = load(vUV);
+    vec2 inputSize = 1.0 / uInputTexel;
+    vec2 spot = vUV * inputSize + uJitter;
+    ivec2 base = ivec2(floor(spot));
     vec3 sum = vec3(0.0);
     vec3 squares = vec3(0.0);
+    vec3 low = vec3(1e9);
+    vec3 high = vec3(-1e9);
+    vec3 gathered = vec3(0.0);
+    float weights = 0.0;
+    float closest = 0.0;
     float nearest = 1.0;
     vec2 nearestUV = vUV;
 
     for (int y = -1; y <= 1; y++) {
         for (int x = -1; x <= 1; x++) {
-            vec2 uv = vUV + vec2(x, y) * uTexel;
-            vec3 c = (x == 0 && y == 0) ? centre : load(uv);
+            ivec2 pixel = base + ivec2(x, y);
+            vec3 c = fetch(pixel);
+            vec2 centre = vec2(pixel) + 0.5 - uJitter;
+            vec2 d = (vUV * inputSize - centre);
+            float w = exp(-2.29 * dot(d, d));
+            vec2 uv = (vec2(pixel) + 0.5) * uInputTexel;
             float depth = texture(uDepth, uv).r;
 
+            gathered += c * w;
+            weights += w;
+            closest = max(closest, w);
             sum += c;
             squares += c * c;
+            low = min(low, c);
+            high = max(high, c);
 
             if (depth < nearest) {
                 nearest = depth;
@@ -80,6 +99,7 @@ void main() {
         }
     }
 
+    vec3 centre = gathered / max(weights, 0.0001);
     vec2 motion = uMotion == 1 ? texture(uVelocity, nearestUV).rg : vec2(1000.0);
 
     if (motion.x > 100.0) {
@@ -96,12 +116,14 @@ void main() {
 
     vec3 mean = sum / 9.0;
     vec3 sigma = sqrt(abs(squares / 9.0 - mean * mean));
-    vec3 low = min(mean - sigma * 1.25, centre);
-    vec3 high = max(mean + sigma * 1.25, centre);
+    vec3 boxLow = max(mean - sigma * 1.25, low);
+    vec3 boxHigh = min(mean + sigma * 1.25, high);
+    boxLow = min(boxLow, centre);
+    boxHigh = max(boxHigh, centre);
 
     vec3 past = toYCoCg(tame(history(previous)));
-    vec3 middle = 0.5 * (high + low);
-    vec3 extent = 0.5 * (high - low) + 0.0001;
+    vec3 middle = 0.5 * (boxHigh + boxLow);
+    vec3 extent = 0.5 * (boxHigh - boxLow) + 0.0001;
     vec3 offset = past - middle;
     vec3 reach = abs(offset / extent);
     float outside = max(reach.x, max(reach.y, reach.z));
@@ -110,8 +132,10 @@ void main() {
         past = middle + offset / outside;
     }
 
+    float upscale = uInputTexel.x / uTexel.x;
     float speed = length(motion / uTexel);
-    float fresh = mix(0.08, 0.25, clamp(speed / 16.0, 0.0, 1.0));
+    float fresh = mix(0.08, 0.25, clamp(speed / 16.0, 0.0, 1.0)) / (upscale * upscale);
+    fresh = clamp(fresh * mix(0.35, 1.0, closest), 0.02, 0.25);
     vec3 result = untame(fromYCoCg(mix(past, centre, fresh)));
 
     if (any(isnan(result)) || any(isinf(result))) {

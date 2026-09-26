@@ -94,6 +94,13 @@ uniform vec3  uAbsorption;
 uniform sampler2D uSSAO;
 uniform vec2  uScreenSize;
 uniform int   uUseSSAO;
+uniform sampler2D uGI;
+uniform int   uUseGI;
+#ifdef FEEDBACK
+layout(std430, binding = 6) buffer Wanted { uint wanted[]; };
+uniform int   uWantedSlot;
+uniform int   uWantedPhase;
+#endif
 
 uniform float uFog;
 uniform vec3  uFogColor;
@@ -107,6 +114,9 @@ uniform float uCaustics;
 uniform float uWaterLevel;
 uniform vec4  uWaterArea;
 uniform float uTime;
+uniform int   uModel;
+uniform vec3  uModelColor;
+uniform float uModelAmount;
 
 layout(location = 0) out vec4 FragColor;
 layout(location = 1) out vec4 Mirror;
@@ -154,8 +164,80 @@ vec3 shade(vec3 N, vec3 V, vec3 L, vec3 diffuse, vec3 F0, float roughness, vec3 
     return ((vec3(1.0) - F) * diffuse / PI + specular * energy) * ndotl;
 }
 
+vec3 hairStrand = vec3(0.0, 1.0, 0.0);
+
+/* Haut: Licht dringt etwas ein und kommt weich wieder heraus, Rot am weitesten. */
+vec3 shadeSkin(vec3 N, vec3 V, vec3 L, vec3 diffuse, vec3 F0, float roughness, vec3 energy) {
+    vec3 H = normalize(L + V);
+    float ndotv = max(dot(N, V), 0.0001);
+    float raw = dot(N, L);
+    float ndotl = max(raw, 0.0);
+    vec3 wrap = uModelColor * uModelAmount;
+    vec3 soft = clamp((raw + wrap) / (1.0 + wrap), 0.0, 1.0) / (1.0 + wrap);
+    vec3 F = fresnelSchlick(max(dot(H, V), 0.0), F0);
+    vec3 specular = distributionGGX(max(dot(N, H), 0.0), roughness) * visibilitySmith(ndotv, ndotl, roughness) * F
+                  / (4.0 * ndotv * ndotl + 0.0001);
+    return (vec3(1.0) - F) * diffuse / PI * soft * (1.0 + wrap * 0.5) + specular * energy * ndotl;
+}
+
+float strandLight(vec3 T, vec3 H, float exponent) {
+    float along = dot(T, H);
+    float across = sqrt(max(1.0 - along * along, 0.0));
+    return pow(across, exponent) * smoothstep(-1.0, 0.0, along);
+}
+
+/* Haare: zwei Glanzlinien quer zur Straehne, die zweite in der Haarfarbe. */
+vec3 shadeHair(vec3 N, vec3 V, vec3 L, vec3 diffuse, float roughness) {
+    vec3 H = normalize(L + V);
+    float ndotl = dot(N, L);
+    float wrapped = clamp(ndotl * 0.75 + 0.25, 0.0, 1.0);
+    float exponent = max(2.0 / max(roughness * roughness * roughness * roughness, 0.0005) - 2.0, 4.0);
+    vec3 first = normalize(hairStrand + N * uModelAmount);
+    vec3 second = normalize(hairStrand + N * (uModelAmount - 0.15));
+    vec3 glossy = vec3(0.06) * strandLight(first, H, exponent)
+                + uModelColor * diffuse * strandLight(second, H, exponent * 0.25) * 0.8;
+    float visible = smoothstep(-0.2, 0.3, ndotl);
+    return diffuse / PI * wrapped + glossy * visible;
+}
+
+/* Stoff: samtiger Glanz am Rand (Charlie-Verteilung). */
+vec3 shadeCloth(vec3 N, vec3 V, vec3 L, vec3 diffuse, vec3 F0, float roughness, vec3 energy) {
+    vec3 H = normalize(L + V);
+    float ndotv = max(dot(N, V), 0.0001);
+    float raw = dot(N, L);
+    float ndotl = max(raw, 0.0);
+    float ndoth = max(dot(N, H), 0.0);
+    float alpha = max(roughness * roughness, 0.07);
+    float inverse = 1.0 / alpha;
+    float sine = max(1.0 - ndoth * ndoth, 0.0078125);
+    float charlie = (2.0 + inverse) * pow(sine, inverse * 0.5) / (2.0 * PI);
+    float neubelt = 1.0 / (4.0 * (ndotl + ndotv - ndotl * ndotv) + 0.0001);
+    vec3 sheen = uModelColor * uModelAmount * charlie * neubelt;
+    float soft = clamp((raw + 0.5) / 1.5, 0.0, 1.0) / 1.5;
+    vec3 F = fresnelSchlick(max(dot(H, V), 0.0), F0);
+    vec3 specular = distributionGGX(ndoth, roughness) * visibilitySmith(ndotv, ndotl, roughness) * F
+                  / (4.0 * ndotv * ndotl + 0.0001);
+    return diffuse / PI * soft + (sheen + specular * energy) * ndotl;
+}
+
+vec3 shadeModel(vec3 N, vec3 V, vec3 L, vec3 diffuse, vec3 F0, float roughness, vec3 energy) {
+    if (uModel == 1) {
+        return shadeSkin(N, V, L, diffuse, F0, roughness, energy);
+    }
+    if (uModel == 2) {
+        return shadeHair(N, V, L, diffuse, roughness);
+    }
+    if (uModel == 3) {
+        return shadeCloth(N, V, L, diffuse, F0, roughness, energy);
+    }
+    return shade(N, V, L, diffuse, F0, roughness, energy);
+}
+
+uniform int uNoiseFrame;
+
 float noise() {
-    return fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    vec2 p = gl_FragCoord.xy + float(max(uNoiseFrame, 0)) * 5.588238;
+    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
 }
 
 vec2 vogel(int i, int count, float turn) {
@@ -382,9 +464,11 @@ float cascadeShadow(int level, vec3 N, vec3 L, float ndotl, float turn) {
     float search = LIGHT_SIZE * 6.0 / span;
     float blockers = 0.0;
     float found = 0.0;
+    int searchTaps = uNoiseFrame >= 0 ? SEARCH_TAPS / 2 : SEARCH_TAPS;
+    int shadowTaps = uNoiseFrame >= 0 ? SHADOW_TAPS / 2 : SHADOW_TAPS;
 
-    for (int i = 0; i < SEARCH_TAPS; i++) {
-        float d = shadowDepth(level, uvz.xy + vogel(i, SEARCH_TAPS, turn) * search);
+    for (int i = 0; i < searchTaps; i++) {
+        float d = shadowDepth(level, uvz.xy + vogel(i, searchTaps, turn) * search);
 
         if (d < uvz.z) {
             blockers += d;
@@ -400,11 +484,11 @@ float cascadeShadow(int level, vec3 N, vec3 L, float ndotl, float turn) {
     float radius = max(gap * LIGHT_SIZE, texel * 2.0) / span;
     float lit = 0.0;
 
-    for (int i = 0; i < SHADOW_TAPS; i++) {
-        lit += shadowTest(level, vec3(uvz.xy + vogel(i, SHADOW_TAPS, turn) * radius, uvz.z));
+    for (int i = 0; i < shadowTaps; i++) {
+        lit += shadowTest(level, vec3(uvz.xy + vogel(i, shadowTaps, turn) * radius, uvz.z));
     }
 
-    return lit / float(SHADOW_TAPS);
+    return lit / float(shadowTaps);
 }
 
 float sunShadow(vec3 N, vec3 L, float ndotl) {
@@ -422,8 +506,18 @@ float sunShadow(vec3 N, vec3 L, float ndotl) {
         float reach = length(vWorldPos - uCascadeCentre[level]) / uCascadeEnd[level];
 
         if (reach < 1.0) {
-            float shadow = cascadeShadow(level, N, L, ndotl, turn);
             float blend = smoothstep(0.8, 1.0, reach);
+
+            if (uNoiseFrame >= 0 && blend > 0.0) {
+                float pick = fract(turn * 1.1140846 + 0.618034);
+
+                if (pick >= blend) {
+                    return cascadeShadow(level, N, L, ndotl, turn);
+                }
+                return level + 1 < uCascadeCount ? cascadeShadow(level + 1, N, L, ndotl, turn) : 1.0;
+            }
+
+            float shadow = cascadeShadow(level, N, L, ndotl, turn);
 
             if (blend > 0.0 && level + 1 < uCascadeCount) {
                 shadow = mix(shadow, cascadeShadow(level + 1, N, L, ndotl, turn), blend);
@@ -594,7 +688,7 @@ vec3 localLights(vec3 N, vec3 geometric, vec3 V, vec3 diffuse, vec3 F0, float ro
             shadow = localShadow(entry, geometric, L, dist);
         }
 
-        sum += shade(N, V, L, diffuse, F0, roughness, scatter) * b.rgb * attenuation * shadow;
+        sum += shadeModel(N, V, L, diffuse, F0, roughness, scatter) * b.rgb * attenuation * shadow;
     }
     return sum;
 }
@@ -715,6 +809,23 @@ void main() {
     Surface surface = uTriplanar > 0.0 ? sampleWorld(N) : sampleUV(N);
 #endif
 
+#ifdef FEEDBACK
+    vec2 feedbackUv = vUV * uTiling;
+    vec2 feedbackX = dFdx(feedbackUv);
+    vec2 feedbackY = dFdy(feedbackUv);
+
+    if (uWantedSlot >= 0 && uTriplanar <= 0.0 && uCapture == 0) {
+        ivec2 cell = ivec2(gl_FragCoord.xy) & 3;
+
+        if (cell.x + cell.y * 4 == uWantedPhase) {
+            float longSide = sqrt(max(dot(feedbackX, feedbackX), dot(feedbackY, feedbackY)));
+            float shortSide = sqrt(min(dot(feedbackX, feedbackX), dot(feedbackY, feedbackY)));
+            float step = max(max(longSide / 8.0, shortSide), 1e-8);
+            atomicMax(wanted[uWantedSlot], uint(clamp((16.0 - log2(step)) * 16.0, 1.0, 1023.0)));
+        }
+    }
+#endif
+
     if (surface.color.a < uCutout) {
         discard;
     }
@@ -774,7 +885,21 @@ void main() {
     float contact = uUseSSAO == 1 && uCapture == 0 ? texture(uSSAO, gl_FragCoord.xy / uScreenSize).g : 1.0;
     float sun = sunShadow(geometric, L, dot(geometric, L)) * cloudShadow(L) * contact;
 
-    vec3 direct = shade(N, V, Lsun, diffuse, F0, roughness, scatter * normalisation) * uLightColor * sun;
+    if (uModel != 0) {
+        float facing = dot(geometric, L);
+        float band = uModel == 1 ? max(uModelAmount * 0.6, 0.05) : uModel == 2 ? 0.25 : 0.4;
+
+        if (facing < 0.2) {
+            sun = max(sun, smoothstep(-band, 0.2, facing) * cloudShadow(L) * contact);
+        }
+    }
+
+    if (uModel == 2 && length(vTangent.xyz) > 0.0001) {
+        vec3 T = normalize(vTangent.xyz - N * dot(vTangent.xyz, N));
+        hairStrand = normalize(cross(N, T) * (vTangent.w < 0.0 ? -1.0 : 1.0));
+    }
+
+    vec3 direct = shadeModel(N, V, Lsun, diffuse, F0, roughness, scatter * normalisation) * uLightColor * sun;
     float submerged = underwater();
 
     if (submerged > 0.0) {
@@ -800,7 +925,14 @@ void main() {
 
     float bounce = uCapture == 1 ? uFeedback : 1.0;
     vec3 glossWeight = (F0 * ab.x + ab.y) * scatter * specOcclusion;
-    vec3 ambient = (vec3(1.0) - Fa) * diffuse * volumeIrradiance(N, vWorldPos) * occlusion * bounce
+    vec3 irradiance = volumeIrradiance(N, vWorldPos);
+
+    if (uUseGI == 1) {
+        vec4 screen = texture(uGI, gl_FragCoord.xy / uScreenSize);
+        irradiance = mix(irradiance, screen.rgb, screen.a * 0.85);
+    }
+
+    vec3 ambient = (vec3(1.0) - Fa) * diffuse * irradiance * occlusion * bounce
                  + reflection * glossWeight;
 
     vec3 color = ambient + direct + uEmissive * surface.glow;

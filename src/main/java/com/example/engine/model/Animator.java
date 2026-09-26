@@ -145,9 +145,20 @@ public final class Animator {
         public boolean fading() {
             return previous != null;
         }
+
+        public String previous() {
+            return previous == null ? null : previous.name;
+        }
+
+        public float blend() {
+            return previous == null ? 1.0f : Math.min(fade / Math.max(fadeTime, 1e-4f), 1.0f);
+        }
     }
 
     final Model model;
+    Actor owner;
+    float step;
+    private float rootTurn;
     private final Map<String, Float> values = new HashMap<>();
     private final List<String> triggers = new ArrayList<>();
     private final List<Layer> layers = new ArrayList<>();
@@ -232,6 +243,14 @@ public final class Animator {
         return set(name, value ? 1.0f : 0.0f);
     }
 
+    public boolean has(String name) {
+        return values.containsKey(name);
+    }
+
+    public int layers() {
+        return layers.size();
+    }
+
     public float get(String name) {
         Float value = values.get(name);
         return value == null ? 0.0f : value;
@@ -298,8 +317,14 @@ public final class Animator {
         layer.phase = 0.0f;
     }
 
+    float rootTurn() {
+        return rootTurn;
+    }
+
     void update(float dt, Pose target) {
+        step = dt;
         rootDelta.set(0, 0, 0);
+        rootTurn = 0.0f;
         target.copy(rest);
 
         for (int l = 0; l < layers.size(); l++) {
@@ -315,6 +340,7 @@ public final class Animator {
             if (l == 0) {
                 target.copy(layer.result);
                 rootDelta.set(layer.result.rootX, layer.result.rootY, layer.result.rootZ);
+                rootTurn = layer.result.rootTurn;
             } else if (layer.additive) {
                 Pose.add(target, layer.result, layer.reference, layer.weight, layer.mask);
             } else if (layer.weight > 0.0f) {

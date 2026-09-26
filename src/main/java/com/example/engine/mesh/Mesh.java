@@ -51,6 +51,7 @@ public class Mesh {
     private Vertex low;
     private Vertex high;
 
+    private boolean dynamic;
     private int[] all;
     private int[] levelStart;
     private int[] levelCount;
@@ -443,6 +444,28 @@ public class Mesh {
         skinBuffer = 0;
     }
 
+    public Mesh dynamic() {
+        dynamic = true;
+        return this;
+    }
+
+    public boolean isDynamic() {
+        return dynamic;
+    }
+
+    public void reshape() {
+        smoothNormals();
+        tangents();
+        center = null;
+        radius = -1.0f;
+
+        if (vbo != 0) {
+            glBindBuffer(GL_ARRAY_BUFFER, vbo);
+            glBufferSubData(GL_ARRAY_BUFFER, 0, verts);
+            glBindBuffer(GL_ARRAY_BUFFER, 0);
+        }
+    }
+
     private void upload() {
         vao = glGenVertexArrays();
         vbo = glGenBuffers();
@@ -451,7 +474,7 @@ public class Mesh {
         glBindVertexArray(vao);
 
         glBindBuffer(GL_ARRAY_BUFFER, vbo);
-        glBufferData(GL_ARRAY_BUFFER, verts, GL_STATIC_DRAW);
+        glBufferData(GL_ARRAY_BUFFER, verts, dynamic ? GL_DYNAMIC_DRAW : GL_STATIC_DRAW);
 
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo);
         glBufferData(GL_ELEMENT_ARRAY_BUFFER, allIndices(), GL_STATIC_DRAW);

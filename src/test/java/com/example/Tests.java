@@ -9,7 +9,9 @@ public class Tests {
         section("Spielfiguren, Leben, Beutel, Einstellungen", GameTest::run);
         section("Skelett und Haut", AnimTest::run);
         section("Modelle (glTF)", ModelTest::run);
+        section("Modelle (FBX): Binaer, Text, Achsen, Haut, Formziele, Animation", FbxTest::run);
         section("Animation: Mischen, Zustaende, IK, Wurzelbewegung, Uebertragen, Gesicht", MotionTest::run);
+        section("Motion Matching und Animationsgraph", MatchingTest::run);
         section("Navigationsnetz: Backen, Wege, Trichter, Inseln, Gegner", NavTest::run);
         section("Verhaltensbaeume: Ablauf, Vorrang, Dekoratoren, Jaeger", AiTest::run);
         section("Spielsysteme: Gamepad, Belegung, Sprachen, Grafikstufen, Aufbau, Fokus, Optionen", SystemsTest::run);
@@ -22,7 +24,9 @@ public class Tests {
         section("Landschaft: Gelaende, Himmel, Wasser, Pflanzen, Regionen", LandTest::run);
         section("Netz und Mehrspieler", NetTest::run);
         section("Mehrspieler fuer Actionspiele: Vorhersage, Interpolation, Ausgleich, Deltas, Betrug", NetcodeTest::run);
+        section("Grafiktechnik: Streulicht, Hochskalieren, Werkstoffe, Tuch", TechTest::run);
         section("Werkzeuge: Editor, Helfer, Speicher, Messung, Absturz, Neuladen, Backen", ToolsTest::run);
+        section("Werkzeuge 2: Gelaende, Bauteile, Material, Dateien, Zeitleiste", EditingTest::run);
         section("Datenbank", DatabaseTest::run);
         section("Ton", AudioTest::run);
         section("Die Nacht: Runde, Monster, Versuche, Karten", NightTest::run);

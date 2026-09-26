@@ -7,8 +7,23 @@ import static org.lwjgl.opengl.GL33.*;
 
 public class GlError {
     private static final Set<String> reported = new HashSet<>();
+    private static final boolean ALWAYS = Boolean.getBoolean("agej.debug");
+    private static final long WATCHED = 300;
+    private static long frame;
+
+    static void frame(long current) {
+        frame = current;
+    }
+
+    static boolean watching() {
+        return ALWAYS || frame < WATCHED || frame % 240 == 0;
+    }
 
     public static void check(String where) {
+        if (!watching()) {
+            return;
+        }
+
         int code;
 
         while ((code = glGetError()) != GL_NO_ERROR) {

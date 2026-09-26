@@ -201,6 +201,34 @@ public final class Heightmap {
         }
     }
 
+    public static byte[] loadWeights(String resource, int size) {
+        try (InputStream in = Resources.open(resource)) {
+            BufferedImage image = in == null ? null : ImageIO.read(in);
+
+            if (image == null) {
+                throw new IllegalArgumentException("Malbild nicht lesbar: " + resource);
+            }
+            if (image.getWidth() != size || image.getHeight() != size) {
+                throw new IllegalArgumentException("Malbild " + resource + " muss " + size + "x" + size + " Punkte haben");
+            }
+
+            Raster raster = image.getRaster();
+            int bands = raster.getNumBands();
+            byte[] weights = new byte[size * size * 4];
+
+            for (int j = 0; j < size; j++) {
+                for (int i = 0; i < size; i++) {
+                    for (int band = 0; band < Math.min(bands, 4); band++) {
+                        weights[(j * size + i) * 4 + band] = (byte) raster.getSample(i, j, band);
+                    }
+                }
+            }
+            return weights;
+        } catch (IOException failure) {
+            throw new IllegalArgumentException("Malbild nicht lesbar: " + resource, failure);
+        }
+    }
+
     public void erode(int drops, long seed) {
         Random random = new Random(seed);
         float inertia = 0.05f;

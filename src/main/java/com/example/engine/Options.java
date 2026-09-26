@@ -50,6 +50,10 @@ public final class Options {
     private Dropdown detail;
     private Slider grass;
     private Dropdown textures;
+    private Checkbox scatter;
+    private Dropdown target;
+    private Dropdown curve;
+    private Slider crisp;
 
     private Dropdown mode;
     private Dropdown resolution;
@@ -256,6 +260,18 @@ public final class Options {
             textures.add(megabytes + " MB");
         }
         textures.onChange((i, name) -> change(() -> pending.textureBudget = TEXTURES[i]));
+
+        scatter = row(grid, "grafik.streulicht", new Checkbox(""));
+        scatter.onChange(on -> change(() -> pending.globalIllumination = on));
+
+        target = row(grid, "grafik.ziel", new Dropdown(""));
+        target.onChange((i, name) -> change(() -> pending.frameTarget = GraphicsSettings.FRAME_TARGETS[i]));
+
+        curve = row(grid, "grafik.tonwerte", choices("tonwerte.film", "tonwerte.agx"));
+        curve.onChange((i, name) -> change(() -> pending.toneMapping = i));
+
+        crisp = row(grid, "grafik.schaerfe", percent(0, 100, 5));
+        crisp.onChange(v -> change(() -> pending.sharpen = v / 100.0f));
     }
 
     private void displayPage(Panel grid) {
@@ -430,6 +446,15 @@ public final class Options {
         detail.choose(nearest(DETAILS, pending.detail));
         grass.value(pending.grass * 100.0f);
         textures.choose(nearest(TEXTURES, pending.textureBudget));
+        scatter.checked(pending.globalIllumination);
+        target.clearOptions();
+
+        for (int fps : GraphicsSettings.FRAME_TARGETS) {
+            target.add(fps == 0 ? Language.text("ziel.aus") : Language.text("ziel.wert", fps));
+        }
+        target.choose(nearest(GraphicsSettings.FRAME_TARGETS, pending.frameTarget));
+        curve.choose(pending.toneMapping);
+        crisp.value(pending.sharpen * 100.0f);
 
         mode.choose(pending.mode.ordinal());
         resolution.clearOptions();

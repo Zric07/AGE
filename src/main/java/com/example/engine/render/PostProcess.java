@@ -23,7 +23,11 @@ public class PostProcess {
     private int sceneFbo;
     private int sceneColor;
     private int sceneDepth;
+    private static final int[] DRAW_ALL = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2,
+            GL_COLOR_ATTACHMENT3 };
+
     private final int[] surfaceBuffers = new int[3];
+    private boolean attached;
     private final int[] surfaceTextures = new int[3];
     private int surfaceFbo;
 
@@ -41,6 +45,9 @@ public class PostProcess {
     private int width;
     private int height;
     private int outputWidth;
+    private int sourceWidth;
+    private int sourceHeight;
+    private int tonemap;
     private int outputHeight;
     private int samples;
     private int frame;
@@ -81,19 +88,7 @@ public class PostProcess {
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, sceneColor);
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, sceneDepth);
 
-        int[] formats = { GL_RGBA16F, GL_RGBA16F, GL_RG16F };
-
-        for (int i = 0; i < 3; i++) {
-            surfaceBuffers[i] = glGenRenderbuffers();
-            glBindRenderbuffer(GL_RENDERBUFFER, surfaceBuffers[i]);
-            glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, formats[i], width, height);
-            glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1 + i, GL_RENDERBUFFER, surfaceBuffers[i]);
-        }
-        glDrawBuffer(GL_COLOR_ATTACHMENT0);
-        GlError.requireComplete("HDR-Puffer");
-
-        surfaceFbo = glGenFramebuffers();
-        glBindFramebuffer(GL_FRAMEBUFFER, surfaceFbo);
+        int[] formats = { GL_RGBA16F, GL_R11F_G11F_B10F, GL_RG16F };
 
         for (int i = 0; i < 3; i++) {
             surfaceTextures[i] = glGenTextures();
@@ -103,6 +98,27 @@ public class PostProcess {
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        }
+
+        for (int i = 0; i < 3; i++) {
+            if (samples > 0) {
+                surfaceBuffers[i] = glGenRenderbuffers();
+                glBindRenderbuffer(GL_RENDERBUFFER, surfaceBuffers[i]);
+                glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, formats[i], width, height);
+                glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1 + i, GL_RENDERBUFFER, surfaceBuffers[i]);
+            } else {
+                surfaceBuffers[i] = 0;
+                glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1 + i, GL_TEXTURE_2D, surfaceTextures[i], 0);
+                attached = true;
+            }
+        }
+        glDrawBuffer(GL_COLOR_ATTACHMENT0);
+        GlError.requireComplete("HDR-Puffer");
+
+        surfaceFbo = glGenFramebuffers();
+        glBindFramebuffer(GL_FRAMEBUFFER, surfaceFbo);
+
+        for (int i = 0; i < 3; i++) {
             glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + i, GL_TEXTURE_2D, surfaceTextures[i], 0);
         }
         GlError.requireComplete("Oberflaechenpuffer");
@@ -149,8 +165,8 @@ public class PostProcess {
         glBindFramebuffer(GL_FRAMEBUFFER, sceneFbo);
 
         if (on) {
-            glDrawBuffers(new int[] { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2,
-                    GL_COLOR_ATTACHMENT3 });
+            attachSurfaces(true);
+            glDrawBuffers(DRAW_ALL);
             float[] zero = { 0.0f, 0.0f, 0.0f, 0.0f };
 
             for (int i = 1; i <= 3; i++) {
@@ -161,7 +177,24 @@ public class PostProcess {
         }
     }
 
+    private void attachSurfaces(boolean on) {
+        if (samples > 0 || attached == on) {
+            return;
+        }
+
+        for (int i = 0; i < 3; i++) {
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1 + i, GL_TEXTURE_2D, on ? surfaceTextures[i] : 0, 0);
+        }
+        attached = on;
+    }
+
     void resolveSurfaces() {
+        if (samples == 0) {
+            glBindFramebuffer(GL_FRAMEBUFFER, sceneFbo);
+            attachSurfaces(false);
+            return;
+        }
+
         glBindFramebuffer(GL_READ_FRAMEBUFFER, sceneFbo);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, surfaceFbo);
 
@@ -257,6 +290,15 @@ public class PostProcess {
         lut = lutTexture;
     }
 
+    void source(int width, int height) {
+        sourceWidth = width;
+        sourceHeight = height;
+    }
+
+    void tonemap(int curve) {
+        tonemap = curve;
+    }
+
     void output(int width, int height) {
         outputWidth = width;
         outputHeight = height;
@@ -280,7 +322,9 @@ public class PostProcess {
         glUniform1f(glGetUniformLocation(compositeProgram, "uBloomStrength"), scene.bloomStrength);
         glUniform1f(glGetUniformLocation(compositeProgram, "uFrame"), frame++ % 64);
         glUniform1f(glGetUniformLocation(compositeProgram, "uSharpen"), sharpen);
-        glUniform2f(glGetUniformLocation(compositeProgram, "uTexel"), 1.0f / width, 1.0f / height);
+        glUniform2f(glGetUniformLocation(compositeProgram, "uTexel"), 1.0f / (sourceWidth > 0 ? sourceWidth : width),
+                1.0f / (sourceHeight > 0 ? sourceHeight : height));
+        glUniform1i(glGetUniformLocation(compositeProgram, "uTonemap"), tonemap);
         bind(compositeProgram, 2, "uAdapted", adapted);
         glActiveTexture(GL_TEXTURE3);
         glBindTexture(GL_TEXTURE_3D, lut);

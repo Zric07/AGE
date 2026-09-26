@@ -11,6 +11,7 @@ public final class GraphicsSettings {
 
     public static final int[] FPS_LIMITS = { 0, 30, 60, 120, 144, 240 };
     public static final int[] SHADOW_SIZES = { 1024, 2048, 4096 };
+    public static final int[] FRAME_TARGETS = { 0, 30, 60, 90, 120, 144 };
 
     public Window.Mode mode = Window.Mode.WINDOW;
     public int width = 1280;
@@ -35,6 +36,10 @@ public final class GraphicsSettings {
     public int textureBudget = 1024;
     public float lightBudget = 1.0f;
     public float contactShadows = 0.3f;
+    public boolean globalIllumination = true;
+    public int frameTarget;
+    public int toneMapping;
+    public float sharpen = 0.2f;
 
     public GraphicsSettings() {
         preset(Quality.HIGH);
@@ -44,15 +49,19 @@ public final class GraphicsSettings {
         switch (quality) {
             case LOW:
                 set(0.75f, 1024, 1, 0, false, false, false, false, Smoothing.NONE, 0.6f, 2.0f, 0.25f, 256, 0.25f, 0.0f);
+                globalIllumination = false;
                 break;
             case MEDIUM:
                 set(1.0f, 1024, 2, 2, true, false, true, false, Smoothing.TAA, 0.8f, 1.5f, 0.5f, 512, 0.5f, 0.3f);
+                globalIllumination = false;
                 break;
             case ULTRA:
                 set(1.0f, 4096, 4, 4, true, true, true, true, Smoothing.TAA, 1.3f, 0.5f, 1.5f, 2048, 2.0f, 0.5f);
+                globalIllumination = true;
                 break;
             case HIGH:
                 set(1.0f, 2048, 3, 4, true, true, true, true, Smoothing.TAA, 1.0f, 1.0f, 1.0f, 1024, 1.0f, 0.3f);
+                globalIllumination = true;
                 break;
             default:
                 break;
@@ -86,6 +95,10 @@ public final class GraphicsSettings {
         renderer.textureBudget(textureBudget);
         renderer.lightBudget(lightBudget);
         renderer.contactShadows(contactShadows);
+        renderer.globalIllumination(globalIllumination && ambientOcclusion);
+        renderer.frameBudget(frameTarget > 0 ? 1000.0f / frameTarget : 0.0f);
+        renderer.toneMapping(toneMapping);
+        renderer.sharpen(sharpen);
     }
 
     public void apply(Window window) {
@@ -120,6 +133,10 @@ public final class GraphicsSettings {
         settings.register("grafik.texturen", () -> (float) textureBudget, v -> textureBudget = Math.round(v));
         settings.register("grafik.licht", () -> lightBudget, v -> lightBudget = v);
         settings.register("grafik.kontakt", () -> contactShadows, v -> contactShadows = v);
+        settings.register("grafik.streulicht", () -> globalIllumination ? 1.0f : 0.0f, v -> globalIllumination = v > 0.5f);
+        settings.register("grafik.ziel", () -> (float) frameTarget, v -> frameTarget = Math.max(0, Math.round(v)));
+        settings.register("grafik.tonwerte", () -> (float) toneMapping, v -> toneMapping = v > 0.5f ? 1 : 0);
+        settings.register("grafik.schaerfe", () -> sharpen, v -> sharpen = Math.min(Math.max(v, 0.0f), 1.0f));
     }
 
     public GraphicsSettings copy() {
@@ -136,6 +153,10 @@ public final class GraphicsSettings {
         vsync = o.vsync;
         fpsLimit = o.fpsLimit;
         uiScale = o.uiScale;
+        globalIllumination = o.globalIllumination;
+        frameTarget = o.frameTarget;
+        toneMapping = o.toneMapping;
+        sharpen = o.sharpen;
         set(o.renderScale, o.shadowSize, o.cascades, o.pointShadows, o.ambientOcclusion, o.reflections,
                 o.volumetrics, o.motionBlur, o.smoothing, o.viewDistance, o.detail, o.grass, o.textureBudget,
                 o.lightBudget, o.contactShadows);
@@ -167,7 +188,7 @@ public final class GraphicsSettings {
                 && reflections == o.reflections && volumetrics == o.volumetrics && motionBlur == o.motionBlur
                 && smoothing == o.smoothing && viewDistance == o.viewDistance && detail == o.detail
                 && grass == o.grass && textureBudget == o.textureBudget && lightBudget == o.lightBudget
-                && contactShadows == o.contactShadows;
+                && contactShadows == o.contactShadows && globalIllumination == o.globalIllumination;
     }
 
     private static int clamp(float value, int count) {

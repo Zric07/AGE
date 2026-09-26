@@ -13,6 +13,8 @@ mvn compile exec:java -Dexec.mainClass=com.example.game.night.NightServer
                           eigener Server ohne Fenster (Port 7777)
 mvn compile exec:java -Dexec.mainClass=com.example.game.EditorMain -Dexec.args=dorf
                           Welteneditor
+mvn compile exec:java -Dexec.mainClass=com.example.game.AnimationEditorMain -Dexec.args=held
+                          Animationseditor
 mvn package -Pbacken      Jar mit vorab gebackenen Texturen und Detailstufen
 mvn verify -Pinstaller    Spiel mit eigener Java-Laufzeit in target/installer/
 ```
@@ -42,3 +44,21 @@ und Welten im laufenden Spiel; Leistungsanzeige auf `F3` mit
 Prozessor- und Grafikzeiten, Speicher und Rucklern; Absturzberichte;
 Installer mit eigener Java-Laufzeit; Arbeit auf mehrere Kerne verteilt
 und kaum noch Muell pro Bild.
+
+Moderne Grafik (Kapitel 30): Echtzeit-Streulicht, zeitliches
+Hochskalieren mit dynamischer Aufloesung, AgX-Tonwerte, Texturen nur in
+der noetigen Groesse (Rueckmeldung der Grafikkarte), Haut, Haare und Stoff
+als eigene Oberflaechen und Tuch, das im Wind weht.
+
+Werkzeuge fuer Welten und Filme (Kapitel 31): Gelaende im Editor formen
+und bemalen, Mehrfachauswahl mit Rahmen, wiederverwendbare Bauteile
+(Prefabs), Materialeditor mit Vorschaukugel, Dateiuebersicht mit
+Vorschaubildern, Zeitleiste fuer Zwischensequenzen mit Kamera,
+Bewegungen, Animationen, Toenen, Untertiteln und Ereignissen, und
+FBX-Import fuer gekaufte Modelle und Bewegungsaufnahmen.
+
+Animation (Kapitel 32): Motion Matching setzt die Bewegung aus einer
+langen Aufnahme zusammen - echte Anlaeufe, Stopps, Kurven und Wenden,
+weich ueberblendet und an die gewuenschte Geschwindigkeit gebunden. Der
+Animationseditor zeigt Zustaende und Uebergaenge als Knotenbild, spielt
+die Figur live ab (auch mit WASD) und speichert `/animations/<name>.anim`.

@@ -5,6 +5,7 @@ import java.util.List;
 
 import com.example.engine.audio.ReverbZone;
 import com.example.engine.audio.SoundSpot;
+import com.example.engine.jobs.Jobs;
 import com.example.engine.math.Vertex;
 import com.example.engine.math.Rotation;
 import com.example.engine.model.Ground;
@@ -28,6 +29,7 @@ public class World {
     private final List<Ragdoll> ragdolls = new ArrayList<>();
     private final List<Mob> mobs = new ArrayList<>();
     private final List<Emitter> emitters = new ArrayList<>();
+    private final List<Cloth> cloths = new ArrayList<>();
     private final List<Item> items = new ArrayList<>();
     private final List<Vertex> spawns = new ArrayList<>();
     private final List<SoundSpot> sounds = new ArrayList<>();
@@ -55,6 +57,7 @@ public class World {
         physics.clear();
         mobs.clear();
         emitters.clear();
+        cloths.clear();
         items.clear();
         spawns.clear();
         sounds.clear();
@@ -105,6 +108,20 @@ public class World {
     public Collider ground(float halfWidth) {
         return add(Collider.box(new Vertex(0, -0.5f, 0),
                 new Vertex(halfWidth, 0.5f, halfWidth)));
+    }
+
+    public Cloth add(Cloth cloth) {
+        cloths.add(cloth);
+        return cloth;
+    }
+
+    public void remove(Cloth cloth) {
+        cloths.remove(cloth);
+        scene.remove(cloth.node);
+    }
+
+    public List<Cloth> cloths() {
+        return cloths;
     }
 
     public Emitter add(Emitter emitter) {
@@ -377,6 +394,20 @@ public class World {
 
         for (Item item : items) {
             item.follow();
+        }
+
+        if (!cloths.isEmpty()) {
+            Vertex air = scene != null ? scene.wind : new Vertex();
+            float fall = physics.gravity;
+            Jobs.parallel(cloths.size(), 1, (from, to) -> {
+                for (int i = from; i < to; i++) {
+                    cloths.get(i).step(dt, air, fall);
+                }
+            });
+
+            for (Cloth cloth : cloths) {
+                cloth.show();
+            }
         }
     }
 

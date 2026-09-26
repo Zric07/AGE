@@ -1,0 +1,25 @@
+# Animationsgraph held: Motion Matching fuer die Bewegung, Winken und Sprechen obendrauf
+model /models/mensch.glb
+adopt /models/aufnahme.glb
+parameter vx number 0.0 -4.0 4.0
+parameter vz number 0.0 -4.0 4.0
+parameter winken trigger 0.0
+parameter sprechen flag 0.0
+
+layer Basis
+state Bewegung matching vx vz at 280.0 160.0
+use Aufnahme
+loop Stehen
+loop Gehen
+loop Rennen
+loop SeitLinks
+loop SeitRechts
+state Winken clip Winken once at 580.0 160.0
+link Bewegung Winken 0.2 on winken
+link Winken Bewegung 0.3 after 0.95
+
+layer Mund additive
+state Still clip - at 280.0 120.0
+state Reden clip Sprechen at 580.0 120.0
+link Still Reden 0.2 if sprechen
+link Reden Still 0.3 ifnot sprechen

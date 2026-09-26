@@ -33,6 +33,7 @@ public class Textures {
     private final Map<String, Integer> loaded = new HashMap<>();
     private final Map<Material, Keys> keys = new IdentityHashMap<>();
     private int white;
+    private long feedbackFrame;
     private TextureStreamer streamer;
 
     private static final int COLOR = 0;
@@ -67,6 +68,37 @@ public class Textures {
 
     public int emissive(Material m) {
         return m.emissiveMap == null ? white() : get(m.emissiveMap, m, GLOW);
+    }
+
+    void want(Material m, float pixelsPerUv) {
+        if (streamer == null) {
+            return;
+        }
+
+        long now = feedbackFrame;
+
+        if (m.albedoMap != null || m.opacityMap != null) {
+            streamer.want(keys(m).color, pixelsPerUv, now);
+        }
+        if (m.normalMap != null) {
+            streamer.want(keys(m).normal, pixelsPerUv, now);
+        }
+        if (m.ormMap != null) {
+            streamer.want(m.ormMap, pixelsPerUv, now);
+        } else if (m.occlusionMap != null || m.roughnessMap != null || m.metallicMap != null) {
+            streamer.want(keys(m).surface, pixelsPerUv, now);
+        }
+        if (m.emissiveMap != null) {
+            streamer.want(m.emissiveMap, pixelsPerUv, now);
+        }
+    }
+
+    void feedbackFrame(long frame) {
+        feedbackFrame = frame;
+    }
+
+    long savedBytes() {
+        return streamer == null ? 0L : streamer.saved();
     }
 
     private Keys keys(Material m) {

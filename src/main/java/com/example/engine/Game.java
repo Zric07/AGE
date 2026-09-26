@@ -11,6 +11,8 @@ import java.util.Set;
 import com.example.engine.assets.Resources;
 import com.example.engine.audio.Audio;
 import com.example.engine.audio.Bus;
+import com.example.engine.cinema.Cutscene;
+import com.example.engine.cinema.Sequence;
 import com.example.engine.math.Vertex;
 import com.example.engine.mesh.Mesh;
 import com.example.engine.netcode.Command;
@@ -28,6 +30,7 @@ import com.example.engine.ui.Gui;
 import com.example.engine.ui.Input;
 import com.example.engine.ui.Language;
 import com.example.engine.ui.Menus;
+import com.example.engine.ui.Text;
 import com.example.engine.ui.Window;
 import com.example.engine.world.Emitter;
 import com.example.engine.world.Player;
@@ -72,6 +75,7 @@ public abstract class Game {
     private float frameTime = STEP;
     private Frame statsFrame;
     private HotReload reload;
+    private Cutscene cutscene;
 
     protected Game(String title, int width, int height) {
         this.title = title;
@@ -108,6 +112,7 @@ public abstract class Game {
             controls = new Controls(input, gamepad).standard();
             renderer.init(scene);
             gui.init(renderer.shader());
+            gui.paintUnder(this::drawCutscene);
             audio.start();
             Language.onChange(gui::translate);
 
@@ -360,6 +365,46 @@ public abstract class Game {
         }
     }
 
+    protected Cutscene cutscene(String name) {
+        cutscene = new Cutscene(Sequence.load(name), scene, camera, audio);
+        return cutscene;
+    }
+
+    protected Cutscene cutscene() {
+        return cutscene;
+    }
+
+    protected boolean inCutscene() {
+        return cutscene != null;
+    }
+
+    protected void cutsceneEnded(Cutscene finished) {
+        finished.restore();
+    }
+
+    private void runCutscene(float frame) {
+        if (cutscene == null) {
+            return;
+        }
+        if (pressed(Key.ESCAPE) || controls.pressed("menue_zurueck")) {
+            cutscene.skip();
+        }
+
+        cutscene.update(frame);
+
+        if (cutscene.finished()) {
+            Cutscene finished = cutscene;
+            cutscene = null;
+            cutsceneEnded(finished);
+        }
+    }
+
+    private void drawCutscene(Text text) {
+        if (cutscene != null) {
+            cutscene.draw(text, gui.screenWidth(), gui.screenHeight(), gui.theme.scale);
+        }
+    }
+
     protected void backPressed() {
         if (options != null && options.isOpen()) {
             options.close();
@@ -418,6 +463,7 @@ public abstract class Game {
 
             stats.begin("Spiel");
             update(frame);
+            runCutscene(frame);
             followMenus();
             stats.begin("Ton");
             audio.listener(camera.position, camera.forward());

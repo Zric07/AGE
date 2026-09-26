@@ -18,6 +18,7 @@ import com.example.engine.math.Vertex;
 import com.example.engine.mesh.Mesh;
 import com.example.engine.mesh.Plants;
 import com.example.engine.model.Actor;
+import com.example.engine.model.AnimationGraph;
 import com.example.engine.model.Model;
 import com.example.engine.nav.NavConfig;
 import com.example.engine.physics.Bodies;
@@ -56,6 +57,7 @@ public class WorldFile {
     private NavConfig navigation;
     private int line;
     private Made made;
+    private int nesting;
 
     public WorldFile() {
     }
@@ -341,6 +343,10 @@ public class WorldFile {
             case "shadows": world.scene.pointShadows = (int) number(word, 1); break;
             case "reflection": world.scene.reflection = number(word, 1); break;
             case "clearcoat": clearcoat(word); break;
+            case "skin": need(word, 5); material().skin(vertex(word, 1), number(word, 4)); break;
+            case "hair": need(word, 5); material().hair(vertex(word, 1), number(word, 4)); break;
+            case "sheen": need(word, 5); material().sheen(vertex(word, 1), number(word, 4)); break;
+            case "cloth": cloth(word); break;
             case "specular": material().specular(number(word, 1)); break;
             case "glass": glass(word); break;
             case "texture": texture(word); break;
@@ -361,6 +367,7 @@ public class WorldFile {
             case "look": need(word, 4); modelActor().lookAt(vertex(word, 1)); break;
             case "face": face(word); break;
             case "adopt": adopt(word); break;
+            case "graph": graph(word); break;
             case "rotate": rotate(word); break;
             case "scale": scale(word); break;
             case "collider": collider(word); break;
@@ -380,6 +387,8 @@ public class WorldFile {
             case "navmesh": navmesh(word); break;
             case "terrain": terrain(word); break;
             case "terrainlayer": terrainLayer(word); break;
+            case "terrainpaint": terrainPaint(word); break;
+            case "prefab": prefab(word); break;
             case "grass": grass(word); break;
             case "grasscolor": need(word, 4); ground().grassColor = vertex(word, 1); break;
             case "water": water(word); break;
@@ -600,6 +609,14 @@ public class WorldFile {
                 String image = word[1].startsWith("/") ? word[1] : "/worlds/" + word[1];
                 terrainSeed = line;
                 map = Heightmap.load(image, number(word, 2), number(word, 3));
+
+                if (word.length > 4) {
+                    float base = number(word, 4);
+
+                    for (int k = 0; k < map.heights.length; k++) {
+                        map.heights[k] += base;
+                    }
+                }
             }
             world.scene.terrain = new Terrain(map);
         } catch (IllegalArgumentException failure) {
@@ -645,6 +662,58 @@ public class WorldFile {
         if (word.length > 4) layer.heights(number(word, 3), number(word, 4));
         if (word.length > 6) layer.slopes(number(word, 5), number(word, 6));
         unpainted = true;
+    }
+
+    private void prefab(String[] word) {
+        need(word, 5);
+
+        if (nesting >= 8) {
+            throw fail("Bauteile stecken zu tief ineinander");
+        }
+
+        String path = Prefab.path(word[1]);
+        String text;
+
+        try {
+            text = new String(Resources.read(path), StandardCharsets.UTF_8);
+        } catch (IOException missing) {
+            throw fail("Bauteil nicht gefunden: " + path);
+        }
+
+        float turn = word.length > 5 ? number(word, 5) : 0.0f;
+        float size = word.length > 6 ? number(word, 6) : 1.0f;
+        List<String> rows = Prefab.place(Prefab.lines(text), vertex(word, 2), turn, size);
+        nesting++;
+
+        try {
+            for (String row : rows) {
+                read(row);
+            }
+        } catch (RuntimeException failure) {
+            throw fail("im Bauteil " + word[1] + ": "
+                    + String.valueOf(failure.getMessage()).replaceFirst("^Weltdatei Zeile \\d+: ", ""));
+        } finally {
+            nesting--;
+        }
+
+        current = null;
+        actor = null;
+    }
+
+    private void terrainPaint(String[] word) {
+        need(word, 2);
+
+        Terrain terrain = ground();
+        String image = word[1].startsWith("/") ? word[1] : "/worlds/" + word[1];
+
+        try {
+            terrain.splat = Heightmap.loadWeights(image, terrain.map.size);
+        } catch (IllegalArgumentException failure) {
+            throw fail(failure.getMessage());
+        }
+
+        terrain.changedAll();
+        unpainted = false;
     }
 
     private void grass(String[] word) {
@@ -841,6 +910,16 @@ public class WorldFile {
         figure.model.adopt(Model.load(path));
     }
 
+    private void graph(String[] word) {
+        need(word, 2);
+
+        try {
+            AnimationGraph.load(word[1]).apply(modelActor());
+        } catch (IllegalArgumentException failure) {
+            throw fail(failure.getMessage());
+        }
+    }
+
     private void play(String[] word) {
         need(word, 2);
 
@@ -921,6 +1000,32 @@ public class WorldFile {
         }
 
         throw fail("unbekannte Koerperform '" + word[1] + "'");
+    }
+
+    private void cloth(String[] word) {
+        need(word, 7);
+        Material material = materials.get(word[1]);
+
+        if (material == null) throw fail("Material '" + word[1] + "' gibt es nicht");
+
+        float width = number(word, 5);
+        float height = number(word, 6);
+        int columns = word.length > 7 ? count(word, 7) : Math.max(4, Math.round(width * 8.0f));
+        int rows = word.length > 8 ? count(word, 8) : Math.max(4, Math.round(height * 8.0f));
+        String pins = word.length > 9 ? word[9] : "oben";
+        Vertex corner = vertex(word, 2);
+        Cloth cloth = Cloth.hanging(world.scene, material, corner, width, height, columns, rows);
+
+        switch (pins) {
+            case "oben", "top" -> cloth.pinTop();
+            case "ecken", "corners" -> cloth.pinCorners();
+            case "links", "left" -> cloth.pinLeft();
+            case "keine", "none" -> {
+            }
+            default -> throw fail("unbekannte Befestigung '" + pins + "' (oben, ecken, links, keine)");
+        }
+
+        world.add(note(cloth));
     }
 
     private void zone(String[] word) {

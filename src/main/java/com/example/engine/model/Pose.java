@@ -8,6 +8,7 @@ public final class Pose {
     float rootX;
     float rootY;
     float rootZ;
+    float rootTurn;
 
     Pose(Model model) {
         joints = new float[model.nodes.size() * 10];
@@ -31,6 +32,7 @@ public final class Pose {
         rootX = 0.0f;
         rootY = 0.0f;
         rootZ = 0.0f;
+        rootTurn = 0.0f;
     }
 
     void copy(Pose from) {
@@ -42,6 +44,7 @@ public final class Pose {
         rootX = from.rootX;
         rootY = from.rootY;
         rootZ = from.rootZ;
+        rootTurn = from.rootTurn;
     }
 
     static void mix(Pose a, Pose b, float t, Pose out, boolean[] mask) {
@@ -68,6 +71,7 @@ public final class Pose {
         out.rootX = a.rootX + (b.rootX - a.rootX) * t;
         out.rootY = a.rootY + (b.rootY - a.rootY) * t;
         out.rootZ = a.rootZ + (b.rootZ - a.rootZ) * t;
+        out.rootTurn = a.rootTurn + (b.rootTurn - a.rootTurn) * t;
     }
 
     static void add(Pose base, Pose delta, Pose reference, float weight, boolean[] mask) {

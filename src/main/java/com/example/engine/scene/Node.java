@@ -67,6 +67,11 @@ public class Node {
         return scale(s, s, s);
     }
 
+    public Node reshaped() {
+        parentChanged = true;
+        return this;
+    }
+
     public Node parent(Matrix parent) {
         this.parent = parent;
         parentChanged = true;

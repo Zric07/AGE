@@ -64,6 +64,8 @@ public final class Terrain {
     private final float[][] highs;
     private final float[] ranges;
     private float detail = 1.0f;
+    private final int[] dirty = { Integer.MAX_VALUE, Integer.MAX_VALUE, -1, -1 };
+    private boolean whole = true;
 
     public Terrain(Heightmap map) {
         if ((map.size - 1) % GRID != 0 || Integer.bitCount((map.size - 1) / GRID) != 1) {
@@ -76,7 +78,7 @@ public final class Terrain {
         this.highs = new float[levels][];
         this.ranges = new float[levels];
 
-        bounds();
+        bounds(0, 0, map.size - 1, map.size - 1);
         detail(1.0f);
     }
 
@@ -184,12 +186,20 @@ public final class Terrain {
         }
 
         splat = weights;
-        version++;
+        changedAll();
     }
 
     public void light() {
+        shade = null;
+        light(0, 0, map.size - 1, map.size - 1);
+        changedAll();
+    }
+
+    public void light(int i0, int j0, int i1, int j1) {
         int size = map.size;
-        byte[] visibility = new byte[size * size];
+        int fromI = Math.max(i0, 0);
+        int toI = Math.min(i1, size - 1);
+        byte[] visibility = shade != null ? shade : new byte[size * size];
         int directions = 8;
         float[] dx = new float[directions];
         float[] dz = new float[directions];
@@ -199,9 +209,12 @@ public final class Terrain {
             dz[d] = (float) Math.sin(d * Math.PI * 2 / directions);
         }
 
-        Jobs.parallel(size, 16, (from, to) -> {
-            for (int j = from; j < to; j++) {
-                for (int i = 0; i < size; i++) {
+        int firstJ = Math.max(j0, 0);
+        int rows = Math.min(j1, size - 1) - firstJ + 1;
+
+        Jobs.parallel(Math.max(rows, 0), 16, (from, to) -> {
+            for (int j = firstJ + from; j < firstJ + to; j++) {
+                for (int i = fromI; i <= toI; i++) {
                     float here = map.sample(i, j);
                     float open = 0.0f;
 
@@ -222,7 +235,44 @@ public final class Terrain {
         });
 
         shade = visibility;
+        mark(fromI, firstJ, toI, firstJ + rows - 1);
+    }
+
+    public void changed(int i0, int j0, int i1, int j1) {
+        int last = map.size - 1;
+        int a = Math.max(i0, 0);
+        int b = Math.max(j0, 0);
+        int c = Math.min(i1, last);
+        int d = Math.min(j1, last);
+
+        if (a > c || b > d) {
+            return;
+        }
+
+        bounds(a, b, c, d);
+        mark(a, b, c, d);
+    }
+
+    private void mark(int a, int b, int c, int d) {
+        dirty[0] = Math.min(dirty[0], a);
+        dirty[1] = Math.min(dirty[1], b);
+        dirty[2] = Math.max(dirty[2], c);
+        dirty[3] = Math.max(dirty[3], d);
         version++;
+    }
+
+    public void changedAll() {
+        bounds(0, 0, map.size - 1, map.size - 1);
+        whole = true;
+        version++;
+    }
+
+    public int[] takeDirty() {
+        int[] region = whole || dirty[2] < 0 ? null : dirty.clone();
+        whole = false;
+        dirty[0] = dirty[1] = Integer.MAX_VALUE;
+        dirty[2] = dirty[3] = -1;
+        return region;
     }
 
     public int select(Vertex eye, Frustum frustum, float[] out) {
@@ -297,17 +347,24 @@ public final class Terrain {
         return lows[level][Heightmap.mirror(j, nodes) * nodes + Heightmap.mirror(i, nodes)];
     }
 
-    private void bounds() {
+    private void bounds(int i0, int j0, int i1, int j1) {
         int cells = map.size - 1;
 
         for (int level = 0; level < levels; level++) {
             int span = GRID << level;
             int nodes = cells / span;
-            lows[level] = new float[nodes * nodes];
-            highs[level] = new float[nodes * nodes];
+            int fromI = Math.max((i0 - 1) / span, 0);
+            int fromJ = Math.max((j0 - 1) / span, 0);
+            int toI = Math.min(i1 / span, nodes - 1);
+            int toJ = Math.min(j1 / span, nodes - 1);
 
-            for (int j = 0; j < nodes; j++) {
-                for (int i = 0; i < nodes; i++) {
+            if (lows[level] == null) {
+                lows[level] = new float[nodes * nodes];
+                highs[level] = new float[nodes * nodes];
+            }
+
+            for (int j = fromJ; j <= toJ; j++) {
+                for (int i = fromI; i <= toI; i++) {
                     float low = Float.MAX_VALUE;
                     float high = -Float.MAX_VALUE;
 

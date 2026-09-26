@@ -173,6 +173,12 @@ public final class Modern {
         GL45C.glDebugMessageCallback(listener, 0L);
     }
 
+    static void quiet() {
+        if (listener != null) {
+            GL45C.glDisable(GL45C.GL_DEBUG_OUTPUT);
+        }
+    }
+
     static void labels(boolean on) {
         labels = on;
     }

@@ -49,12 +49,14 @@ public class Renderer {
     private static final int GRASS_SPLAT_UNIT = 18;
     private static final int PREVIOUS_BONE_UNIT = 19;
     private static final int MORPH_UNIT = 20;
+    private static final int GI_UNIT = 21;
     private static final int MOST_MORPHS = 8;
     private static final String[] MORPH_TARGET = Shader.names("uMorphTarget[", MOST_MORPHS);
     private static final String[] MORPH_WEIGHT = Shader.names("uMorphWeight[", MOST_MORPHS);
     private final int[] morphPick = new int[MOST_MORPHS];
     private static final float CUT_DISTANCE = 3.0f;
     private static final float SHARPEN = 0.2f;
+    private static final float MIN_SCALE = 0.5f;
 
     private static final String[] CASCADE_MATRIX = Shader.names("uCascadeMatrix[", Cascades.MAX);
     private static final String[] CASCADE_CENTRE = Shader.names("uCascadeCentre[", Cascades.MAX);
@@ -158,9 +160,24 @@ public class Renderer {
     public static final String STREAMING = "agej.texturstreaming";
     public static final String COMPRESSION = "agej.kompression";
     public static final String SHADER_CACHE = "agej.shaderspeicher";
+    public static final String FEEDBACK = "agej.rueckmeldung";
     private int width = 1;
     private int height = 1;
     private float renderScale = 1.0f;
+    private final Ssgi gi = new Ssgi();
+    private final GpuClock clock = new GpuClock();
+    private TextureFeedback feedback;
+    private boolean watching;
+    private float frameBudget;
+    private float dynamicScale = 1.0f;
+    private int budgetFrames;
+    private float sharpen = SHARPEN;
+    private int toneCurve;
+    private boolean globalIllumination = true;
+    private boolean useGi;
+    private int radiance;
+    private int radianceWidth;
+    private int radianceHeight;
     private int cascadeLimit = Cascades.MAX;
     private int pointShadowLimit = ShadowAtlas.POINT_SLOTS;
     private boolean ambientOcclusion = true;
@@ -200,6 +217,7 @@ public class Renderer {
 
         sky.init(shader);
         ssao.init(shader);
+        gi.init(shader);
         post.init(shader);
         env.init(shader);
         particles.init(shader);
@@ -212,7 +230,6 @@ public class Renderer {
         blur.init(shader);
 
         cascades.create(Cascades.levels(cascadesWanted(scene), scene.view), Cascades.reach(scene.view, FAR_PLANE), SHADOW_RANGE);
-        atlas.create();
         lightBuffers = new LightBuffers();
 
         bake(scene);
@@ -240,6 +257,18 @@ public class Renderer {
 
             if (compress) {
                 ground.compress(TextureCache.standard());
+            }
+        }
+
+        if (streamer != null && gpu.gpuDriven() && !"false".equals(System.getProperty(FEEDBACK))) {
+            try {
+                int wanting = shader.load("default", "default", Shader.MODERN, "FEEDBACK");
+                glDeleteProgram(program);
+                program = wanting;
+                feedback = new TextureFeedback();
+            } catch (RuntimeException failure) {
+                System.err.println("Textur-Rueckmeldung aus: " + failure.getMessage());
+                feedback = null;
             }
         }
 
@@ -462,6 +491,10 @@ public class Renderer {
                 + String.format("%-14s %6d%n", "Zeichnungen", drawCalls)
                 + String.format("%-14s %6d%n", "Dreiecke", triangles)
                 + String.format("%-14s %s%n", "Texturen", textures.report())
+                + (feedback == null ? "" : String.format("%-14s %d Stoffe gemeldet, %.1f MB nicht geladen%n",
+                        "Rueckmeldung", feedback.reports(), textures.savedBytes() / 1048576.0))
+                + String.format("%-14s %.2f ms Grafikkarte, Aufloesung %.0f%%%s%n", "Bild", clock.smooth(),
+                        currentScale() * 100.0f, frameBudget > 0.0f ? " (dynamisch)" : "")
                 + String.format("%-14s %6d%n", "Lichter", grid.lightCount())
                 + String.format("%-14s %6d%n", "Aufkleber", grid.decalCount())
                 + String.format("%-14s %6d (%d neu, %d offen%s)%n", "Lichtproben", volume.probes(), volume.updated(),
@@ -502,15 +535,47 @@ public class Renderer {
     }
 
     public void draw(Scene scene, Camera camera, int width, int height, float dt) {
+        clock.begin();
+        adaptResolution();
+        drawFrame(scene, camera, width, height, dt);
+        clock.end();
+    }
+
+    private void adaptResolution() {
+        if (frameBudget <= 0.0f || ++budgetFrames < 20) {
+            return;
+        }
+
+        budgetFrames = 0;
+        float gpu = clock.smooth();
+
+        if (gpu > frameBudget * 1.05f && dynamicScale > MIN_SCALE) {
+            dynamicScale = Math.max(MIN_SCALE, dynamicScale - 0.05f);
+        } else if (gpu < frameBudget * 0.8f && dynamicScale < renderScale) {
+            dynamicScale = Math.min(renderScale, dynamicScale + 0.05f);
+        }
+    }
+
+    private void drawFrame(Scene scene, Camera camera, int width, int height, float dt) {
         int outputWidth = width;
         int outputHeight = height;
+        float scale = frameBudget > 0.0f ? Math.min(dynamicScale, renderScale) : renderScale;
 
-        width = Math.max(1, Math.round(width * renderScale));
-        height = Math.max(1, Math.round(height * renderScale));
+        width = Math.max(1, Math.round(width * scale));
+        height = Math.max(1, Math.round(height * scale));
+        boolean upscale = smooth && (width != outputWidth || height != outputHeight);
+        int phases = upscale ? Temporal.phases(scale) : Temporal.PHASES;
+        int finalWidth = upscale ? outputWidth : width;
+        int finalHeight = upscale ? outputHeight : height;
         this.scene = scene;
         this.width = width;
         this.height = height;
         frame++;
+        GlError.frame(frame);
+
+        if (frame == 300 && gpu.debug && !Boolean.getBoolean("agej.debug")) {
+            Modern.quiet();
+        }
         textures.update(frame);
 
         if (culler != null) {
@@ -519,16 +584,23 @@ public class Renderer {
 
         post.resize(width, height, smooth ? 0 : multisample);
         ssao.resize(width, height);
+        gi.resize(width, height);
+
+        if (width != radianceWidth || height != radianceHeight) {
+            radiance = 0;
+            radianceWidth = width;
+            radianceHeight = height;
+        }
         shafts.resize(width, height);
-        temporal.resize(width, height, ssao.depthTexture());
-        dof.resize(width, height);
+        temporal.resize(width, height, finalWidth, finalHeight, ssao.depthTexture());
+        dof.resize(finalWidth, finalHeight);
 
         far = Math.max(scene.view * viewScale, 10.0f);
         Matrix projection = Matrix.perspective(
                 camera.fieldOfView, (float) width / height, NEAR_PLANE, far);
         Matrix view = camera.viewMatrix();
         Matrix viewProjection = projection.multiply(view);
-        Matrix lens = smooth ? Temporal.jittered(projection, frame, width, height) : projection;
+        Matrix lens = smooth ? Temporal.jittered(projection, frame, width, height, phases) : projection;
         Matrix lensViewProjection = lens.multiply(view);
 
         if (frame % 600 == 0) {
@@ -539,6 +611,8 @@ public class Renderer {
 
         if (cut) {
             temporal.reset();
+            gi.reset();
+            radiance = 0;
         }
         lastEye = new Vertex(camera.position.x, camera.position.y, camera.position.z);
 
@@ -600,6 +674,17 @@ public class Renderer {
         }
         done("Verdeckung");
 
+        Matrix reproject = (previousViewProjection == null ? viewProjection : previousViewProjection)
+                .multiply(Matrix.inverse(lensViewProjection));
+        useGi = globalIllumination && radiance != 0;
+
+        if (useGi) {
+            profiler.begin("Streulicht");
+            gi.trace(ssao.depthTexture(), radiance, lens, reproject);
+            useGi = gi.ready();
+            done("Streulicht");
+        }
+
         if (smooth && !movers.isEmpty()) {
             profiler.begin("Bewegung");
             drawVelocity(view, lens, projection.multiply(view));
@@ -617,11 +702,26 @@ public class Renderer {
         post.begin();
 
         profiler.begin("Szene");
-        post.surfaces(true);
+        boolean reflecting = mirrors && scene.reflection > 0.0f;
+        post.surfaces(reflecting);
         glDepthFunc(GL_LEQUAL);
         glDepthMask(false);
         setFrameUniforms(camera.position, lens, view, true, width, height);
+
+        if (feedback != null) {
+            textures.feedbackFrame(frame);
+            feedback.collect(textures);
+            feedback.begin(frame);
+            setInt("uWantedPhase", feedback.phase());
+        }
+
+        watching = feedback != null;
         drawBatches(solid);
+        watching = false;
+
+        if (feedback != null) {
+            feedback.end();
+        }
 
         if (ground.cameraCount() > 0) {
             setFrameUniforms(ground.litProgram(), camera.position, lens, view, true, width, height);
@@ -638,7 +738,7 @@ public class Renderer {
         sky.draw(scene, Matrix.inverse(lensViewProjection), camera.position, true);
         done("Himmel");
 
-        if (mirrors && scene.reflection > 0.0f) {
+        if (reflecting) {
             profiler.begin("Spiegelungen");
             post.resolveSurfaces();
             post.grab();
@@ -670,17 +770,16 @@ public class Renderer {
                     ambientUp(), scene.clock);
         }
 
-        Matrix reproject = (previousViewProjection == null ? viewProjection : previousViewProjection)
-                .multiply(Matrix.inverse(lensViewProjection));
-
         if (smooth) {
-            color = temporal.resolve(color, reproject, !movers.isEmpty());
+            color = temporal.resolve(color, reproject, !movers.isEmpty(), Temporal.jitterX(frame, phases),
+                    Temporal.jitterY(frame, phases));
         }
+        radiance = color;
         previousViewProjection = viewProjection;
 
         if (motionBlur && scene.motionBlur > 0.0f && !cut) {
             color = blur.apply(color, ssao.depthTexture(), temporal.velocityTexture(), smooth && !movers.isEmpty(),
-                    reproject, lens, width, height, scene.motionBlur);
+                    reproject, lens, finalWidth, finalHeight, scene.motionBlur);
         }
 
         if (DepthOfField.wanted(scene)) {
@@ -696,7 +795,8 @@ public class Renderer {
                 graded ? grade.update(scene.saturation, scene.contrast, scene.warmth, scene.tint, scene.lut) : 0);
 
         post.output(outputWidth, outputHeight);
-        post.finish(scene, color, smooth ? SHARPEN : 0.0f);
+        post.source(finalWidth, finalHeight);
+        post.finish(scene, color, smooth ? Math.min(1.0f, sharpen + (upscale ? (1.0f - scale) * 0.8f : 0.0f)) : 0.0f);
 
         if (ring != null) {
             ring.endFrame();
@@ -825,6 +925,52 @@ public class Renderer {
 
         float[] up = ambientUp();
         return new float[] { up[0] * 0.5f, up[1] * 0.5f, up[2] * 0.5f, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    }
+
+    public void frameBudget(float milliseconds) {
+        frameBudget = Math.max(milliseconds, 0.0f);
+        dynamicScale = renderScale;
+    }
+
+    public float frameBudget() {
+        return frameBudget;
+    }
+
+    public float currentScale() {
+        return frameBudget > 0.0f ? Math.min(dynamicScale, renderScale) : renderScale;
+    }
+
+    public float gpuMilliseconds() {
+        return clock.smooth();
+    }
+
+    public void toneMapping(int curve) {
+        post.tonemap(curve);
+        toneCurve = curve;
+    }
+
+    public int toneMapping() {
+        return toneCurve;
+    }
+
+    public void sharpen(float amount) {
+        sharpen = Math.min(Math.max(amount, 0.0f), 1.0f);
+    }
+
+    public float sharpen() {
+        return sharpen;
+    }
+
+    public void globalIllumination(boolean on) {
+        globalIllumination = on;
+
+        if (!on) {
+            radiance = 0;
+        }
+    }
+
+    public boolean globalIllumination() {
+        return globalIllumination;
     }
 
     public void renderScale(float scale) {
@@ -1027,6 +1173,13 @@ public class Renderer {
         profiler.destroy();
         sky.destroy();
         ssao.destroy();
+        gi.destroy();
+        clock.destroy();
+
+        if (feedback != null) {
+            feedback.destroy();
+            feedback = null;
+        }
         post.destroy();
 
         glDeleteSamplers(rawSampler);
@@ -1092,6 +1245,7 @@ public class Renderer {
         setInt("uClusters", CLUSTERS_UNIT);
         setInt("uLocalShadow", LOCAL_SHADOW_UNIT);
         setInt("uSSAO", SSAO_UNIT);
+        setInt("uGI", GI_UNIT);
         setInt("uVolume", VOLUME_UNIT);
         setInt("uPrefilter", PREFILTER_UNIT);
         setInt("uBrdfLut", BRDF_UNIT);
@@ -1349,6 +1503,9 @@ public class Renderer {
     private void drawLocalShadows(List<ShadowAtlas.Slot> slots) {
         if (slots.isEmpty()) {
             return;
+        }
+        if (atlas.texture() == 0) {
+            atlas.create();
         }
 
         glUseProgram(shadowProgram);
@@ -1628,7 +1785,9 @@ public class Renderer {
         }
         glUniform2f(location(target, "uCloudOffset"), -scene.wind.x * scene.clock, -scene.wind.z * scene.clock);
 
+        setInt("uNoiseFrame", smooth ? (int) (frame % 16) : -1);
         setInt("uUseSSAO", useSsao ? 1 : 0);
+        setInt("uUseGI", useGi && useSsao ? 1 : 0);
         glUniform2f(location(target, "uScreenSize"), viewWidth, viewHeight);
     }
 
@@ -1637,6 +1796,7 @@ public class Renderer {
         bind(RAW_SHADOW_UNIT, GL_TEXTURE_2D_ARRAY, cascades.map().texture());
 
         bind(SSAO_UNIT, GL_TEXTURE_2D, ssao.texture());
+        bind(GI_UNIT, GL_TEXTURE_2D, gi.texture());
         bind(VOLUME_UNIT, GL_TEXTURE_3D, volume.texture());
         bind(PREFILTER_UNIT, GL_TEXTURE_CUBE_MAP, env.prefilterMap(0));
         bind(BRDF_UNIT, GL_TEXTURE_2D, env.brdfLut());
@@ -1663,6 +1823,10 @@ public class Renderer {
     }
 
     private void drawBatch(Batches batches, Batches.Batch batch) {
+        if (active == program) {
+            setInt("uWantedSlot", watching ? feedback.index(batch.material) : -1);
+        }
+
         if (probesReady()) {
             bind(PREFILTER_UNIT, GL_TEXTURE_CUBE_MAP, env.prefilterMap(batch.probe));
             setVertex("uProbePos", scene.probes().get(batch.probe));
@@ -1688,6 +1852,9 @@ public class Renderer {
         setFloat("uSway", material.wind);
         setFloat("uTranslucency", material.translucency);
         setFloat("uWetness", material.wetness);
+        setInt("uModel", material.model);
+        setVertex("uModelColor", material.modelColor);
+        setFloat("uModelAmount", material.modelAmount);
         setInt("uDecals", material.decals && !material.transparent() && !batch.node.skinned()
                 && grid.decalCount() > 0 ? 1 : 0);
         bindBones(program, batch.node);

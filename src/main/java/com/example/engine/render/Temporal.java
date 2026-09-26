@@ -20,6 +20,8 @@ public final class Temporal {
 
     private int width;
     private int height;
+    private int outputWidth;
+    private int outputHeight;
     private int latest;
     private boolean reset = true;
 
@@ -30,7 +32,12 @@ public final class Temporal {
     }
 
     void resize(int width, int height, int depthTexture) {
-        if (width == this.width && height == this.height && depthTexture == depth) {
+        resize(width, height, width, height, depthTexture);
+    }
+
+    void resize(int width, int height, int outputWidth, int outputHeight, int depthTexture) {
+        if (width == this.width && height == this.height && outputWidth == this.outputWidth
+                && outputHeight == this.outputHeight && depthTexture == depth) {
             return;
         }
 
@@ -38,14 +45,16 @@ public final class Temporal {
 
         this.width = width;
         this.height = height;
+        this.outputWidth = outputWidth;
+        this.outputHeight = outputHeight;
         this.depth = depthTexture;
 
         for (int i = 0; i < 2; i++) {
-            history[i] = target(GL_RGBA16F, GL_RGBA, GL_LINEAR);
+            history[i] = target(GL_RGBA16F, GL_RGBA, GL_LINEAR, outputWidth, outputHeight);
             historyFbo[i] = FullScreen.target(history[i], "Verlauf");
         }
 
-        velocity = target(GL_RG16F, GL_RG, GL_NEAREST);
+        velocity = target(GL_RG16F, GL_RG, GL_NEAREST, width, height);
         velocityFbo = FullScreen.target(velocity, "Bewegung");
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, depthTexture, 0);
         GlError.requireComplete("Bewegungspuffer");
@@ -73,13 +82,40 @@ public final class Temporal {
         return halton((int) (frame % PHASES) + 1, 3) - MIDDLE_Y;
     }
 
+    public static int phases(float scale) {
+        if (scale >= 0.999f) {
+            return PHASES;
+        }
+        return Math.min(32, Math.max(PHASES, (int) Math.ceil(PHASES / (scale * scale))));
+    }
+
+    public static float jitterX(long frame, int phases) {
+        return halton((int) (frame % phases) + 1, 2) - middle(2, phases);
+    }
+
+    public static float jitterY(long frame, int phases) {
+        return halton((int) (frame % phases) + 1, 3) - middle(3, phases);
+    }
+
+    public static Matrix jittered(Matrix projection, long frame, int width, int height, int phases) {
+        Matrix result = new Matrix();
+        System.arraycopy(projection.m, 0, result.m, 0, 16);
+        result.m[8] += 2.0f * jitterX(frame, phases) / width;
+        result.m[9] += 2.0f * jitterY(frame, phases) / height;
+        return result;
+    }
+
     private static float middle(int base) {
+        return middle(base, PHASES);
+    }
+
+    private static float middle(int base, int phases) {
         float sum = 0.0f;
 
-        for (int i = 1; i <= PHASES; i++) {
+        for (int i = 1; i <= phases; i++) {
             sum += halton(i, base);
         }
-        return sum / PHASES;
+        return sum / phases;
     }
 
     public static Matrix jittered(Matrix projection, long frame, int width, int height) {
@@ -119,11 +155,19 @@ public final class Temporal {
         glDepthFunc(GL_LESS);
     }
 
-    int resolve(int source, Matrix reproject, boolean motion) {
+    int outputWidth() {
+        return outputWidth;
+    }
+
+    int outputHeight() {
+        return outputHeight;
+    }
+
+    int resolve(int source, Matrix reproject, boolean motion, float jitterX, float jitterY) {
         int next = 1 - latest;
 
         glBindFramebuffer(GL_FRAMEBUFFER, historyFbo[next]);
-        glViewport(0, 0, width, height);
+        glViewport(0, 0, outputWidth, outputHeight);
         glDisable(GL_DEPTH_TEST);
         glDisable(GL_BLEND);
 
@@ -133,7 +177,9 @@ public final class Temporal {
         bind(2, "uDepth", depth);
         bind(3, "uVelocity", velocity);
         glUniformMatrix4fv(glGetUniformLocation(program, "uReproject"), false, reproject.toArray());
-        glUniform2f(glGetUniformLocation(program, "uTexel"), 1.0f / width, 1.0f / height);
+        glUniform2f(glGetUniformLocation(program, "uTexel"), 1.0f / outputWidth, 1.0f / outputHeight);
+        glUniform2f(glGetUniformLocation(program, "uInputTexel"), 1.0f / width, 1.0f / height);
+        glUniform2f(glGetUniformLocation(program, "uJitter"), jitterX, jitterY);
         glUniform1i(glGetUniformLocation(program, "uMotion"), motion ? 1 : 0);
         glUniform1i(glGetUniformLocation(program, "uReset"), reset ? 1 : 0);
         quad.draw();
@@ -156,11 +202,11 @@ public final class Temporal {
         glUniform1i(glGetUniformLocation(program, name), unit);
     }
 
-    private int target(int format, int layout, int filter) {
+    private int target(int format, int layout, int filter, int w, int h) {
         int texture = glGenTextures();
 
         glBindTexture(GL_TEXTURE_2D, texture);
-        glTexImage2D(GL_TEXTURE_2D, 0, format, width, height, 0, layout, GL_FLOAT, (ByteBuffer) null);
+        glTexImage2D(GL_TEXTURE_2D, 0, format, w, h, 0, layout, GL_FLOAT, (ByteBuffer) null);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);

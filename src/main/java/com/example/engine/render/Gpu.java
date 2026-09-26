@@ -51,15 +51,15 @@ public final class Gpu {
         int[] numbers = parse(version);
         boolean basic = "33".equals(System.getProperty(FORCE));
 
-        boolean gl43 = caps.OpenGL43 && !basic;
-        boolean gl44 = caps.OpenGL44 && !basic;
+        int context = numbers[0] * 10 + numbers[1];
+        boolean gl43 = caps.OpenGL43 && context >= 43 && !basic;
+        boolean gl44 = caps.OpenGL44 && context >= 44 && !basic;
         boolean gl46 = caps.OpenGL46;
 
         return new Gpu(text(GL_VENDOR), text(GL_RENDERER), version, numbers[0], numbers[1],
-                gl43 || !basic && caps.GL_ARB_compute_shader && caps.GL_ARB_shader_storage_buffer_object
-                        && caps.GL_ARB_multi_draw_indirect,
-                gl43 || !basic && caps.GL_ARB_multi_draw_indirect,
-                gl44 || !basic && caps.GL_ARB_buffer_storage,
+                gl43,
+                gl43,
+                gl44,
                 (caps.OpenGL43 || caps.GL_KHR_debug) && !basic,
                 (caps.OpenGL41 || caps.GL_ARB_get_program_binary) && !basic && glGetInteger(0x87FE) > 0,
                 gl46 || caps.GL_ARB_texture_filter_anisotropic || caps.GL_EXT_texture_filter_anisotropic,

@@ -80,7 +80,8 @@ public class Model {
     }
 
     public static Model load(String resource) {
-        return LOADED.computeIfAbsent(resource, Gltf::read);
+        return LOADED.computeIfAbsent(resource,
+                name -> name.toLowerCase(java.util.Locale.ROOT).endsWith(".fbx") ? Fbx.read(name) : Gltf.read(name));
     }
 
     public static void forget(String resource) {

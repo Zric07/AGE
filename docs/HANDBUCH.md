@@ -27,6 +27,8 @@ mvn package -Pbacken      dazu Texturen und Detailstufen vorab backen
 mvn verify -Pinstaller    Spiel mit eigener Java-Laufzeit (Kapitel 29)
 mvn compile exec:java -Dexec.mainClass=com.example.game.EditorMain -Dexec.args=dorf
                           Welteneditor (Kapitel 29)
+mvn compile exec:java -Dexec.mainClass=com.example.game.AnimationEditorMain -Dexec.args=held
+                          Animationseditor (Kapitel 32)
 ```
 
 ---
@@ -43,10 +45,11 @@ AGEJ/
       game/                 die Spiele
           Main.java         waehlt, welches Spiel startet
           EditorMain.java   startet den Welteneditor
+          AnimationEditorMain.java  startet den Animationseditor
           night/            Ueberlebe die Nacht
           collector/        Kristalle sammeln
           arena/            Arena
-  src/main/resources/       shaders/, worlds/, models/, sounds/, music/, lang/
+  src/main/resources/       shaders/, worlds/, models/, animations/, sounds/, music/, lang/
   src/test/java/            Pruefungen
 ```
 
@@ -66,7 +69,7 @@ engine.render          Renderer, Camera, Cascades, ShadowMap, PointShadow,
 engine.physics         PhysicsWorld, RigidBody, Shape, Part, TriangleMesh, Bodies,
                        Joint, Joints, Ragdoll, Vehicle, Character, PhysicsHit,
                        Controller (Kapitel 26)
-engine.model           Model (glTF laden), Actor (Figur in der Szene, Animationen),
+engine.model           Model (glTF und FBX laden), Actor (Figur in der Szene, Animationen),
                        Animator, Motion, Pose (Mischen, Zustaende, Ebenen),
                        Face, LipSync (Gesicht), Retarget, Bones (Uebertragen),
                        Ground (Fuss-IK)
@@ -93,12 +96,23 @@ engine.netcode         NetServer, NetClient, NetPlayer, Command, EntityState,
                        Snapshot, Walker, Simulation, Solids, History, Hitboxes,
                        Shot, AntiCheat, Link, UdpTransport, SimulatedNetwork,
                        BitWriter, BitReader (Actionspiele, Kapitel 28)
-engine.editor          Editor, WorldDocument, Lens (Welteneditor, Kapitel 29)
+engine.editor          Editor, WorldDocument, Lens (Welteneditor, Kapitel 29),
+                       EditorPanels, AssetBrowser, Thumbnails, MaterialBlock,
+                       MaterialPanel, TerrainPanel, TimelinePanel, TimelineView
+                       (Kapitel 31)
+engine.cinema          Sequence, Cutscene (Zwischensequenzen, Kapitel 31)
 engine.assets          Resources (Dateizugriff), Baked (Zwischenspeicher),
                        AssetBaker (Backen, Kapitel 29)
 engine.tools           FrameStats, StatsView (Leistungsanzeige), CrashReport,
                        Log, HotReload (Kapitel 29)
 engine.jobs            Jobs (Helfer auf mehreren Kernen, Kapitel 29)
+                       Neu in engine.render: Ssgi (Streulicht), TextureFeedback,
+                       GpuClock; in engine.world: Cloth (Kapitel 30)
+                       Neu in engine.model: Fbx, FbxFile; in engine.terrain:
+                       TerrainBrush; in engine.world: Prefab, WorldSyntax (Kapitel 31)
+                       Neu in engine.model: MotionDatabase, MotionMatching,
+                       AnimationGraph; in engine.editor: GraphView,
+                       AnimationEditor (Kapitel 32)
 ```
 
 **Die Richtung ist fest:** `game` darf alles aus `engine` benutzen,
@@ -109,8 +123,9 @@ Spielbestimmtes mehr enthaelt, wandert es in die Engine.
 
 **Pruefungen.** `Tests` startet alle Gruppen nacheinander:
 `PhysicsTest`, `DynamicsTest`, `UiTest`, `WorldTest`, `GameTest`,
-`AnimTest`, `MotionTest`, `NavTest`, `AiTest`, `SystemsTest`, `NetcodeTest`,
-`ToolsTest`, `RenderTest`, `NetTest`, `DatabaseTest`, `AudioTest`, `NightTest` und
+`AnimTest`, `MotionTest`, `MatchingTest`, `NavTest`, `AiTest`, `SystemsTest`, `NetcodeTest`,
+`ToolsTest`, `EditingTest`, `ModelTest`, `FbxTest`, `RenderTest`, `NetTest`,
+`DatabaseTest`, `AudioTest`, `NightTest` und
 die Grafikgruppen.
 Gemeinsame Hilfen (`check`, `near`, `sleep`) stehen in `Check`.
 
@@ -904,6 +919,7 @@ joint     hinge <a> <b|welt> <x y z> <achse x y z> [min max]   Scharnier (Tuer),
 joint     ball  <a> <b|welt> <x y z>          Kugelgelenk (Kette)
 joint     fixed <a> <b> <x y z>               fest verbunden
 joint     rope  <a> <b|welt> <x y z>          Seil vom Punkt bis zur Mitte von a
+prefab    <name> <x y z> [drehung] [groesse]   Bauteil aus /prefabs/<name>.prefab (Kapitel 31)
 ragdoll   <x y z> [groesse]          Stoffpuppe aus 11 Teilen (Farbe: letztes material)
 vehicle   <x y z> [richtung]         Auto mit vier gefederten Raedern (Farbe: letztes material)
 light     <x y z> <r g b> <reichweite> [schattenlos]      Laterne: etwa 25 13 5.5
@@ -919,9 +935,10 @@ daylength <minuten>                  so lange dauert ein ganzer Tag; ohne: Zeit 
 clouds    <0..1>                     Wolken
 wind      <x y z>                    Wind fuer Gras, Blaetter, Wolken und Wellen (m/s)
 terrain   <punkte> <abstand> <hoehe> <samen>     Gelaende erzeugen (punkte = 129, 257, 513, 1025 ...)
-terrain   <bild.png> <abstand> <hoehe>           oder aus einem Graubild (16 Bit empfohlen)
+terrain   <bild.png> <abstand> <hoehe> [tiefste]  oder aus einem Graubild (16 Bit empfohlen)
 terrainlayer <material> <meter> [hoehe_von hoehe_bis] [neigung_von neigung_bis]
                                      Bodenart; die erste deckt alles, jede weitere malt darueber
+terrainpaint <bild.png>              gemalte Bodenarten (RGBA), nach den terrainlayer (Kapitel 31)
 grass     <bodenart> <halme je m2> [hoehe] [reichweite]
 grasscolor <r g b>
 water     <hoehe> <x1 z1> <x2 z2> [klarheit] [wellen]  See oder Meer als Rechteck
@@ -1577,10 +1594,11 @@ look    0 1.6 8               Kopf schaut dorthin
 face    Laecheln 0.8          Gesichtsform
 face    blinzeln aus          Blinzeln aus
 adopt   mensch.glb            Animationen einer anderen Figur uebernehmen
+graph   held                  Animationsgraph /animations/held.anim (Kapitel 32)
 ```
 
-`rotate`, `scale`, `play`, `collider`, `feet`, `look`, `face` und
-`adopt` wirken auf das zuletzt genannte `model`. Im Code findet man die Figur mit
+`rotate`, `scale`, `play`, `collider`, `feet`, `look`, `face`,
+`adopt` und `graph` wirken auf das zuletzt genannte `model`. Im Code findet man die Figur mit
 `Actor.find(scene, "truhe")`.
 
 ### Tipps fuer eigene Modelle
@@ -3568,7 +3586,7 @@ Ein **Eintrag** ist eine platzierbare Zeile (`object`, `model`, `light`,
 `spot`, `spawn`, `player`, `probe`, `zone`, `sound`, `decal`, `fire`,
 `smoke`, `sparks`, `particles`, `vehicle`, `ragdoll`) mit den Zeilen,
 die direkt darunter zu ihr gehoeren (`rotate`, `scale`, `collider`,
-`item`, `body`, `play`, `feet`, `look`, `face`, `adopt`, `decalnormal`).
+`item`, `body`, `play`, `feet`, `look`, `face`, `adopt`, `graph`, `decalnormal`).
 Im Feld "Eigenschaften" stehen genau diese Zeilen; aendern und
 "Uebernehmen" baut die Welt neu. Ein Tippfehler zeigt sich unten mit
 Zeilennummer, die alte Welt bleibt stehen, bis die Zeile stimmt.
@@ -3826,8 +3844,655 @@ System, auf dem es laeuft.
 
 ---
 
-## 30. Wenn etwas nicht geht
+## 30. Moderne Grafiktechnik
 
+Dieses Kapitel beschreibt, was die Grafik zusaetzlich zu Kapitel 23 und 24
+kann: Licht, das von Flaeche zu Flaeche springt, hoeher aufgeloeste Bilder
+aus weniger Bildpunkten, Texturen nur in der noetigen Groesse, und eigene
+Oberflaechen fuer Haut, Haare und Stoff samt Tuch, das im Wind weht.
+
+| Technik | Einstellung | Kosten |
+|---------|-------------|--------|
+| Echtzeit-Streulicht | `grafik.streulicht`, ab Stufe Hoch | halbe Aufloesung, 2 Strahlen je Punkt |
+| Zeitliches Hochskalieren | `grafik.aufloesung` unter 100 % mit TAA | spart bei 67 % gut die Haelfte der Bildpunkte |
+| Dynamische Aufloesung | `grafik.ziel` (30, 60, 90, 120, 144) | keine |
+| Tonwerte | `grafik.tonwerte`: Film (ACES) oder AgX | keine |
+| Schaerfe | `grafik.schaerfe` | ein Durchgang |
+| Texturen nach Bedarf | automatisch ab OpenGL 4.3 | 16 KB je Bild zurueck |
+| Haut, Haare, Stoff | Weltdatei `skin`, `hair`, `sheen` | wie normale Oberflaechen |
+| Tuch | Weltdatei `cloth` | etwa 0,1 ms je Tuch mit 200 Punkten |
+
+### Sparsam bei gleicher Qualitaet
+
+Diese Sparmassnahmen laufen immer und veraendern das Bild nicht sichtbar:
+
+- **Sonnenschatten:** Mit TAA dreht sich das Rauschen jedes Bild weiter. Die Zeitglaettung sammelt es, deshalb reichen 4 Such- und 8 Filterproben statt 8 und 16. Am Uebergang zweier Kaskaden wird je Punkt zufaellig eine Kaskade gewaehlt statt beide zu rechnen.
+- **Gras:** Halme weiter als 35 % der Grasreichweite sind ein einzelnes Dreieck statt fuenf. In der Landschaft sind das ein Drittel weniger Dreiecke.
+- **Spiegelungspuffer:** Die drei Zusatzpuffer fuer Spiegelungen werden nur beschrieben, wenn die Welt spiegelt. Ohne Kantenglaettung per MSAA faellt ihre Kopie weg, das sind etwa 18 MB bei 1280x720 und drei Kopien je Bild. Der Glanzpuffer braucht halb so viel Platz (R11G11B10F).
+- **Schattenatlas fuer Lampen:** Er wird erst angelegt, wenn eine Lampe Schatten wirft. Das spart sonst 32 MB.
+- **Fehlerpruefung:** Die Pruefung auf OpenGL-Fehler und die Fehlermeldungen des Treibers laufen nur in den ersten 300 Bildern, danach alle 240 Bilder. Manche Treiber bremsen sonst jedes Bild aus. Mit `-Dagej.debug=true` bleibt beides immer an.
+
+### Echtzeit-Streulicht
+
+Bisher kam das indirekte Licht nur aus den Lichtproben (Kapitel 23): gut,
+aber grob, und es wird nur nach und nach neu gerechnet. Jetzt schickt die
+Grafikkarte zusaetzlich fuer jeden zweiten Bildpunkt zwei Strahlen in die
+Halbkugel ueber der Flaeche und sucht im Tiefenpuffer, was sie treffen.
+Das Licht an der Trefferstelle kommt aus dem letzten Bild. So faerbt ein
+roter Wuerfel den Boden neben sich rot, Ecken werden dunkler, und das
+Licht springt Bild fuer Bild ein weiteres Mal.
+
+```
+Tiefe  ->  Strahlen (halbe Aufl.)  ->  ueber die Zeit sammeln  ->  zweimal glaetten
+                                        (nur wo die Tiefe passt)     (nur ueber gleich tiefe Nachbarn)
+```
+
+Wo ein Strahl nichts im Bild trifft, gilt weiter die Lichtprobe. Weit weg
+(ab 40 m) blendet es zur Lichtprobe aus. Es braucht die
+Umgebungsverdeckung (SSAO), weil beide den Tiefenpuffer teilen.
+
+```java
+renderer.globalIllumination(true);
+```
+
+### Zeitliches Hochskalieren
+
+Steht die Renderaufloesung unter 100 % und ist TAA an, rechnet die Engine
+das Bild klein und setzt es ueber mehrere Bilder in voller Groesse
+zusammen: jedes Bild ist ein wenig versetzt (bei 50 % gibt es 32
+Versaetze statt 8), und die TAA sammelt die Punkte an ihrer genauen
+Stelle im grossen Bild. Danach schaerft ein kontrastabhaengiger Filter
+nach - flache Stellen staerker, Kanten schwaecher, ohne Saeume.
+
+| Renderaufloesung | entspricht | Bildpunkte |
+|------------------|------------|------------|
+| 100 % | nativ | alle |
+| 67 % | Qualitaet | 45 % |
+| 58 % | Ausgewogen | 34 % |
+| 50 % | Leistung | 25 % |
+
+Unschaerfe und Tiefenunschaerfe laufen danach in voller Groesse.
+
+**Dynamische Aufloesung.** Mit einem Ziel (z.B. 60 Bilder/s) misst die
+Engine die Zeit der Grafikkarte und senkt oder hebt die Aufloesung in
+Schritten von 5 % zwischen 50 % und der eingestellten Aufloesung. Die
+Leistungsanzeige (`F3`) zeigt die aktuelle Aufloesung und die Zeit der
+Grafikkarte.
+
+```java
+renderer.frameBudget(1000.0f / 60.0f);   // Ziel 60 Bilder/s, 0 = aus
+renderer.sharpen(0.3f);
+```
+
+### Tonwerte
+
+`Film (ACES)` ist die bisherige Kurve: kraeftig, helle Farben kippen
+etwas ins Weisse. `AgX` behaelt bei sehr hellen, satten Lichtern (Feuer,
+Neon, Sonnenuntergang) den Farbton und wirkt natuerlicher.
+
+```java
+renderer.toneMapping(1);   // 0 = Film, 1 = AgX
+```
+
+### Texturen nach Bedarf
+
+Beim Zeichnen meldet die Grafikkarte fuer jeden Stoff, wie fein seine
+Texturen auf dem Schirm tatsaechlich gebraucht werden (ein sechzehntel
+der Bildpunkte je Bild, abwechselnd). Die Meldung kommt zwei Bilder
+spaeter ohne Warten beim Prozessor an. Der Textur-Nachlader laedt dann
+nur die noetigen Stufen: eine 4K-Textur an einer weit entfernten Wand
+belegt nur so viel Speicher wie eine kleine. Kommt man naeher, laedt er
+die feineren Stufen nach. In der Landschaft sinkt so der belegte
+Texturspeicher von 1,7 MB auf 0,7 MB.
+
+`F3` und `renderer.report()` zeigen unter `Rueckmeldung`, wie viele
+Stoffe gemeldet wurden und wie viel dadurch nicht geladen ist.
+`-Dagej.rueckmeldung=false` schaltet es ab. Ohne OpenGL 4.3 laedt die
+Engine wie bisher alle Stufen.
+
+### Haut, Haare und Stoff
+
+Drei Oberflaechen verhalten sich anders als Holz oder Metall. In der
+Weltdatei stehen sie direkt unter dem `material`:
+
+```
+material gesicht 0.80 0.56 0.45 0.0 0.5
+skin     1.0 0.35 0.2   0.9        # Streufarbe r g b, Staerke 0..1
+material zopf 0.28 0.16 0.08 0.0 0.35
+hair     1.0 0.8 0.6    0.08       # Farbe des zweiten Glanzes r g b, Verschiebung
+material samt 0.35 0.05 0.12 0.0 0.8
+sheen    1.0 0.6 0.75   1.0        # Randglanz r g b, Staerke
+```
+
+| Oberflaeche | was passiert |
+|-------------|--------------|
+| `skin` | Licht dringt unter die Haut und kommt weich wieder heraus; Rot am weitesten. Die Schattengrenze wird weich und leicht roetlich statt hart. Fuer duenne Stellen (Ohren) zusaetzlich `translucency`. |
+| `hair` | zwei Glanzlinien quer zur Straehne: eine weisse, eine in der Haarfarbe, leicht versetzt. Die Straehne laeuft entlang der V-Richtung der Textur (wie bei ueblichen Haarkarten). |
+| `sheen` | samtiger Glanz am Rand wie bei Samt, Wolle, Baumwolle; Licht wickelt sich weicher um. |
+
+Im Code:
+
+```java
+Material haut = new Material(new Vertex(0.8f, 0.56f, 0.45f), 0.0f, 0.5f)
+        .skin(new Vertex(1.0f, 0.35f, 0.2f), 0.9f);
+Material stoff = Material.matt(0.35f, 0.05f, 0.12f).sheen(new Vertex(1.0f, 0.6f, 0.75f), 1.0f);
+```
+
+glTF-Modelle mit `KHR_materials_sheen` bekommen automatisch den
+Stoffglanz.
+
+### Tuch
+
+`Cloth` ist ein Netz aus Punkten, die mit Federn verbunden sind (laengs,
+quer, schraeg und ueber zwei Punkte gegen Knicke). Schwerkraft und Wind
+ziehen daran, befestigte Punkte bleiben stehen. Es stoesst an Kugeln,
+Kapseln und den Boden.
+
+```
+cloth <material> <x y z> <breite> <hoehe> [spalten zeilen] [oben|ecken|links|keine]
+cloth fahne -1.2 3.2 -2.0   2.4 1.6   16 11   links
+```
+
+`x y z` ist die obere linke Ecke, das Tuch haengt senkrecht nach unten.
+Ohne Angabe gibt es 8 Punkte je Meter. Der Wind kommt aus `wind` in der
+Weltdatei, dazu Boeen.
+
+```java
+Cloth umhang = Cloth.hanging(scene, stoff, new Vertex(-0.3f, 1.5f, 0.1f), 0.6f, 1.0f, 10, 14).pinTop();
+int ruecken = umhang.capsule(new Vertex(0, 0.9f, 0), new Vertex(0, 1.5f, 0), 0.22f);
+world.add(umhang);
+
+// in update(): Befestigung mit der Figur mitfuehren, Koerper nachziehen
+umhang.follow(figur.jointWorld(brust));
+umhang.moveCapsule(ruecken, huefte, schulter);
+```
+
+| Feld | Bedeutung |
+|------|-----------|
+| `stiffness` | Zugfestigkeit (1 = fest) |
+| `bending` | Widerstand gegen Knicke |
+| `drag` | wie stark der Wind angreift |
+| `damping` | Bremsen der Bewegung |
+| `gravityScale` | Anteil der Welt-Schwerkraft (Stoff ist leicht) |
+| `floor` | Hoehe des Bodens |
+
+Mehrere Tuecher rechnen gleichzeitig auf mehreren Kernen (Kapitel 29).
+
+---
+
+## 31. Werkzeuge fuer Welten, Filme und gekaufte Modelle
+
+Dieses Kapitel baut auf Kapitel 29 auf. Der Welteneditor formt und bemalt
+jetzt das Gelaende, waehlt mehrere Teile auf einmal, speichert Gruppen als
+wiederverwendbare Bauteile, hat einen Materialeditor mit Vorschaukugel,
+eine Dateiuebersicht mit Vorschaubildern und eine Zeitleiste fuer
+Zwischensequenzen. Ausserdem liest die Engine FBX-Dateien.
+
+| Werkzeug | Aufruf im Editor | Ergebnis in den Dateien |
+|----------|------------------|-------------------------|
+| Gelaende formen und bemalen | Knopf *Gelaende* oder `T` | `<welt>_hoehe.png`, `<welt>_farbe.png`, `terrain`, `terrainpaint` |
+| Mehrfachauswahl | Umschalt+Klick, Rahmen ziehen, `Strg+A` | - |
+| Bauteile | *Als Bauteil speichern* | `/prefabs/<name>.prefab`, Zeile `prefab` |
+| Materialeditor | Objekt anklicken, unten im Eigenschaftsfenster | Zeile `material` und `skin`, `hair`, `sheen`, `texture` |
+| Dateiuebersicht | Reiter *Dateien* links | - |
+| Zeitleiste | Knopf *Zeitleiste* | `/sequences/<name>.seq` |
+| FBX-Import | `model /models/figur.fbx ...` | - |
+
+### FBX-Dateien
+
+Gekaufte Modelle und Bewegungsaufnahmen kommen meist als FBX. `Model.load`
+erkennt die Endung `.fbx` und liest sie genauso wie glTF:
+
+```java
+Model held = Model.load("/models/held.fbx");
+Actor actor = held.spawn(scene).position(0, 0, 0);
+actor.play("Laufen", true);
+```
+
+In der Weltdatei:
+
+```
+model /models/held.fbx 0.0 0.0 0.0 held
+play Laufen
+```
+
+Gelesen werden:
+
+- **Beide Formate:** die Binaerdatei (FBX 7.0 bis 7.7, auch gepackte Felder) und die Textdatei.
+- **Achsen und Einheiten:** Z nach oben wird gedreht, Zentimeter werden zu Metern. Dafuer sorgt ein eigener Wurzelknoten namens `fbx`.
+- **Knotenlage:** die volle FBX-Lage mit Vor- und Nachdrehung, Drehpunkten, Drehreihenfolge und Geometrieversatz.
+- **Formen:** Vielecke mit beliebig vielen Ecken, auch hohle. Sie werden in Dreiecke zerlegt. Normalen und UV gibt es je Ecke, je Punkt oder je Flaeche. Je Material entsteht ein eigener Teil.
+- **Material:** Farbe, Glanz (wird zur Rauheit), Leuchten, Deckkraft sowie die Bilder fuer Farbe, Normalen und Leuchten. Eingebettete Bilder kommen direkt aus der Datei. Sonst wird neben der Datei gesucht, im Ordner `<name>.fbm` und in `textures`.
+- **Haut:** vier Gewichte je Punkt, die staerksten gewinnen.
+- **Formziele:** "BlendShapes", zum Beispiel fuer Gesichter, samt ihrer Animation.
+- **Animationen:** Jeder Animationsstapel wird zu einer Animation. Die Kurven werden mindestens 30 Mal je Sekunde abgetastet. Stufen, gerade Stuecke und Kurven mit Steigungen werden beachtet.
+
+Bewegungsaufnahmen ohne eigene Figur uebertraegt man wie in Kapitel 13
+mit `adopt`. Namen wie `mixamorig:Hips` werden dabei erkannt:
+
+```
+model /models/held.glb 0 0 0 held
+adopt /models/tanz_aufnahme.fbx
+play Tanz
+```
+
+Eine FBX mit 100 000 Dreiecken, 50 Knochen und 9 Sekunden Animation laedt
+in etwa 0,4 Sekunden. `mvn package -Pbacken` prueft FBX-Dateien mit.
+
+### Gelaende formen und bemalen
+
+Mit `T` oder dem Knopf *Gelaende* wird die linke Maus zum Pinsel. Unter dem
+Mauszeiger liegt ein Kreis auf dem Boden: aussen die Pinselgroesse, innen
+der harte Kern.
+
+| Pinsel | Wirkung |
+|--------|---------|
+| Heben / Senken | hebt oder senkt, weich zum Rand hin |
+| Glaetten | mittelt mit den Nachbarn |
+| Ebnen | zieht auf die Hoehe, an der der Strich begann |
+| Malen | deckt mit der gewaehlten Bodenart (1 bis 4) |
+
+Mit Umschalt tauschen Heben und Senken, mit Umschalt+Mausrad aendert sich
+die Pinselgroesse. Jeder Strich ist ein Schritt fuer `Strg+Z`.
+
+Warum das schnell bleibt:
+
+- Die Grafikkarte bekommt nur das geaenderte Rechteck.
+- Die Huellen fuer das Wegschneiden werden nur dort neu gerechnet.
+- Das Himmelslicht in Senken wird am Ende des Strichs nur rund um die Stelle neu berechnet.
+- Rueckgaengig merkt sich nur die beruehrten 32x32-Kacheln.
+
+Beim Speichern schreibt der Editor zwei Bilder neben die Weltdatei und
+passt die Zeilen an:
+
+```
+terrain      landschaft_hoehe.png 1.5 80.0 0.0
+terrainlayer wiese 4
+...
+terrainpaint landschaft_farbe.png
+```
+
+Der vierte Wert von `terrain` ist neu: die Hoehe des dunkelsten Punkts im
+Hoehenbild, damit auch Taeler unter null moeglich sind. `terrainpaint`
+muss nach den `terrainlayer`-Zeilen stehen. Es ersetzt dann die
+automatische Bemalung nach Hoehe und Steigung. Die Bilder sind
+16-Bit-Graustufen und RGBA, man kann sie auch in einem Malprogramm
+bearbeiten.
+
+Im Spiel geht das auch, zum Beispiel fuer Krater:
+
+```java
+TerrainBrush brush = new TerrainBrush();
+brush.adopt(scene.terrain);
+brush.mode = TerrainBrush.Mode.LOWER;
+brush.radius = 4.0f;
+brush.begin(x, z);
+brush.apply(x, z, 0.3f);
+brush.end();
+```
+
+### Mehrfachauswahl
+
+- **Umschalt+Klick** nimmt ein Teil dazu oder wieder weg. Das gilt in der Welt und in der Liste.
+- **Rahmen:** Ziehen auf einem nicht gewaehlten Teil oder im Leeren zieht einen Rahmen auf.
+- **Verschieben:** Ziehen auf einem gewaehlten Teil verschiebt die ganze Auswahl.
+- **Alles waehlen:** `Strg+A`.
+
+`G`, `R` und `S` wirken auf alle gewaehlten Teile. Beim Drehen und Skalieren
+bewegen sie sich um ihre gemeinsame Mitte. Verdoppeln und Loeschen wirken
+ebenfalls auf alle.
+
+### Bauteile (Prefabs)
+
+Eine Gruppe, etwa ein Lagerfeuer aus Steinen, Holz, Licht und Rauch, speichert
+man mit *Als Bauteil speichern* unter einem Namen. Der Editor schreibt
+`/prefabs/lagerfeuer.prefab` mit allen Zeilen und den gebrauchten `mesh`-
+und `material`-Zeilen, bezogen auf die Mitte am Boden. Die Auswahl wird
+durch eine einzige Zeile ersetzt:
+
+```
+prefab lagerfeuer 12.0 0.0 -4.5 [drehung] [groesse]
+```
+
+Das Bauteil laesst sich wie jedes Teil verschieben, drehen und skalieren und
+beliebig oft verwenden. Aendert man die Datei, aendern sich alle
+Vorkommen. Bauteile duerfen Bauteile enthalten, bis acht Ebenen tief.
+Fehler nennen die Weltzeile und das Bauteil.
+
+### Materialeditor
+
+Waehlt man ein Objekt, zeigt das Eigenschaftsfenster unter den Zeilen sein
+Material:
+
+- eine Vorschaukugel,
+- Regler fuer Farbe, Metall, Rauheit und Leuchten,
+- die Art: Standard, Haut, Haar oder Stoff, dazu ihre Staerke.
+
+Die Aenderung ist sofort in der Welt zu sehen, ohne dass die Welt neu
+aufgebaut wird. Ein ganzer Reglerzug ist ein einziger Schritt fuer
+`Strg+Z`. Eine Textur setzt man, indem man im Reiter *Dateien* auf einen
+Texturordner klickt.
+
+### Dateiuebersicht
+
+Der Reiter *Dateien* zeigt alles mit Vorschaubild:
+
+- Modelle aus `/models` (glb, gltf, fbx, obj),
+- Bauteile aus `/prefabs`,
+- Texturordner aus `/textures`,
+- Filme aus `/sequences`.
+
+Ein Klick auf ein Modell oder Bauteil setzt es vor die Kamera. Ein Klick
+auf eine Textur gibt sie dem gewaehlten Material, ein Klick auf einen Film
+oeffnet ihn in der Zeitleiste. Das Suchfeld filtert nach Name und Art.
+
+Die Vorschaubilder rendert eine kleine eigene Kamera in einen Bildatlas
+(2048x2048, 256 Bilder zu 128 Punkten). Das sind hoechstens zwei neue
+Bilder je Bild und nur fuer sichtbare Kacheln. Wenig benutzte Bilder
+fallen zuerst heraus.
+
+### Zeitleiste und Zwischensequenzen
+
+Eine Sequenz ist eine Textdatei in `/sequences`:
+
+```
+length   12.0
+camera   0.0   0 2 8    0 1 0    60      # Zeit, Position, Blickziel, Sichtfeld
+camera   4.0   6 3 2    0 1 0    45
+move     tuer 2.0   1.5 0 3   0 90 0      # Name, Zeit, Lage [Drehung]
+animate  held 1.0 Winken [once]
+sound    2.5 /sounds/knarren.wav 0.8
+subtitle 3.0 2.5 Die Tuer geht auf.
+subtitle 6.0 3.0 @film.satz1              # @ = Text aus der Sprachdatei
+event    5.0 tuer_offen
+fade     11.0 1.0 out                     # in oder out
+```
+
+Kamera und Bewegungen gleiten ueber alle Punkte weich hindurch.
+Animationen, Toene und Ereignisse starten genau einmal, wenn ihre Zeit
+erreicht ist.
+
+Im Editor:
+
+1. Mit dem Knopf *Zeitleiste* oeffnet sich unten das Fenster.
+2. Einen Namen eingeben, dann *Laden* oder gleich eine neue Sequenz beginnen.
+3. Punkte setzen:
+   - *+ Kamera* merkt sich die aktuelle Editorkamera.
+   - *+ Objekt* merkt sich die Lage der gewaehlten, benannten Teile.
+   - *+ Animation*, *+ Untertitel*, *+ Ton* und *+ Ereignis* nehmen den Inhalt aus dem Textfeld.
+   - *+ Blende* fuegt eine Abblende ein.
+
+Im Fenster darunter:
+
+- **Zeit waehlen:** in die Leiste klicken.
+- **Punkt verschieben:** einen Punkt anklicken und ziehen, er rastet auf 0,05 s ein.
+- **Punkt aendern:** Zeit und Inhalt ueber die Felder mit *Uebernehmen*.
+- **Vorschau:** *Kamerasicht* zeigt die Sequenz durch ihre eigene Kamera, *Abspielen* spielt sie ab. Danach steht die Welt wieder wie vorher.
+
+Im Spiel startet man sie mit einer Zeile:
+
+```java
+cutscene("intro").onEvent(name -> {
+    if (name.equals("tuer_offen")) {
+        tuer.oeffnen();
+    }
+});
+```
+
+Solange sie laeuft:
+
+- `inCutscene()` ist wahr, damit das Spiel die Steuerung ruhen laesst.
+- Oben und unten erscheinen schwarze Balken, Untertitel stehen unten.
+- `Esc` oder die Zurueck-Taste am Gamepad springt ans Ende. Alle noch ausstehenden Ereignisse werden dann trotzdem ausgeloest, damit das Spiel im richtigen Zustand ist.
+
+Am Ende ruft die Engine `cutsceneEnded(...)` auf. Das stellt die Kamera
+wieder her; wer etwas anderes will, ueberschreibt die Methode.
+
+---
+
+## 32. Motion Matching und der Animationsgraph
+
+Klassische Figuren wechseln zwischen wenigen fertigen Schleifen (Stehen,
+Gehen, Rennen) und mischen dazwischen. Das sieht bei Starts, Stopps,
+Kurven und Wenden schnell steif aus. **Motion Matching** macht es wie
+heutige grosse Spiele: Eine lange Bewegungsaufnahme wird in einzelne
+Bilder zerlegt. Zehnmal pro Sekunde sucht die Engine das Bild, dessen
+Fuesse, Geschwindigkeit und kommender Weg am besten zu dem passen, was
+der Spieler gerade will, und blendet weich dorthin. So entstehen echte
+Anlaeufe, Abbremsen mit Nachschritt, Kurvenlage und Wenden auf der
+Stelle - ohne dass jemand Uebergaenge von Hand baut.
+
+Der **Animationsgraph** beschreibt dazu alle Zustaende, Mischungen und
+Uebergaenge einer Figur in einer Textdatei `/animations/<name>.anim`.
+Der **Animationseditor** zeigt ihn als Knotenbild, spielt die Figur live
+ab und speichert die Datei.
+
+```
+mvn compile exec:java -Dexec.mainClass=com.example.game.AnimationEditorMain -Dexec.args=held
+```
+
+| Baustein | Paket | macht |
+|----------|-------|-------|
+| `MotionDatabase` | `engine.model` | zerlegt Aufnahmen in Bilder mit Merkmalen, sucht das beste |
+| `MotionMatching` | `engine.model` | eine `Motion`: steuert, sucht, blendet, bewegt die Wurzel |
+| `AnimationGraph` | `engine.model` | liest und schreibt `.anim`, baut daraus den `Animator` |
+| `GraphView` | `engine.editor` | Knotenbild (Zustaende, Pfeile, Live-Anzeige) |
+| `AnimationEditor` | `engine.editor` | der Editor als eigenes Programm |
+
+### Die Aufnahme
+
+Beigelegt ist `/models/aufnahme.glb`: gut 80 Sekunden Bewegung mit dem
+Skelett von `mensch.glb` - Anlaufen, Anhalten, Kurven, Rennen,
+Seitschritte, Drehen auf der Stelle und Wenden. Eigene Aufnahmen
+(meist FBX aus einem Motion-Capture-Studio) nimmt man genauso:
+
+```java
+Model mensch = Model.load("/models/mensch.glb");
+mensch.adopt(Model.load("/models/aufnahme.glb"));    // Aufnahme uebernehmen
+```
+
+Gute Aufnahmen fuer Motion Matching sind **lang und abwechslungsreich**:
+lieber zwei Minuten "frei herumlaufen" als zehn saubere Schleifen. Die
+Figur braucht ein Becken und zwei Fuesse; Namen wie `Hips`,
+`mixamorig:LeftFoot` oder `foot_r` werden erkannt.
+
+### Motion Matching im Code
+
+```java
+MotionDatabase base = MotionDatabase.of(mensch)
+        .add("Aufnahme")                  // lange Aufnahme, laeuft einmal
+        .loop("Gehen").loop("Rennen")     // Schleifen: werden dreimal hintereinandergelegt
+        .build();                         // 3000 Bilder in weniger als 0.2 s
+
+MotionMatching matching = new MotionMatching(base);
+Actor held = mensch.spawn(scene);
+held.animator().state("Bewegung", matching);
+held.rootMotion(true);                    // die Aufnahme bewegt die Figur
+
+matching.control(0, 1.4f);                // gewuenschte Geschwindigkeit in m/s (Welt x, z)
+matching.control(richtung, 90);           // oder Geschwindigkeit plus Blickrichtung in Grad
+matching.stop();                          // anhalten
+```
+
+Statt `control` kann der Zustand auch Parameter des Animators lesen:
+`matching.parameters("vx", "vz", "blick")` und dann jedes Bild
+`an.set("vx", ...)`. So macht es der Animationsgraph.
+
+**Wie es funktioniert:**
+
+1. **Merkmale.** Fuer jedes Bild der Aufnahme speichert die Datenbank
+   27 Zahlen: Lage und Tempo beider Fuesse, Tempo des Beckens und den
+   Weg der naechsten Drittel-, Zweidrittel- und ganzen Sekunde samt
+   Blickrichtung - alles aus Sicht der Figur. Jede Gruppe wird auf
+   gleiche Groessenordnung gebracht und gewichtet
+   (`weights(fuesse, fusstempo, becken, weg, blick)`, Standard
+   0.75, 1, 1, 1, 1.5).
+2. **Wunsch.** Eine gefederte Simulation macht aus dem Wunschtempo einen
+   glatten Weg in die Zukunft (`speedHalfLife`, `turnHalfLife`).
+3. **Suche.** Jedes Zehntel einer Sekunde (`searchInterval`) wird die
+   Gegenwart (Fuesse aus der laufenden Pose) mit dem Wunsch (Weg)
+   verglichen. Die Datenbank prueft Bloecke von 16 und 64 Bildern mit
+   Grenzen zuerst und ueberspringt alles, was sicher schlechter ist.
+   Eine Suche dauert so etwa 10 bis 70 Mikrosekunden.
+4. **Weiche Wechsel (Traegheitsblende).** Beim Sprung in ein anderes
+   Stueck merkt sich die Figur den Unterschied und laesst ihn in
+   `blendHalfLife` Sekunden abklingen. Es wird nur eine Pose gerechnet,
+   nicht zwei gemischt.
+5. **Wurzel.** Die Aufnahme bewegt die Figur. Damit sie nicht vom Wunsch
+   wegdriftet, wird sie sanft zur Simulation gezogen (`adjustHalfLife`,
+   hoechstens `maxDrift` Meter).
+
+Zur Anzeige und Fehlersuche: `matching.clip()`, `frame()`, `cost()`,
+`searches()`, `switches()`, `searchMicros()` und `planned(i, ...)` fuer
+die drei geplanten Wegpunkte.
+
+**Was es kostet:** eine Datenbank pro Figur und Aufnahmesatz (der Graph
+teilt sie zwischen allen Figuren derselben Art). Pro Figur und Bild wird
+eine Pose ohne Mischen gerechnet, dazu kommen zehn Suchen pro Sekunde.
+
+### Die Datei `.anim`
+
+```
+# held.anim
+model /models/mensch.glb
+adopt /models/aufnahme.glb
+parameter vx number 0.0 -4.0 4.0       Name, Art, Startwert, kleinster, groesster
+parameter vz number 0.0 -4.0 4.0
+parameter winken trigger 0.0           Ausloeser: einmal ausloesen, dann vorbei
+parameter sprechen flag 0.0            Schalter: an oder aus
+
+layer Basis
+state Bewegung matching vx vz at 280 160
+use Aufnahme                           einmal durchlaufende Aufnahme
+loop Stehen                            Schleife
+loop Gehen
+state Winken clip Winken once at 580 160
+link Bewegung Winken 0.2 on winken
+link Winken Bewegung 0.3 after 0.95
+
+layer Mund additive
+state Still clip - at 280 120          "-" = Ruhehaltung, aendert nichts
+state Reden clip Sprechen at 580 120
+link Still Reden 0.2 if sprechen
+link Reden Still 0.3 ifnot sprechen
+```
+
+| Zeile | Bedeutung |
+|-------|-----------|
+| `model <datei>` | Figur, fuer die der Graph gedacht ist |
+| `adopt <datei>` | Animationen einer anderen Datei uebernehmen (mehrfach erlaubt) |
+| `parameter <name> number <wert> <min> <max>` | Zahl, zum Beispiel Tempo |
+| `parameter <name> flag <0/1>` | Schalter |
+| `parameter <name> trigger 0` | Ausloeser |
+| `layer <name> [weight w] [additive] [mask Knochen,...]` | neue Ebene |
+| `state <name> clip <animation>\|- [speed s] [once] [at x y]` | eine Animation |
+| `state <name> line <parameter>` + `point <wert> <animation>` | Mischung nach einem Wert |
+| `state <name> plane <px> <py>` + `point <x> <y> <animation>` | Mischung nach zwei Werten |
+| `state <name> matching [<vx> <vz> [<blick>]]` + `use`/`loop` | Motion Matching |
+| `link <von> <nach> <blende> [Bedingungen]` | Uebergang; `*` als von = von ueberall |
+
+Bedingungen eines `link` (alle muessen gelten): `when tempo > 0.1`
+(auch `>=`, `<`, `<=`, `==`, `!=`), `if schalter`, `ifnot schalter`,
+`on ausloeser`, `after 0.9` (erst ab 90 % der Laenge). Der erste Zustand
+einer Ebene ist der Start. `at x y` ist nur die Lage im Editor.
+
+Ein Tippfehler meldet sich mit Zeile:
+`Animationsgraph Zeile 3: 'zwei' ist keine Zahl`.
+
+### Graph benutzen
+
+```java
+AnimationGraph graph = AnimationGraph.load("held");   // /animations/held.anim
+Actor held = graph.spawn(scene);                      // Figur mit fertigem Animator
+graph.apply(andereFigur);                             // oder auf eine vorhandene Figur
+
+held.animator().set("vz", 1.4f);                      // Parameter wie gewohnt
+held.animator().trigger("winken");
+held.animator().set("sprechen", true);
+```
+
+In einer Weltdatei genuegt eine Zeile unter dem `model`:
+
+```
+model /models/mensch.glb 2 0 3 held
+graph held
+```
+
+Enthaelt der Graph Motion Matching, schaltet `apply` die Wurzelbewegung
+ein. Datenbanken werden je Figur und Aufnahmen nur einmal gebaut;
+`AnimationGraph.forgetBases()` gibt sie frei.
+
+### Der Animationseditor
+
+```
++-------------------------------------------------+------------------+
+|                                                 | Eigenschaften    |
+|              Figur (live)                       | des gewaehlten   |
+|                                                 | Zustands/Pfeils  |
++-------------------------------------------------+------------------+
+|  [Ueberall]      [Bewegung] ----> [Winken]      | Parameter        |
+|                        <----                    | vx  ====o====    |
+|                  Knotenbild                     | winken [Ausloes.]|
++-------------------------------------------------+------------------+
+```
+
+* **Oben:** Speichern, Rueckgaengig, Wiederholen, *+ Zustand*, *+ Ebene*,
+  Auswahl der Ebene, *Figur zuruecksetzen*.
+* **Knotenbild:** Zustaende ziehen; **Umschalt+Ziehen** von einem Zustand
+  zu einem anderen legt einen Uebergang an (vom Knoten *Ueberall* auch
+  ohne Umschalt). Ziehen im Leeren schiebt die Ansicht, das Mausrad
+  zoomt. Klick auf einen Pfeil waehlt ihn. `Entf` loescht.
+* **Live:** der laufende Zustand leuchtet gruen, der gerade verlassene
+  orange, ein feuernder Uebergang blinkt. Unten steht, welches Stueck
+  der Aufnahme Motion Matching gerade spielt.
+* **Eigenschaften:** Name, Art (Clip, Linie, Flaeche, Motion Matching),
+  Animation, Punkte, Aufnahmen mit Haken fuer *benutzen* und *Schleife*,
+  Tempo, Schleife, *Als Start*. Fuer Uebergaenge: Blendzeit,
+  *Erst gegen Ende wechseln*, Ausloeser, Bedingungen, *Richtung umkehren*.
+  Fuer Ebenen: Gewicht, Additiv, Maske, Figur, uebernommene Aufnahmen.
+* **Parameter:** Schieber, Schalter und Knoepfe wirken sofort auf die
+  Figur. Mit **Mit WASD steuern** laeuft die Figur mit der Tastatur
+  relativ zur Kamera (Umschalt rennt) - so prueft man Motion Matching
+  direkt.
+* **Kamera:** rechte Maus umkreist die Figur, Mausrad (ausserhalb des
+  Knotenbilds) aendert den Abstand.
+* `Strg+S` speichert nach `src/main/resources/animations/` (beim
+  Entwickeln) oder in den Datenordner, `Strg+Z` / `Strg+Y` machen
+  rueckgaengig und wieder.
+
+Ein neuer Name (`-Dexec.args=wache`) beginnt einen leeren Graphen.
+
+### Tipps
+
+* Blendzeiten 0.15 bis 0.3 s wirken natuerlich; Motion Matching braucht
+  keine, es blendet selbst.
+* Eine additive Ebene mit `clip -` als Ruhezustand eignet sich fuer
+  Sprechen, Atmen oder Treffer-Zucken ueber jeder Bewegung.
+* Motion Matching und klassische Zustaende lassen sich mischen:
+  Bewegung per Matching, Aktionen (Winken, Springen, Sterben) als Clips.
+* Rutschen die Fuesse, fehlt meist passendes Material in der Aufnahme
+  (zum Beispiel kein langsames Gehen). Dann Aufnahme ergaenzen oder
+  `weights` fuer den Weg erhoehen.
+
+---
+
+## 33. Wenn etwas nicht geht
+
+* **"OpenGL meldet: GL_INVALID_OPERATION", Baeume fehlen, alles langsam
+  (vor allem Intel-Grafik)**: Frueher bat die Engine um OpenGL 3.3, und
+  manche Treiber gaben dann auch nur 3.3, meldeten aber die neuen
+  Faehigkeiten trotzdem. Die neuen Shader scheiterten. Jetzt fragt das
+  Fenster nacheinander nach 4.6, 4.5, 4.4, 4.3, 4.1 und 3.3. Die Stufe richtet
+  sich nach der Version, die wirklich kam. In der ersten Konsolenzeile
+  muessen Version und Stufe zusammenpassen, zum Beispiel
+  `OpenGL 4.6 | Stufe: voll`. Zum Vergleichen erzwingt `-Dagej.gl=33`
+  die Grundstufe.
+* **Streulicht rauscht oder zieht Schlieren**: es sammelt ueber die Zeit;
+  nach schnellen Schnitten braucht es ein paar Bilder. Ohne TAA rauscht
+  es staerker. Abschalten: `grafik.streulicht`.
+* **Bild bei 50 % zu weich**: `grafik.schaerfe` erhoehen oder 67 % nehmen.
+* **Tuch zappelt oder dehnt sich**: `drag` senken, `bending` erhoehen,
+  mehr Punkte oder eine kleinere Welt-Schwerkraft.
 * **Das Spiel ist abgestuerzt**: im Ordner `absturz/` (installiert:
   `~/.agej/absturz`) liegt ein Bericht mit Fehler, System und den
   letzten Meldungen (Kapitel 29).

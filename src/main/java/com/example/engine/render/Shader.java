@@ -18,6 +18,7 @@ import static org.lwjgl.opengl.GL33.*;
 
 public class Shader {
     private static final String FOLDER = "/shaders/";
+    public static final String MODERN = "GL430";
 
     private static final int VERTEX = 0;
     private static final int FEEDBACK = 1;
@@ -320,10 +321,19 @@ public class Shader {
         }
 
         int end = source.indexOf('\n') + 1;
-        StringBuilder text = new StringBuilder(source.substring(0, end));
+        StringBuilder text = new StringBuilder();
+        boolean modern = false;
 
         for (String name : defines) {
-            text.append("#define ").append(name).append('\n');
+            modern |= name.equals(MODERN);
+        }
+
+        text.append(modern ? "#version 430 core\n" : source.substring(0, end));
+
+        for (String name : defines) {
+            if (!name.equals(MODERN)) {
+                text.append("#define ").append(name).append('\n');
+            }
         }
         return text.append(source.substring(end)).toString();
     }

@@ -1,0 +1,5 @@
+# Bauteil testkiste
+mesh test_wuerfel cube
+material test_rot 0.8 0.2 0.1 0.0 0.5
+object test_wuerfel test_rot 1.0 0.5 0.0 kistenteil
+light 0.0 2.0 0.0 1.0 0.9 0.8 5.0

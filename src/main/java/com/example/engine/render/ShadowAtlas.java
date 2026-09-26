@@ -73,6 +73,10 @@ public final class ShadowAtlas {
     }
 
     public void create() {
+        if (texture != 0) {
+            return;
+        }
+
         texture = glGenTextures();
         glBindTexture(GL_TEXTURE_2D, texture);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, WIDTH, HEIGHT, 0,
@@ -277,5 +281,7 @@ public final class ShadowAtlas {
     public void destroy() {
         glDeleteFramebuffers(fbo);
         glDeleteTextures(texture);
+        fbo = 0;
+        texture = 0;
     }
 }

@@ -133,7 +133,13 @@ final class TerrainRenderer {
         }
 
         version = wanted.version;
-        uploadGround(wanted);
+        int[] region = wanted.takeDirty();
+
+        if (fresh || ground == 0 || splat == 0 || region == null || !fits(wanted.map, region)) {
+            uploadGround(wanted);
+        } else {
+            uploadRegion(wanted, region);
+        }
 
         if (fresh || colors == 0) {
             uploadLayers(wanted.layers());
@@ -243,8 +249,10 @@ final class TerrainRenderer {
 
     private void uploadGround(Terrain wanted) {
         Heightmap map = wanted.map;
-        low = map.low();
-        scale = Math.max(map.high() - low, 0.001f);
+        float spread = map.high() - map.low();
+        float pad = spread * 0.1f + 0.5f;
+        low = map.low() - pad;
+        scale = spread + pad * 2.0f;
 
         ByteBuffer heights = ByteBuffer.allocateDirect(map.size * map.size * 4).order(ByteOrder.nativeOrder());
 
@@ -284,6 +292,51 @@ final class TerrainRenderer {
         glBindTexture(GL_TEXTURE_2D, splat);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, map.size, map.size, 0, GL_RGBA, GL_UNSIGNED_BYTE, weights);
         mirrorLinear();
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
+
+    private boolean fits(Heightmap map, int[] region) {
+        for (int j = region[1]; j <= region[3]; j++) {
+            for (int i = region[0]; i <= region[2]; i++) {
+                float h = map.heights[j * map.size + i];
+
+                if (h < low || h > low + scale) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private void uploadRegion(Terrain wanted, int[] region) {
+        Heightmap map = wanted.map;
+        int width = region[2] - region[0] + 1;
+        int rows = region[3] - region[1] + 1;
+        ByteBuffer heights = BufferUtils.createByteBuffer(width * rows * 4);
+        ByteBuffer weights = BufferUtils.createByteBuffer(width * rows * 4);
+
+        for (int j = region[1]; j <= region[3]; j++) {
+            for (int i = region[0]; i <= region[2]; i++) {
+                int k = j * map.size + i;
+                heights.putShort((short) Math.round((map.heights[k] - low) / scale * 65535.0f));
+                heights.putShort((short) (wanted.shade == null ? 65535 : (wanted.shade[k] & 0xFF) * 257));
+
+                if (wanted.splat != null) {
+                    weights.put(wanted.splat, k * 4, 4);
+                } else {
+                    weights.put((byte) 255).put((byte) 0).put((byte) 0).put((byte) 0);
+                }
+            }
+        }
+        heights.flip();
+        weights.flip();
+
+        glActiveTexture(GL_TEXTURE0);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        glBindTexture(GL_TEXTURE_2D, ground);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, region[0], region[1], width, rows, GL_RG, GL_UNSIGNED_SHORT, heights);
+        glBindTexture(GL_TEXTURE_2D, splat);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, region[0], region[1], width, rows, GL_RGBA, GL_UNSIGNED_BYTE, weights);
         glBindTexture(GL_TEXTURE_2D, 0);
     }
 

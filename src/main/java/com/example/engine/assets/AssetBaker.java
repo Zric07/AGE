@@ -140,7 +140,9 @@ public final class AssetBaker {
     }
 
     void checkModel(String resource) {
-        if (!resource.endsWith(".glb") && !resource.endsWith(".gltf") && !resource.endsWith(".obj")) {
+        String lower = resource.toLowerCase(java.util.Locale.ROOT);
+
+        if (!lower.endsWith(".glb") && !lower.endsWith(".gltf") && !lower.endsWith(".obj") && !lower.endsWith(".fbx")) {
             return;
         }
 

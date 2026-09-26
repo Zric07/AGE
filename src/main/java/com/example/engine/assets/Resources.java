@@ -83,12 +83,20 @@ public final class Resources {
     }
 
     public static List<String> list(String folder) {
+        return scan(folder, false);
+    }
+
+    public static List<String> folders(String folder) {
+        return scan(folder, true);
+    }
+
+    private static List<String> scan(String folder, boolean folders) {
         List<String> names = new ArrayList<>();
         Path local = source == null ? null : source.resolve(relative(folder));
 
         try {
             if (local != null && Files.isDirectory(local)) {
-                collect(local, names);
+                collect(local, names, folders);
             } else {
                 URL url = Resources.class.getResource(absolute(folder));
 
@@ -96,9 +104,9 @@ public final class Resources {
                     URI uri = url.toURI();
 
                     if (uri.getScheme().equals("jar")) {
-                        collect(jar(uri).getPath(absolute(folder)), names);
+                        collect(jar(uri).getPath(absolute(folder)), names, folders);
                     } else {
-                        collect(Paths.get(uri), names);
+                        collect(Paths.get(uri), names, folders);
                     }
                 }
             }
@@ -118,9 +126,10 @@ public final class Resources {
         }
     }
 
-    private static void collect(Path directory, List<String> names) throws IOException {
+    private static void collect(Path directory, List<String> names, boolean folders) throws IOException {
         try (Stream<Path> files = Files.list(directory)) {
-            files.filter(Files::isRegularFile).forEach(file -> names.add(file.getFileName().toString()));
+            files.filter(folders ? Files::isDirectory : Files::isRegularFile)
+                    .forEach(file -> names.add(file.getFileName().toString().replace("/", "")));
         }
     }
 
