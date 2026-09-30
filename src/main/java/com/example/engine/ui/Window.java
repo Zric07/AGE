@@ -11,6 +11,9 @@ import static org.lwjgl.glfw.GLFW.*;
 import static org.lwjgl.system.MemoryUtil.NULL;
 
 public class Window {
+    private final long[] pointers = new long[Pointer.values().length];
+    private Pointer shownPointer = Pointer.ARROW;
+
     public enum Mode { WINDOW, BORDERLESS, FULLSCREEN }
 
     public static final class VideoMode {
@@ -199,12 +202,38 @@ public class Window {
         vsync(vsync);
     }
 
+    public void pointer(Pointer shape) {
+        if (shape == shownPointer) {
+            return;
+        }
+
+        shownPointer = shape;
+        int ordinal = shape.ordinal();
+
+        if (pointers[ordinal] == 0L && shape != Pointer.ARROW) {
+            int standard = switch (shape) {
+                case TEXT -> GLFW_IBEAM_CURSOR;
+                case HAND -> GLFW_HAND_CURSOR;
+                case ACROSS -> GLFW_HRESIZE_CURSOR;
+                case UPDOWN -> GLFW_VRESIZE_CURSOR;
+                default -> GLFW_ARROW_CURSOR;
+            };
+            pointers[ordinal] = glfwCreateStandardCursor(standard);
+        }
+        glfwSetCursor(handle, pointers[ordinal]);
+    }
+
     public void swap() {
         glfwSwapBuffers(handle);
         glfwPollEvents();
     }
 
     public void destroy() {
+        for (long pointer : pointers) {
+            if (pointer != 0L) {
+                glfwDestroyCursor(pointer);
+            }
+        }
         glfwDestroyWindow(handle);
         glfwTerminate();
     }

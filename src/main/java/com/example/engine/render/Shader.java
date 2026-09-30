@@ -24,6 +24,7 @@ public class Shader {
     private static final int FEEDBACK = 1;
     private static final int COMPUTE = 2;
 
+    private static final Map<Integer, String> NAMES = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<Integer, Recipe> recipes = new LinkedHashMap<>();
     private ShaderCache cache;
 
@@ -140,8 +141,14 @@ public class Shader {
         return remember(named(program, name), COMPUTE, name, null, new String[0], null);
     }
 
+    static String nameOf(int program) {
+        return NAMES.getOrDefault(program, "Programm " + program);
+    }
+
     private int remember(int program, int kind, String vertex, String fragment, String[] defines, String[] varyings) {
         recipes.put(program, new Recipe(kind, vertex, fragment, defines, varyings));
+        NAMES.put(program, (fragment != null && !fragment.equals(vertex) ? vertex + "/" + fragment : vertex)
+                + (defines.length > 0 ? " [" + String.join(",", defines) + "]" : ""));
         return program;
     }
 
@@ -303,6 +310,77 @@ public class Shader {
                     GL_SAMPLER_2D_ARRAY, GL_SAMPLER_2D_ARRAY_SHADOW, GL_SAMPLER_2D_MULTISAMPLE, GL_SAMPLER_BUFFER,
                     GL_INT_SAMPLER_2D, GL_UNSIGNED_INT_SAMPLER_2D, GL_SAMPLER_CUBE_SHADOW -> -1;
             default -> 0;
+        };
+    }
+
+    public List<String> samplerConflicts() {
+        List<String> found = new ArrayList<>();
+
+        for (Map.Entry<Integer, Recipe> entry : recipes.entrySet()) {
+            String problem = samplerConflict(entry.getKey());
+
+            if (problem != null) {
+                Recipe recipe = entry.getValue();
+                found.add((recipe.fragment != null ? recipe.vertex + "/" + recipe.fragment : recipe.vertex)
+                        + (recipe.defines.length > 0 ? " " + String.join(",", recipe.defines) : "") + ": " + problem);
+            }
+        }
+        return found;
+    }
+
+    static String samplerConflict(int program) {
+        if (!glIsProgram(program)) {
+            return null;
+        }
+
+        int count = glGetProgrami(program, GL_ACTIVE_UNIFORMS);
+        Map<Integer, Integer> kinds = new LinkedHashMap<>();
+        Map<Integer, String> names = new LinkedHashMap<>();
+
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            IntBuffer size = stack.mallocInt(1);
+            IntBuffer type = stack.mallocInt(1);
+
+            for (int i = 0; i < count; i++) {
+                String name = glGetActiveUniform(program, i, size, type);
+                int kind = type.get(0);
+
+                if (!sampler(kind)) {
+                    continue;
+                }
+
+                String base = name.endsWith("[0]") ? name.substring(0, name.length() - 3) : name;
+
+                for (int k = 0; k < Math.max(size.get(0), 1); k++) {
+                    String element = size.get(0) > 1 ? base + "[" + k + "]" : name;
+                    int location = glGetUniformLocation(program, element);
+
+                    if (location < 0) {
+                        continue;
+                    }
+
+                    int unit = glGetUniformi(program, location);
+                    Integer before = kinds.putIfAbsent(unit, kind);
+
+                    if (before == null) {
+                        names.put(unit, element);
+                    } else if (before != kind) {
+                        return "Einheit " + unit + " ist " + names.get(unit) + " und " + element;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean sampler(int type) {
+        return switch (type) {
+            case GL_SAMPLER_1D, GL_SAMPLER_2D, GL_SAMPLER_3D, GL_SAMPLER_CUBE, GL_SAMPLER_2D_SHADOW, GL_SAMPLER_2D_ARRAY,
+                    GL_SAMPLER_2D_ARRAY_SHADOW, GL_SAMPLER_2D_MULTISAMPLE, GL_SAMPLER_BUFFER, GL_INT_SAMPLER_2D,
+                    GL_UNSIGNED_INT_SAMPLER_2D, GL_SAMPLER_CUBE_SHADOW, GL_INT_SAMPLER_BUFFER, GL_UNSIGNED_INT_SAMPLER_BUFFER,
+                    GL_INT_SAMPLER_3D, GL_UNSIGNED_INT_SAMPLER_3D, GL_SAMPLER_2D_RECT, GL_INT_SAMPLER_2D_ARRAY,
+                    GL_UNSIGNED_INT_SAMPLER_2D_ARRAY -> true;
+            default -> false;
         };
     }
 

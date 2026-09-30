@@ -36,6 +36,94 @@ public class EditingTest {
         dateien();
         sequenz();
         zwischensequenz();
+        eigenschaften();
+        formen();
+        gelaendeAnlegen();
+    }
+
+    static void formen() {
+        for (Heightmap.Shape shape : Heightmap.Shape.values()) {
+            Heightmap a = Heightmap.generate(129, 1.0f, 40.0f, 3, shape);
+            Heightmap b = Heightmap.generate(129, 1.0f, 40.0f, 3, shape);
+            boolean inside = a.low() >= -0.01f && a.high() <= 40.01f;
+            check("Gelaendeform " + shape.word() + ": im Bereich und gleich beim gleichen Samen",
+                  inside && a.heights[4000] == b.heights[4000], a.low() + ".." + a.high());
+        }
+
+        Heightmap flat = Heightmap.generate(129, 1.0f, 10.0f, 3, Heightmap.Shape.FLAT);
+        check("Gelaendeform: flach bleibt flach", flat.high() - flat.low() < 2.0f, (flat.high() - flat.low()) + " m");
+        Heightmap island = Heightmap.generate(129, 1.0f, 40.0f, 3, Heightmap.Shape.ISLAND);
+        float corner = island.heights[0];
+        float middle = island.heights[64 * 129 + 64];
+        check("Gelaendeform: Insel hat Meer am Rand und Land in der Mitte", corner < 40.0f * 0.2f && middle > 40.0f * 0.25f,
+              corner + " / " + middle);
+        check("Gelaendeform: Namen deutsch und englisch", Heightmap.Shape.named("berge") == Heightmap.Shape.MOUNTAINS
+              && Heightmap.Shape.named("island") == Heightmap.Shape.ISLAND && Heightmap.Shape.named("vulkan") == null, "");
+    }
+
+    static void gelaendeAnlegen() {
+        com.example.engine.ui.Language.bundle("editor");
+        WorldDocument doc = WorldDocument.parse("time 12\nmaterial holz 0.5 0.3 0.1 0 0.8\nmesh baum tree 1\n"
+                + "object baum holz 0 0 0\nplant baum holz 5 -20 -20 20 20\n");
+        EditorCheck.terrain(doc, "insel", 0, 30.0f, true);
+        String text = doc.text();
+        int terrainLine = text.indexOf("\nterrain ");
+        int plantLine = text.indexOf("\nplant ");
+        check("Gelaende anlegen: Zeilen vor den Pflanzen", terrainLine >= 0 && plantLine > terrainLine, "");
+        check("Gelaende anlegen: Bodenarten mit Namen", EditorCheck.layers(doc).equals(List.of("Wiese", "Waldboden", "Kies", "Fels")),
+              EditorCheck.layers(doc).toString());
+        check("Gelaende anlegen: Wasser und Gras", text.contains("\nwater ") && text.contains("\ngrass 0 "), "");
+
+        Scene scene = new Scene();
+        World world = new World(scene);
+        new WorldFile().loadText(world, text);
+        check("Gelaende anlegen: Welt laedt mit Gelaende, Wasser und Pflanzen", scene.terrain != null
+              && scene.terrain.map.size == 257 && scene.waters().size() == 1 && scene.terrain.layers().size() == 4,
+              scene.nodes().size() + " Teile");
+
+        EditorCheck.terrain(doc, "berge", 1, 120.0f, false);
+        String again = doc.text();
+        check("Gelaende anlegen: Ersetzen laesst nur ein Gelaende uebrig", again.split("\nterrain ", -1).length == 2
+              && again.contains("gelaende_schnee") && again.contains("\nwater "), "");
+        doc.undo();
+        check("Gelaende anlegen: Rueckgaengig stellt das alte her", doc.text().equals(text), "");
+    }
+
+    static void eigenschaften() {
+        WorldDocument doc = WorldDocument.parse("mesh k cube\nmaterial m 1 1 1 0 0.5\nobject k m 1 0 2 kiste\n"
+                + "model /models/mensch.glb 0 0 0 wirt\nplay Stehen\n");
+        WorldDocument.Entry box = doc.entries().get(0);
+        doc.begin();
+        doc.rename(box, "grosse kiste");
+        doc.commit();
+        check("Eigenschaften: Objekt umbenannt, Leerzeichen werden ersetzt", doc.line(2).equals("object k m 1 0 2 grosse_kiste"),
+                doc.line(2));
+
+        WorldDocument.Entry figure = doc.entries().get(1);
+        doc.begin();
+        doc.attach(figure, "graph", "held");
+        doc.commit();
+        figure = doc.entries().get(1);
+        check("Eigenschaften: Graph an Figur gehaengt", "held".equals(doc.attached(figure, "graph")) && figure.end - figure.line == 3,
+                doc.text());
+        doc.begin();
+        doc.attach(figure, "graph", "schritte");
+        doc.commit();
+        figure = doc.entries().get(1);
+        check("Eigenschaften: Graph ersetzt statt verdoppelt", "schritte".equals(doc.attached(figure, "graph"))
+                && figure.end - figure.line == 3, doc.text());
+        doc.begin();
+        doc.detach(figure, "graph");
+        doc.commit();
+        figure = doc.entries().get(1);
+        check("Eigenschaften: Graph entfernt", doc.attached(figure, "graph") == null && figure.end - figure.line == 2, doc.text());
+
+        WorldDocument.Entry named = doc.entries().get(1);
+        doc.begin();
+        doc.rename(named, "koch");
+        doc.commit();
+        check("Eigenschaften: Figur umbenannt, Rueckgaengig in einem Schritt", doc.line(3).endsWith(" koch") && doc.undo()
+                && doc.line(3).endsWith(" wirt"), doc.line(3));
     }
 
     static Terrain flat() {

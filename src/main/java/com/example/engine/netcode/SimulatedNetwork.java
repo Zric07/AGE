@@ -5,7 +5,9 @@ import java.net.SocketAddress;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.PriorityQueue;
 import java.util.Random;
 
@@ -17,6 +19,7 @@ public final class SimulatedNetwork {
 
     private final Random dice;
     private final Map<SocketAddress, Endpoint> endpoints = new HashMap<>();
+    private final Map<String, Router> routers = new HashMap<>();
     private final PriorityQueue<Flight> air = new PriorityQueue<>((a, b) -> a.arrival != b.arrival
             ? Double.compare(a.arrival, b.arrival) : Long.compare(a.order, b.order));
     private double time;
@@ -33,9 +36,38 @@ public final class SimulatedNetwork {
         byte[] data;
     }
 
+    private static final class Router {
+        final String host;
+        final boolean symmetric;
+        final Map<String, Integer> out = new HashMap<>();
+        final Map<Integer, Endpoint> in = new HashMap<>();
+        final Map<Integer, Set<SocketAddress>> permits = new HashMap<>();
+        int next = 40000;
+
+        Router(String host, boolean symmetric) {
+            this.host = host;
+            this.symmetric = symmetric;
+        }
+
+        SocketAddress outside(Endpoint inside, SocketAddress to) {
+            String key = symmetric ? inside.address + ">" + to : inside.address.toString();
+            Integer port = out.get(key);
+
+            if (port == null) {
+                port = next++;
+                out.put(key, port);
+                in.put(port, inside);
+                permits.put(port, new HashSet<>());
+            }
+            permits.get(port).add(to);
+            return InetSocketAddress.createUnresolved(host, port);
+        }
+    }
+
     private final class Endpoint implements Transport {
         final SocketAddress address;
         final ArrayDeque<Flight> inbox = new ArrayDeque<>();
+        Router router;
         float extraLatency;
         float extraLoss;
         boolean closed;
@@ -69,7 +101,7 @@ public final class SimulatedNetwork {
 
                 flight.arrival = time + delay + dice.nextFloat() * jitter;
                 flight.order = order++;
-                flight.from = address;
+                flight.from = router == null || target != null && target.router == router ? address : router.outside(this, to);
                 flight.to = to;
                 flight.data = Arrays.copyOf(data, length);
                 air.add(flight);
@@ -113,6 +145,12 @@ public final class SimulatedNetwork {
         return endpoint;
     }
 
+    public Transport behindNat(String host, int port, String publicHost, boolean symmetric) {
+        Endpoint endpoint = (Endpoint) open(host, port);
+        endpoint.router = routers.computeIfAbsent(publicHost, name -> new Router(name, symmetric));
+        return endpoint;
+    }
+
     public void slow(Transport endpoint, float extraRoundTrip, float extraLoss) {
         Endpoint found = (Endpoint) endpoint;
         found.extraLatency = extraRoundTrip;
@@ -125,6 +163,17 @@ public final class SimulatedNetwork {
         while (!air.isEmpty() && air.peek().arrival <= time) {
             Flight flight = air.poll();
             Endpoint target = endpoints.get(flight.to);
+
+            if (target == null && flight.to instanceof InetSocketAddress inet) {
+                Router router = routers.get(inet.getHostString());
+                Endpoint inside = router == null ? null : router.in.get(inet.getPort());
+
+                if (inside != null && router.permits.get(inet.getPort()).contains(flight.from)) {
+                    target = inside;
+                } else if (router != null) {
+                    dropped++;
+                }
+            }
 
             if (target != null && !target.closed) {
                 target.inbox.add(flight);

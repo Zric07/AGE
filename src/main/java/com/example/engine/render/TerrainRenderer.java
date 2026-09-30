@@ -221,7 +221,9 @@ final class TerrainRenderer {
         glBindVertexArray(vao);
         glBindBuffer(GL_ARRAY_BUFFER, instanceBuffers[which]);
         glVertexAttribPointer(1, 4, GL_FLOAT, false, 0, 0L);
+        GlCheck.draw("Gelaende");
         glDrawElementsInstanced(GL_TRIANGLES, indexCount, GL_UNSIGNED_INT, 0L, count);
+        GlCheck.after("Gelaende");
         glBindVertexArray(0);
     }
 
@@ -411,10 +413,23 @@ final class TerrainRenderer {
 
         destroyLayers();
         if (compress && !layers.isEmpty()) {
+            GlError.check("vor Bodentexturen");
             colors = packed(compressed(all.color, size, TextureData.Kind.COLOR, all.sources, 0, cache));
             normals = packed(compressed(all.normal, size, TextureData.Kind.NORMAL, all.sources, count, cache));
             surfaces = packed(compressed(all.surface, size, TextureData.Kind.DATA, all.sources, count * 2, cache));
-            return;
+            int code = glGetError();
+
+            if (code == GL_NO_ERROR) {
+                return;
+            }
+
+            GlError.drain();
+            String note = "Bodentexturen: komprimierte Texturfelder gehen auf diesem Treiber nicht (" + GlError.name(code)
+                    + "), werden unkomprimiert geladen";
+            System.err.println(note);
+            GpuGuard.log(note);
+            compress = false;
+            destroyLayers();
         }
         colors = array(all.color, size, GL_SRGB8_ALPHA8);
         normals = array(all.normal, size, GL_RGBA8);

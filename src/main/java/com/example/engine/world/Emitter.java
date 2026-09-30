@@ -16,6 +16,7 @@ public class Emitter {
     public float rate = 12.0f;
     public Light light;
     public float brightness;
+    public float[] points;
 
     private float pending;
     private float clock;

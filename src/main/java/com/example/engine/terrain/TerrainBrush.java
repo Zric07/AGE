@@ -11,7 +11,7 @@ import java.util.Map;
 import javax.imageio.ImageIO;
 
 public final class TerrainBrush {
-    public enum Mode { RAISE, LOWER, SMOOTH, FLATTEN, PAINT }
+    public enum Mode { RAISE, LOWER, SMOOTH, FLATTEN, NOISE, PAINT }
 
     private static final int TILE = 32;
     private static final int SHADE_REACH = 24;
@@ -76,6 +76,7 @@ public final class TerrainBrush {
     private Stroke stroke;
     private float flatHeight;
     private float[] scratch = new float[0];
+    private Noise noise;
 
     public Terrain terrain() {
         return terrain;
@@ -278,6 +279,7 @@ public final class TerrainBrush {
                     case RAISE -> heights[k] += rise * w;
                     case LOWER -> heights[k] -= rise * w;
                     case FLATTEN -> heights[k] += (flatHeight - heights[k]) * pull * w;
+                    case NOISE -> heights[k] += rise * w * 0.6f * bumps(i * map.spacing, j * map.spacing);
                     default -> {
                         int s = (j - b + 1) * width + (i - a + 1);
                         float average = (scratch[s - width - 1] + scratch[s - width] + scratch[s - width + 1] + scratch[s - 1]
@@ -288,6 +290,38 @@ public final class TerrainBrush {
                 }
             }
         }
+    }
+
+    private float bumps(float x, float z) {
+        if (noise == null) {
+            noise = new Noise(4242L);
+        }
+        float scale = 1.0f / Math.max(radius * 0.35f, 0.5f);
+        return noise.fractal(x * scale, z * scale, 3) * 2.0f;
+    }
+
+    public Stroke repaint(long seed) {
+        if (terrain == null) {
+            return null;
+        }
+
+        Mode chosen = mode;
+        int last = terrain.map.size - 1;
+        mode = Mode.PAINT;
+        stroke = new Stroke(terrain.map.size);
+        remember(0, 0, last, last);
+        byte[] own = splat;
+        terrain.paint(seed);
+        System.arraycopy(terrain.splat, 0, own, 0, own.length);
+        terrain.splat = own;
+        stroke.i0 = 0;
+        stroke.j0 = 0;
+        stroke.i1 = last;
+        stroke.j1 = last;
+        edited = true;
+        terrain.changedAll();
+        mode = chosen;
+        return end();
     }
 
     private void paint(int a, int b, int c, int d, float ci, float cj, float reach, float dt) {

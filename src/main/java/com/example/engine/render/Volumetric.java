@@ -33,6 +33,13 @@ final class Volumetric {
 
     void init(Shader shader) {
         marchProgram = shader.load("post", "volumetric");
+        glUseProgram(marchProgram);
+        String[] units = { "uDepth", "uShadowMap", "uLights", "uClusters", "uLocalShadow" };
+
+        for (int i = 0; i < units.length; i++) {
+            glUniform1i(glGetUniformLocation(marchProgram, units[i]), i);
+        }
+        glUseProgram(0);
         blurProgram = shader.load("post", "volumetricBlur");
         addProgram = shader.load("post", "fogAdd");
     }

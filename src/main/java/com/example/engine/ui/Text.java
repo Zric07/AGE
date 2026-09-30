@@ -12,11 +12,17 @@ public class Text {
     private static final int ATLAS_SIZE = 34;
     private static final int LARGE_SIZE = 84;
     private static final float LARGE_FROM = 1.05f;
-    private static final int MAX_QUADS = 8192;
+    private static final int TINY_SIZE = 20;
+    private static final float TINY_BELOW = 0.62f;
+    private static final int MAX_QUADS = 16384;
     private static final int FLOATS_PER_VERTEX = 8;
     private static final int FLOATS_PER_QUAD = FLOATS_PER_VERTEX * 6;
 
     private final FontAtlas font = new FontAtlas();
+    private final ImageAtlas pictures = new ImageAtlas();
+    private float zoom = 1.0f;
+    private float zoomX;
+    private float zoomY;
     private final FloatBuffer vertices = BufferUtils.createFloatBuffer(MAX_QUADS * FLOATS_PER_QUAD);
 
     private int program;
@@ -30,6 +36,7 @@ public class Text {
     private float offsetY;
     private final float[] clips = new float[16 * 4];
     private int clipDepth;
+    private int clipBase;
     private int clipStash;
     private boolean measuring;
     private float density = 1.0f;
@@ -38,14 +45,14 @@ public class Text {
 
     public static Text measuring() {
         Text text = new Text();
-        text.font.measure(ATLAS_SIZE, LARGE_SIZE);
+        text.font.measure(ATLAS_SIZE, LARGE_SIZE, TINY_SIZE);
         text.measuring = true;
         return text;
     }
 
     public void init(Shader shader) {
         program = shader.load("text");
-        font.create(ATLAS_SIZE, LARGE_SIZE);
+        font.create(ATLAS_SIZE, LARGE_SIZE, TINY_SIZE);
 
         vao = glGenVertexArrays();
         vbo = glGenBuffers();
@@ -77,6 +84,35 @@ public class Text {
         offsetX = 0.0f;
         offsetY = 0.0f;
         clipDepth = 0;
+        clipBase = 0;
+        zoom = 1.0f;
+        zoomX = 0.0f;
+        zoomY = 0.0f;
+    }
+
+    public void zoom(float factor, float originX, float originY) {
+        zoom = Math.max(factor, 0.01f);
+        zoomX = originX;
+        zoomY = originY;
+    }
+
+    public float zoom() {
+        return zoom;
+    }
+
+    public void picture(String path, float x, float y, float w, float h, float[] color) {
+        float[] region = measuring ? null : pictures.region(path);
+
+        if (region == null) {
+            rect(x, y, w, h, new float[] { 0.5f, 0.5f, 0.55f, 0.35f * color[3] });
+            return;
+        }
+        quad(x, y, w, h, region[0] + 4.0f, region[2] + 4.0f, region[1], region[3], color);
+    }
+
+    public float[] pictureSize(String path) {
+        float[] region = measuring ? null : pictures.region(path);
+        return region == null ? null : new float[] { region[4], region[5] };
     }
 
     public void images(int texture) {
@@ -116,7 +152,7 @@ public class Text {
         float x1 = x0 + w;
         float y1 = y0 + h;
 
-        if (clipDepth > 0) {
+        if (clipDepth > clipBase) {
             int o = (clipDepth - 1) * 4;
             x0 = Math.max(x0, clips[o]);
             y0 = Math.max(y0, clips[o + 1]);
@@ -135,7 +171,7 @@ public class Text {
     }
 
     public void unclip() {
-        clipDepth = Math.max(clipDepth - 1, 0);
+        clipDepth = Math.max(clipDepth - 1, clipBase);
     }
 
     public int clipped() {
@@ -144,10 +180,10 @@ public class Text {
 
     public void noClip(boolean off) {
         if (off) {
-            clipStash = clipDepth;
-            clipDepth = 0;
+            clipStash = clipBase;
+            clipBase = clipDepth;
         } else {
-            clipDepth = clipStash;
+            clipBase = clipStash;
         }
     }
 
@@ -167,6 +203,9 @@ public class Text {
         glActiveTexture(GL_TEXTURE1);
         glBindTexture(GL_TEXTURE_2D, images != 0 ? images : font.texture());
         glUniform1i(glGetUniformLocation(program, "uImages"), 1);
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_2D, pictures.texture() != 0 ? pictures.texture() : font.texture());
+        glUniform1i(glGetUniformLocation(program, "uPictures"), 2);
         glActiveTexture(GL_TEXTURE0);
 
         glEnable(GL_BLEND);
@@ -177,7 +216,9 @@ public class Text {
         glBindVertexArray(vao);
         glBindBuffer(GL_ARRAY_BUFFER, vbo);
         glBufferSubData(GL_ARRAY_BUFFER, 0L, vertices);
+        com.example.engine.render.GlCheck.draw("Oberflaeche");
         glDrawArrays(GL_TRIANGLES, 0, quads * 6);
+        com.example.engine.render.GlCheck.after("Oberflaeche");
         glBindVertexArray(0);
 
         glEnable(GL_CULL_FACE);
@@ -202,14 +243,49 @@ public class Text {
             return;
         }
 
-        float nx = -dy / length * thickness * 0.5f;
-        float ny = dx / length * thickness * 0.5f;
-        float u = (font.solidLeft() + font.solidRight()) * 0.5f;
-        float v = (font.solidTop() + font.solidBottom()) * 0.5f;
         float ax = x1 + offsetX;
         float ay = y1 + offsetY;
         float bx = x2 + offsetX;
         float by = y2 + offsetY;
+
+        if (clipDepth > clipBase) {
+            int o = (clipDepth - 1) * 4;
+            float t0 = 0.0f;
+            float t1 = 1.0f;
+            float[] p = { -dx, dx, -dy, dy };
+            float[] q = { ax - clips[o], clips[o + 2] - ax, ay - clips[o + 1], clips[o + 3] - ay };
+
+            for (int i = 0; i < 4; i++) {
+                if (p[i] == 0.0f) {
+                    if (q[i] < 0.0f) {
+                        return;
+                    }
+                } else {
+                    float r = q[i] / p[i];
+
+                    if (p[i] < 0.0f) {
+                        t0 = Math.max(t0, r);
+                    } else {
+                        t1 = Math.min(t1, r);
+                    }
+                }
+            }
+            if (t0 > t1) {
+                return;
+            }
+
+            float sx = ax;
+            float sy = ay;
+            ax = sx + dx * t0;
+            ay = sy + dy * t0;
+            bx = sx + dx * t1;
+            by = sy + dy * t1;
+        }
+
+        float nx = -dy / length * thickness * 0.5f;
+        float ny = dx / length * thickness * 0.5f;
+        float u = (font.solidLeft() + font.solidRight()) * 0.5f;
+        float v = (font.solidTop() + font.solidBottom()) * 0.5f;
 
         vertex(ax + nx, ay + ny, u, v, color);
         vertex(ax - nx, ay - ny, u, v, color);
@@ -264,11 +340,19 @@ public class Text {
     }
 
     private int face(float scale) {
-        return scale * density >= LARGE_FROM ? FontAtlas.LARGE : FontAtlas.SMALL;
+        float pixels = scale * density * zoom;
+
+        if (pixels >= LARGE_FROM) {
+            return FontAtlas.LARGE;
+        }
+        return pixels < TINY_BELOW ? FontAtlas.TINY : FontAtlas.SMALL;
     }
 
     private float real(int face, float scale) {
-        return face == FontAtlas.LARGE ? scale * ATLAS_SIZE / LARGE_SIZE : scale;
+        if (face == FontAtlas.LARGE) {
+            return scale * ATLAS_SIZE / LARGE_SIZE;
+        }
+        return face == FontAtlas.TINY ? scale * ATLAS_SIZE / TINY_SIZE : scale;
     }
 
     public String fit(String text, float room, float scale) {
@@ -293,6 +377,7 @@ public class Text {
         glDeleteBuffers(vbo);
 
         font.destroy();
+        pictures.destroy();
         glDeleteProgram(program);
     }
 
@@ -305,7 +390,7 @@ public class Text {
         x += offsetX;
         y += offsetY;
 
-        if (clipDepth > 0) {
+        if (clipDepth > clipBase) {
             int o = (clipDepth - 1) * 4;
             float x0 = Math.max(x, clips[o]);
             float y0 = Math.max(y, clips[o + 1]);
@@ -350,6 +435,6 @@ public class Text {
     }
 
     private void vertex(float x, float y, float u, float v, float[] color) {
-        vertices.put(x).put(y).put(u).put(v).put(color[0]).put(color[1]).put(color[2]).put(color[3]);
+        vertices.put(zoomX + x * zoom).put(zoomY + y * zoom).put(u).put(v).put(color[0]).put(color[1]).put(color[2]).put(color[3]);
     }
 }

@@ -18,6 +18,9 @@ public class Gui {
     private Widget pressed;
     private Frame dragged;
     private TextField typing;
+    private Widget tipWidget;
+    private long tipSince;
+    private static final long TIP_DELAY = 550_000_000L;
     private Widget focus;
     private Widget popup;
     private boolean showFocus;
@@ -119,13 +122,38 @@ public class Gui {
         }
     }
 
+    public float mouseX() {
+        return mouseX;
+    }
+
+    public float mouseY() {
+        return mouseY;
+    }
+
+    public Pointer pointer() {
+        Widget over = pressed != null ? pressed : tipWidget;
+        return over != null && over.enabled ? over.pointer() : Pointer.ARROW;
+    }
+
     public boolean overUi() {
         return popup != null || dragged != null || wantsMouse(mouseX, mouseY);
     }
 
+    public Frame frameAt(float x, float y) {
+        for (int i = frames.size() - 1; i >= 0; i--) {
+            Frame frame = frames.get(i);
+
+            if (frame.visible && frame.contains(x, y) && (frame.opaque() || frame.pick(x, y) != null)) {
+                return frame;
+            }
+        }
+        return null;
+    }
+
     public boolean wantsMouse(float mouseX, float mouseY) {
         for (Frame frame : frames) {
-            if (frame.visible && frame.contains(mouseX, mouseY)) {
+            if (frame.visible && frame.contains(mouseX, mouseY)
+                    && (frame.opaque() || frame.pick(mouseX, mouseY) != null)) {
                 return true;
             }
         }
@@ -210,6 +238,8 @@ public class Gui {
         if (dragged != null) {
             dragged.drag(mouseX, mouseY);
         }
+
+        hover(mouseDown);
 
         if (mouseDown && !wasDown) {
             press(mouseX, mouseY);
@@ -323,6 +353,11 @@ public class Gui {
     }
 
     public void activate() {
+        if (typing != null) {
+            focus(null);
+            return;
+        }
+
         showFocus = true;
 
         if (popup != null) {
@@ -407,13 +442,22 @@ public class Gui {
 
         if (owner == null) {
             for (Frame frame : frames) {
-                if (frame.children().contains(widget)) {
+                if (frame.children().contains(widget) || inBox(frame.children(), widget)) {
                     owner = frame;
                 }
             }
         }
 
         return owner == null ? null : new float[] { owner.x + ax, owner.y + ay, widget.width, widget.height };
+    }
+
+    private static boolean inBox(List<Widget> children, Widget wanted) {
+        for (Widget child : children) {
+            if (child instanceof Box box && (box.children().contains(wanted) || inBox(box.children(), wanted))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public void draw(int pixelWidth, int pixelHeight) {
@@ -443,7 +487,82 @@ public class Gui {
                     theme.focus, 2.0f);
         }
 
+        drawTip(t);
+
         t.end();
+    }
+
+    private void hover(boolean mouseDown) {
+        Widget found = null;
+
+        if (popup == null && dragged == null && !mouseDown) {
+            for (int i = frames.size() - 1; i >= 0 && found == null; i--) {
+                Frame frame = frames.get(i);
+
+                if (frame.visible && frame.contains(mouseX, mouseY)) {
+                    found = frame.pick(mouseX, mouseY);
+
+                    if (found == null) {
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (found != tipWidget) {
+            tipWidget = found;
+            tipSince = System.nanoTime();
+        }
+    }
+
+    private void drawTip(Text t) {
+        Widget widget = tipWidget;
+
+        if (widget == null || widget.tip.isEmpty() || !widget.visible || System.nanoTime() - tipSince < TIP_DELAY) {
+            return;
+        }
+
+        float scale = theme.scale;
+        float room = 360.0f;
+        List<String> lines = new ArrayList<>();
+        StringBuilder line = new StringBuilder();
+
+        for (String word : widget.tip.split(" ")) {
+            String longer = line.length() == 0 ? word : line + " " + word;
+
+            if (line.length() > 0 && t.width(longer, scale) > room) {
+                lines.add(line.toString());
+                line.setLength(0);
+                line.append(word);
+            } else {
+                line.setLength(0);
+                line.append(longer);
+            }
+        }
+        if (line.length() > 0) {
+            lines.add(line.toString());
+        }
+
+        float wide = 0.0f;
+
+        for (String l : lines) {
+            wide = Math.max(wide, t.width(l, scale));
+        }
+
+        float rowHeight = t.height(scale) + 4.0f;
+        float boxWidth = wide + theme.padding * 2.0f;
+        float boxHeight = lines.size() * rowHeight + theme.padding;
+        float bx = Math.min(mouseX + 16.0f, screenWidth - boxWidth - 4.0f);
+        float by = mouseY + 22.0f + boxHeight > screenHeight ? mouseY - boxHeight - 8.0f : mouseY + 22.0f;
+
+        t.noClip(true);
+        t.rect(bx, by, boxWidth, boxHeight, theme.title);
+        t.outline(bx, by, boxWidth, boxHeight, theme.frameBorder, 1.0f);
+
+        for (int i = 0; i < lines.size(); i++) {
+            t.draw(lines.get(i), bx + theme.padding, by + theme.padding * 0.5f + i * rowHeight, scale, theme.text);
+        }
+        t.noClip(false);
     }
 
     public void destroy() {

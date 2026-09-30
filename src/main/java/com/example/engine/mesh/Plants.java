@@ -1,6 +1,9 @@
 package com.example.engine.mesh;
 
-import java.util.Arrays;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Random;
 
 import com.example.engine.math.Vertex;
@@ -11,44 +14,9 @@ public final class Plants {
     private Plants() {
     }
 
-    private static final class Builder {
-        float[] data = new float[4096];
-        int[] indices = new int[4096];
-        int floats;
-        int count;
-
-        int vertex(Vertex p, Vertex n, float u, float v) {
-            if (floats + 8 > data.length) {
-                data = Arrays.copyOf(data, data.length * 2);
-            }
-            data[floats++] = p.x;
-            data[floats++] = p.y;
-            data[floats++] = p.z;
-            data[floats++] = n.x;
-            data[floats++] = n.y;
-            data[floats++] = n.z;
-            data[floats++] = u;
-            data[floats++] = v;
-            return floats / 8 - 1;
-        }
-
-        void triangle(int a, int b, int c) {
-            if (count + 3 > indices.length) {
-                indices = Arrays.copyOf(indices, indices.length * 2);
-            }
-            indices[count++] = a;
-            indices[count++] = b;
-            indices[count++] = c;
-        }
-
-        Mesh mesh(boolean smooth) {
-            return Mesh.build(Arrays.copyOf(data, floats), Arrays.copyOf(indices, count), smooth);
-        }
-    }
-
     public static Mesh trunk(long seed) {
         Random random = new Random(seed);
-        Builder b = new Builder();
+        MeshBuffer b = new MeshBuffer();
         Vertex lean = new Vertex(random.nextFloat() - 0.5f, 0.0f, random.nextFloat() - 0.5f).mul(0.5f);
 
         tube(b, new Vertex(), new Vertex(0.0f, TREE_HEIGHT * 0.9f, 0.0f), lean, 0.26f, 0.07f, 10, 9, true);
@@ -71,7 +39,7 @@ public final class Plants {
 
     public static Mesh crown(long seed) {
         Random random = new Random(seed);
-        Builder b = new Builder();
+        MeshBuffer b = new MeshBuffer();
         Vertex centre = new Vertex(0.0f, TREE_HEIGHT * 0.72f, 0.0f);
         Vertex radii = new Vertex(2.7f, 2.3f, 2.7f);
         int cards = 46;
@@ -123,7 +91,7 @@ public final class Plants {
 
         Vertex squash = new Vertex(0.9f + random.nextFloat() * 0.3f, 0.55f + random.nextFloat() * 0.2f,
                 0.8f + random.nextFloat() * 0.3f);
-        Builder b = new Builder();
+        MeshBuffer b = new MeshBuffer();
 
         for (int j = 0; j <= stacks; j++) {
             float theta = (float) Math.PI * j / stacks;
@@ -156,14 +124,133 @@ public final class Plants {
         return b.mesh(true);
     }
 
-    private static void tube(Builder b, Vertex start, Vertex direction, Vertex bend, float r0, float r1,
+    public static Mesh boulder(long seed) {
+        Random random = new Random(seed * 31L + 5L);
+        List<Vertex> points = new ArrayList<>();
+        List<int[]> faces = new ArrayList<>();
+        icosphere(points, faces, 4);
+
+        Vertex squash = new Vertex(0.95f + random.nextFloat() * 0.3f, 0.6f + random.nextFloat() * 0.25f,
+                0.8f + random.nextFloat() * 0.3f);
+        int cuts = 7 + random.nextInt(5);
+        Vertex[] planes = new Vertex[cuts];
+        float[] depth = new float[cuts];
+
+        for (int k = 0; k < cuts; k++) {
+            Vertex d = randomDirection(random);
+            planes[k] = new Vertex(d.x, d.y * 0.6f + 0.25f, d.z).normalize();
+            depth[k] = 0.55f + random.nextFloat() * 0.3f;
+        }
+
+        float shift = random.nextFloat() * 50.0f;
+        MeshBuffer b = new MeshBuffer();
+
+        for (Vertex d : points) {
+            float radius = 1.0f + 0.22f * (noise(d.mul(1.3f), shift) - 0.5f) + 0.08f * (noise(d.mul(3.1f), shift + 7.0f) - 0.5f)
+                    + 0.03f * (noise(d.mul(7.3f), shift + 13.0f) - 0.5f);
+            Vertex p = new Vertex(d.x * squash.x, d.y * squash.y, d.z * squash.z).mul(radius * 0.75f);
+
+            for (int k = 0; k < cuts; k++) {
+                float over = p.dot(planes[k]) - depth[k] * 0.75f;
+
+                if (over > 0.0f) {
+                    p = p.subtract(planes[k].mul(over * 0.92f));
+                }
+            }
+
+            if (p.y < -0.3f) {
+                p.y = -0.3f + (p.y + 0.3f) * 0.2f;
+            }
+
+            float u = (float) (Math.atan2(d.z, d.x) / (2.0 * Math.PI)) + 0.5f;
+            float v = (float) (Math.acos(Math.max(-1.0f, Math.min(1.0f, d.y))) / Math.PI);
+            b.vertex(p, d, u * 3.0f, v * 1.5f);
+        }
+
+        for (int[] f : faces) {
+            b.triangle(f[0], f[1], f[2]);
+        }
+        return b.mesh(true);
+    }
+
+    private static void icosphere(List<Vertex> points, List<int[]> faces, int depth) {
+        float t = (1.0f + (float) Math.sqrt(5.0)) / 2.0f;
+        float[][] corners = { { -1, t, 0 }, { 1, t, 0 }, { -1, -t, 0 }, { 1, -t, 0 }, { 0, -1, t }, { 0, 1, t },
+                { 0, -1, -t }, { 0, 1, -t }, { t, 0, -1 }, { t, 0, 1 }, { -t, 0, -1 }, { -t, 0, 1 } };
+        int[][] start = { { 0, 11, 5 }, { 0, 5, 1 }, { 0, 1, 7 }, { 0, 7, 10 }, { 0, 10, 11 }, { 1, 5, 9 }, { 5, 11, 4 },
+                { 11, 10, 2 }, { 10, 7, 6 }, { 7, 1, 8 }, { 3, 9, 4 }, { 3, 4, 2 }, { 3, 2, 6 }, { 3, 6, 8 }, { 3, 8, 9 },
+                { 4, 9, 5 }, { 2, 4, 11 }, { 6, 2, 10 }, { 8, 6, 7 }, { 9, 8, 1 } };
+
+        for (float[] c : corners) {
+            points.add(new Vertex(c[0], c[1], c[2]).normalize());
+        }
+        for (int[] f : start) {
+            faces.add(f);
+        }
+
+        for (int level = 0; level < depth; level++) {
+            Map<Long, Integer> middle = new HashMap<>();
+            List<int[]> next = new ArrayList<>();
+
+            for (int[] f : faces) {
+                int a = middle(points, middle, f[0], f[1]);
+                int b = middle(points, middle, f[1], f[2]);
+                int c = middle(points, middle, f[2], f[0]);
+                next.add(new int[] { f[0], a, c });
+                next.add(new int[] { f[1], b, a });
+                next.add(new int[] { f[2], c, b });
+                next.add(new int[] { a, b, c });
+            }
+            faces.clear();
+            faces.addAll(next);
+        }
+    }
+
+    private static int middle(List<Vertex> points, Map<Long, Integer> known, int a, int b) {
+        long key = Math.min(a, b) * 1_000_000L + Math.max(a, b);
+        Integer found = known.get(key);
+
+        if (found != null) {
+            return found;
+        }
+
+        Vertex m = points.get(a).add(points.get(b)).normalize();
+        points.add(m);
+        known.put(key, points.size() - 1);
+        return points.size() - 1;
+    }
+
+    private static float noise(Vertex p, float shift) {
+        float x = p.x + shift, y = p.y + shift * 0.7f, z = p.z + shift * 1.3f;
+        int ix = (int) Math.floor(x), iy = (int) Math.floor(y), iz = (int) Math.floor(z);
+        float fx = x - ix, fy = y - iy, fz = z - iz;
+        fx = fx * fx * (3 - 2 * fx);
+        fy = fy * fy * (3 - 2 * fy);
+        fz = fz * fz * (3 - 2 * fz);
+        float result = 0.0f;
+
+        for (int k = 0; k < 8; k++) {
+            int dx = k & 1, dy = (k >> 1) & 1, dz = (k >> 2) & 1;
+            float w = (dx == 1 ? fx : 1 - fx) * (dy == 1 ? fy : 1 - fy) * (dz == 1 ? fz : 1 - fz);
+            result += w * hash(ix + dx, iy + dy, iz + dz);
+        }
+        return result;
+    }
+
+    private static float hash(int x, int y, int z) {
+        int h = x * 374761393 + y * 668265263 + z * 1274126177;
+        h = (h ^ (h >>> 13)) * 1274126177;
+        return ((h ^ (h >>> 16)) & 0xFFFFFF) / (float) 0xFFFFFF;
+    }
+
+    private static void tube(MeshBuffer b, Vertex start, Vertex direction, Vertex bend, float r0, float r1,
                              int sides, int rings, boolean flare) {
         Vertex axis = direction.normalize();
         Vertex helper = Math.abs(axis.y) < 0.9f ? new Vertex(0.0f, 1.0f, 0.0f) : new Vertex(1.0f, 0.0f, 0.0f);
         Vertex u = axis.cross(helper).normalize();
         Vertex v = axis.cross(u).normalize();
         float length = direction.length();
-        int base = b.floats / 8;
+        int base = b.vertices();
 
         for (int ring = 0; ring <= rings; ring++) {
             float t = (float) ring / rings;

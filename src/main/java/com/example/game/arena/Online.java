@@ -1,6 +1,7 @@
 package com.example.game.arena;
 
 import java.net.InetSocketAddress;
+import java.net.SocketAddress;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -8,103 +9,165 @@ import java.util.List;
 import java.util.Map;
 
 import com.example.engine.ai.Tree;
+import com.example.engine.audio.Audio;
 import com.example.engine.math.Vertex;
 import com.example.engine.mesh.Mesh;
 import com.example.engine.netcode.Command;
 import com.example.engine.netcode.EntityState;
 import com.example.engine.netcode.NetClient;
-import com.example.engine.netcode.NetPlayer;
 import com.example.engine.netcode.NetServer;
-import com.example.engine.netcode.Shot;
-import com.example.engine.netcode.UdpTransport;
 import com.example.engine.netcode.Walker;
+import com.example.engine.online.Gate;
+import com.example.engine.online.Identity;
+import com.example.engine.online.Matchmaker;
+import com.example.engine.online.NetStack;
+import com.example.engine.online.OnlineConfig;
+import com.example.engine.platform.Platform;
 import com.example.engine.render.Camera;
 import com.example.engine.scene.Material;
 import com.example.engine.scene.Node;
 import com.example.engine.scene.Scene;
-import com.example.engine.world.Mob;
+import com.example.engine.voice.VoiceChat;
+import com.example.engine.voice.VoiceRelay;
 import com.example.engine.world.World;
 import com.example.engine.world.WorldSolids;
 
-final class Online implements NetServer.Events {
+final class Online implements Matchmaker.Events {
     static final int PORT = 7790;
-    static final int PLAYER = 1;
-    static final int MOB = 2;
+    static final String MODE = "arena";
 
-    private static final float EYE = 1.62f;
-    private static final float CROUCH_EYE = 1.05f;
-    private static final float SHOT_EVERY = 0.18f;
-    private static final float DAMAGE = 10.0f;
-    private static final float RESPAWN = 3.0f;
+    enum Phase { IDLE, SEARCHING, CONNECTING, PLAYING }
 
     private final World world;
     private final Scene scene;
     private final Camera camera;
     private final Tree hunter;
     private final Vertex start;
+    private final Audio audio;
+    private final String name;
+    private final Identity identity;
+    private final OnlineConfig config = OnlineConfig.load();
     private final Material friend = Material.matt(0.2f, 0.45f, 0.9f);
     private final Material enemy = Material.matt(0.8f, 0.15f, 0.12f);
     private final Mesh playerShape = Mesh.capsule(1.6f, 0.35f, 12, 6);
     private final Mesh mobShape = Mesh.capsule(1.4f, 0.35f, 12, 6);
     private final Map<Integer, Node> shown = new HashMap<>();
-    private final Map<Integer, Mob> mobs = new HashMap<>();
     private final List<String> news = new ArrayList<>();
     private final Command command = new Command();
 
+    private NetStack stack;
+    private NetStack home;
+    private Matchmaker matchmaker;
     private NetServer server;
+    private ArenaRules rules;
+    private VoiceRelay relay;
+    private Gate gate;
     private NetClient client;
-    private int wave;
+    private VoiceChat voice;
+    private Phase phase = Phase.IDLE;
+    private String problem = "";
     private int seenWave;
     private float flash;
+    private int kills;
 
-    Online(World world, Scene scene, Camera camera, Tree hunter, Vertex start) {
+    Online(World world, Scene scene, Camera camera, Tree hunter, Vertex start, Audio audio, String name) {
         this.world = world;
         this.scene = scene;
         this.camera = camera;
         this.hunter = hunter;
         this.start = start;
+        this.audio = audio;
+        this.name = name;
+        this.identity = Identity.load(Platform.current().folder().resolve("online.key"));
     }
 
-    boolean host(String name) {
-        UdpTransport port = UdpTransport.open(PORT);
+    boolean host() {
+        stack = NetStack.open(PORT, identity);
 
-        if (port == null) {
+        if (stack == null) {
             return false;
         }
 
-        WorldSolids solids = new WorldSolids(world);
-        server = new NetServer(port).simulation(new Walker(solids)).solids(solids).events(this);
-        server.playerKind = PLAYER;
-        server.spawnX = start.x;
-        server.spawnY = start.y;
-        server.spawnZ = start.z;
-        server.hitboxes.add(PLAYER, 0.4f, 1.8f).add(MOB, 0.4f, 1.6f);
-        return join("127.0.0.1", name);
-    }
+        serve(null);
+        connectMaster();
 
-    boolean join(String host, String name) {
-        UdpTransport port = UdpTransport.open(0);
-
-        if (port == null) {
-            return false;
+        if (matchmaker != null) {
+            matchmaker.host(name + "s Arena", MODE, "default", 8, false, false, false, null);
         }
-
-        String address = host == null || host.isBlank() ? "127.0.0.1" : host.trim();
-        int colon = address.lastIndexOf(':');
-        int target = PORT;
-
-        if (colon > 0) {
-            try {
-                target = Integer.parseInt(address.substring(colon + 1));
-                address = address.substring(0, colon);
-            } catch (NumberFormatException ignored) {
-                target = PORT;
-            }
-        }
-
-        client = new NetClient(port, new InetSocketAddress(address, target), name)
-                .simulation(new Walker(new WorldSolids(world)));
+        joinOwn();
         return true;
+    }
+
+    boolean join(String text) {
+        InetSocketAddress target = parse(text);
+
+        if (target == null || target.isUnresolved()) {
+            return false;
+        }
+
+        stack = NetStack.open(0, identity);
+
+        if (stack == null) {
+            return false;
+        }
+
+        connect(target);
+        return true;
+    }
+
+    boolean quick() {
+        if (!openClientStack()) {
+            return false;
+        }
+        if (matchmaker == null) {
+            problem = "keine Vermittlung eingestellt (online.cfg)";
+            return false;
+        }
+
+        matchmaker.search(MODE, "", 1);
+        phase = Phase.SEARCHING;
+        return true;
+    }
+
+    boolean browse() {
+        if (!openClientStack() || matchmaker == null) {
+            problem = matchmaker == null ? "keine Vermittlung eingestellt (online.cfg)" : problem;
+            return false;
+        }
+        matchmaker.refresh(MODE, "");
+        return true;
+    }
+
+    void refresh() {
+        if (matchmaker != null) {
+            matchmaker.refresh(MODE, "");
+        }
+    }
+
+    void join(Matchmaker.Entry entry) {
+        if (matchmaker != null) {
+            matchmaker.join(entry);
+            phase = Phase.CONNECTING;
+        }
+    }
+
+    List<Matchmaker.Entry> servers() {
+        return matchmaker == null ? List.of() : matchmaker.servers();
+    }
+
+    Matchmaker matchmaker() {
+        return matchmaker;
+    }
+
+    Phase phase() {
+        return phase;
+    }
+
+    String problem() {
+        if (!problem.isEmpty()) {
+            return problem;
+        }
+        return matchmaker == null ? "" : matchmaker.message();
     }
 
     boolean hosting() {
@@ -115,12 +178,20 @@ final class Online implements NetServer.Events {
         return client;
     }
 
+    VoiceChat voice() {
+        return voice;
+    }
+
     int wave() {
         return seenWave;
     }
 
     float flash() {
         return flash;
+    }
+
+    int kills() {
+        return kills;
     }
 
     List<String> news() {
@@ -130,22 +201,45 @@ final class Online implements NetServer.Events {
     int players() {
         int count = 1;
 
-        for (EntityState state : client.view()) {
-            if (state.kind == PLAYER) {
-                count++;
+        if (client != null) {
+            for (EntityState state : client.view()) {
+                if (state.kind == ArenaRules.PLAYER) {
+                    count++;
+                }
             }
         }
         return count;
     }
 
+    EntityState me() {
+        return client == null ? null : client.own();
+    }
+
     void update(float dt, Command input) {
+        if (matchmaker != null) {
+            matchmaker.update(dt);
+
+            if (server != null) {
+                matchmaker.players(server.players().size());
+            }
+        }
         if (server != null) {
             server.update(dt);
+            relay.update();
+        }
+
+        flash = Math.max(flash - dt * 4.0f, 0.0f);
+
+        if (client == null) {
+            return;
         }
 
         command.set(input);
         client.update(dt, command);
-        flash = Math.max(flash - dt * 4.0f, 0.0f);
+
+        if (client.connected()) {
+            phase = Phase.PLAYING;
+        }
 
         String message;
 
@@ -153,26 +247,123 @@ final class Online implements NetServer.Events {
             read(message);
         }
 
+        if (voice != null) {
+            voice.update(dt, id -> {
+                EntityState state = client.view(id);
+                return state == null ? null : new Vertex(state.x, state.y + ArenaRules.EYE, state.z);
+            });
+        }
+
         show();
         follow();
     }
 
     void close() {
+        if (voice != null) {
+            voice.close();
+        }
         if (client != null) {
             client.close();
         }
+        if (matchmaker != null) {
+            matchmaker.cancel();
+            matchmaker.unhost();
+            matchmaker.update(0.02f);
+        }
         if (server != null) {
             server.close();
+        }
+        if (home != null) {
+            home.close();
+        }
+        if (stack != null) {
+            stack.close();
         }
 
         for (Node node : shown.values()) {
             scene.remove(node);
         }
-        for (Mob mob : mobs.values()) {
-            world.remove(mob);
-        }
         shown.clear();
-        mobs.clear();
+
+        if (rules != null && server != null) {
+            rules.reset(server);
+        }
+    }
+
+    @Override
+    public void found(Matchmaker m, Matchmaker.Found found) {
+        if (found.local) {
+            joinOwn();
+        } else {
+            connect(m.connect(found));
+        }
+    }
+
+    @Override
+    public void hostMatch(Matchmaker m, String match, String mode, int players, int team) {
+        serve(match);
+        m.host(name + "s Spiel", MODE, "default", Math.max(players, 4), false, false, false, match);
+    }
+
+    @Override
+    public void problem(Matchmaker m, String text) {
+        problem = text;
+    }
+
+    private boolean openClientStack() {
+        if (stack == null) {
+            stack = NetStack.open(0, identity);
+
+            if (stack == null) {
+                problem = "kein Netzwerkanschluss frei";
+                return false;
+            }
+        }
+        connectMaster();
+        return true;
+    }
+
+    private void connectMaster() {
+        if (matchmaker == null && config.usable()) {
+            matchmaker = new Matchmaker(stack, config, name).events(this);
+            matchmaker.connect();
+        }
+    }
+
+    private void serve(String match) {
+        gate = new Gate(config.masterSignKey, identity);
+        gate.open = match == null;
+        gate.match = match;
+        stack.secure.serving(true).admission(gate);
+        rules = new ArenaRules(world, hunter, start);
+        server = rules.attach(new NetServer(stack.game()));
+        relay = new VoiceRelay(stack.voice(), server);
+    }
+
+    private void joinOwn() {
+        home = NetStack.open(0, identity);
+
+        if (home == null) {
+            problem = "kein Netzwerkanschluss frei";
+            return;
+        }
+
+        SocketAddress own = new InetSocketAddress("127.0.0.1", stack.port());
+        home.secure.trust(own, identity.publicKey());
+        startClient(home, own);
+    }
+
+    private void connect(SocketAddress address) {
+        if (address != null) {
+            startClient(stack, address);
+        }
+    }
+
+    private void startClient(NetStack through, SocketAddress address) {
+        client = new NetClient(through.game(), address, name).simulation(new Walker(new WorldSolids(world)));
+        voice = new VoiceChat(through.voice(), address, audio);
+        voice.start();
+        phase = Phase.CONNECTING;
     }
 
     private void read(String message) {
@@ -181,6 +372,12 @@ final class Online implements NetServer.Events {
         switch (part[0]) {
             case "treffer" -> flash = 1.0f;
             case "welle" -> seenWave = Integer.parseInt(part[1]);
+            case "erledigt" -> {
+                if (part.length > 1 && part[1].equals(name)) {
+                    kills++;
+                }
+                news.add(message);
+            }
             default -> news.add(message);
         }
 
@@ -201,7 +398,8 @@ final class Online implements NetServer.Events {
             Node node = shown.get(state.id);
 
             if (node == null) {
-                node = scene.add(state.kind == MOB ? mobShape : playerShape, state.kind == MOB ? enemy : friend);
+                boolean mob = state.kind == ArenaRules.MOB;
+                node = scene.add(mob ? mobShape : playerShape, mob ? enemy : friend);
                 shown.put(state.id, node);
             }
 
@@ -224,166 +422,29 @@ final class Online implements NetServer.Events {
         EntityState me = client.own();
 
         if (me != null) {
-            float eye = me.has(EntityState.CROUCHED) ? CROUCH_EYE : EYE;
+            float eye = me.has(EntityState.CROUCHED) ? ArenaRules.CROUCH_EYE : ArenaRules.EYE;
             camera.position(me.x, me.y + eye, me.z);
         }
     }
 
-    EntityState me() {
-        return client.own();
-    }
+    private static InetSocketAddress parse(String text) {
+        String address = text == null || text.isBlank() ? "127.0.0.1" : text.trim();
+        int colon = address.lastIndexOf(':');
+        int port = PORT;
 
-    @Override
-    public void joined(NetServer s, NetPlayer player) {
-        s.broadcast("da|" + player.name);
-        s.send(player, "welle|" + wave);
-    }
-
-    @Override
-    public void left(NetServer s, NetPlayer player, String reason) {
-        s.broadcast("weg|" + player.name);
-    }
-
-    @Override
-    public void cheat(NetServer s, NetPlayer player, String what, float score) {
-        System.err.println("Verdacht bei " + player.name + ": " + what);
-    }
-
-    @Override
-    public void command(NetServer s, NetPlayer player, Command c) {
-        EntityState body = player.entity;
-
-        if (body.has(EntityState.DEAD) || !c.has(Command.FIRE) || !s.ready(player, "schuss", SHOT_EVERY)) {
-            return;
-        }
-
-        double yaw = Math.toRadians(c.yaw);
-        double pitch = Math.toRadians(c.pitch);
-        float eye = body.has(EntityState.CROUCHED) ? CROUCH_EYE : EYE;
-        Shot shot = s.hitscan(player, body.x, body.y + eye, body.z,
-                (float) (Math.cos(yaw) * Math.cos(pitch)), (float) Math.sin(pitch),
-                (float) (Math.sin(yaw) * Math.cos(pitch)), 60.0f);
-
-        if (!shot.hit()) {
-            return;
-        }
-
-        Mob mob = mobs.get(shot.entity);
-
-        if (mob != null) {
-            mob.hurt(DAMAGE);
-            s.send(player, "treffer");
-
-            if (!mob.alive()) {
-                s.broadcast("erledigt|" + player.name);
-            }
-        }
-    }
-
-    @Override
-    public void tick(NetServer s, float dt) {
-        if (mobs.isEmpty() && !s.players().isEmpty()) {
-            wave++;
-            s.broadcast("welle|" + wave);
-
-            for (int i = 0; i < wave * 2 + s.players().size() - 1; i++) {
-                float angle = i * 6.2832f / (wave * 2);
-                spawnMob(s, (float) Math.cos(angle) * 12.0f, (float) Math.sin(angle) * 12.0f);
+        if (colon > 0 && address.indexOf(':') == colon) {
+            try {
+                port = Integer.parseInt(address.substring(colon + 1));
+                address = address.substring(0, colon);
+            } catch (NumberFormatException ignored) {
+                port = PORT;
             }
         }
 
-        for (Mob mob : mobs.values()) {
-            EntityState target = nearest(s, mob.body.position);
-
-            if (target != null) {
-                mob.think(world, new Vertex(target.x, target.y, target.z), dt);
-            }
+        try {
+            return new InetSocketAddress(address, port);
+        } catch (IllegalArgumentException bad) {
+            return null;
         }
-
-        world.update(dt);
-
-        Iterator<Map.Entry<Integer, Mob>> all = mobs.entrySet().iterator();
-
-        while (all.hasNext()) {
-            Map.Entry<Integer, Mob> entry = all.next();
-            Mob mob = entry.getValue();
-            EntityState state = s.entity(entry.getKey());
-
-            if (!mob.alive() || state == null) {
-                world.remove(mob);
-                s.remove(entry.getKey());
-                all.remove();
-                continue;
-            }
-
-            state.position(mob.body.position.x, mob.body.position.y, mob.body.position.z);
-            state.vx = mob.body.velocity.x;
-            state.vy = mob.body.velocity.y;
-            state.vz = mob.body.velocity.z;
-            state.yaw = mob.facing;
-            state.health = (int) Math.ceil(mob.health);
-        }
-
-        for (NetPlayer player : s.players()) {
-            EntityState body = player.entity;
-
-            if (body.health <= 0 && !body.has(EntityState.DEAD)) {
-                body.flags |= EntityState.DEAD;
-                player.data = s.time() + RESPAWN;
-                s.broadcast("gefallen|" + player.name);
-            } else if (body.has(EntityState.DEAD) && player.data instanceof Double && s.time() >= (Double) player.data) {
-                body.flags &= ~EntityState.DEAD;
-                body.health = 100;
-                body.position(start.x, start.y, start.z);
-                body.vx = 0.0f;
-                body.vy = 0.0f;
-                body.vz = 0.0f;
-                player.data = null;
-            }
-        }
-    }
-
-    private void spawnMob(NetServer s, float x, float z) {
-        EntityState state = s.spawn(MOB);
-        Mob mob = new Mob(x, 0.0f, z).name("Gegner");
-
-        mob.speed = 1.5f + wave * 0.2f;
-        mob.sightRange = 60.0f;
-        mob.sightAngle = 360.0f;
-        mob.brain(hunter);
-        mob.onAttack((attacker, damage) -> {
-            EntityState victim = nearest(s, attacker.body.position);
-
-            if (victim != null) {
-                victim.health = Math.max(0, victim.health - (int) damage);
-            }
-        });
-        world.spawn(mob);
-        mobs.put(state.id, mob);
-        state.position(x, 0.0f, z);
-        state.health = (int) mob.health;
-    }
-
-    private static EntityState nearest(NetServer s, Vertex from) {
-        EntityState best = null;
-        float closest = Float.MAX_VALUE;
-
-        for (NetPlayer player : s.players()) {
-            EntityState body = player.entity;
-
-            if (body.has(EntityState.DEAD)) {
-                continue;
-            }
-
-            float dx = body.x - from.x;
-            float dz = body.z - from.z;
-            float distance = dx * dx + dz * dz;
-
-            if (distance < closest) {
-                closest = distance;
-                best = body;
-            }
-        }
-        return best;
     }
 }

@@ -2,6 +2,7 @@ package com.example.engine.ui;
 
 public class Label extends Widget {
     public boolean centred;
+    public boolean right;
     public float size;
     public float[] tint;
     public boolean wrap;
@@ -119,7 +120,8 @@ public class Label extends Widget {
         float top = lines.length == 1 ? middle(text, scale) : y + 2.0f;
 
         for (int i = 0; i < lines.length; i++) {
-            float tx = centred ? x + (width - text.width(lines[i], scale)) * 0.5f : x;
+            float tx = centred ? x + (width - text.width(lines[i], scale)) * 0.5f
+                    : right ? x + width - text.width(lines[i], scale) : x;
             text.draw(lines[i], tx, top + i * line, scale, color);
         }
     }

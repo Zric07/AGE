@@ -92,6 +92,8 @@ public class Renderer {
     private final LightInputs inputs = new LightInputs();
     private LightBuffers lightBuffers;
     private final Particles particles = new Particles();
+    private final Rain rain = new Rain();
+    private List<Vertex> bakedProbes = List.of();
     private final Sky sky = new Sky();
     private final Ssao ssao = new Ssao();
     private final PostProcess post = new PostProcess();
@@ -124,6 +126,8 @@ public class Renderer {
     private StreamRing ring;
     private GpuCulling culler;
     private boolean gpuCulling = true;
+    private static final int CULL_CHECKS = 3;
+    private int cullChecks;
     private int gpuTested;
     private int gpuShown = -1;
     private final Material blades = Material.matt(0.25f, 0.34f, 0.11f);
@@ -161,6 +165,8 @@ public class Renderer {
     public static final String COMPRESSION = "agej.kompression";
     public static final String SHADER_CACHE = "agej.shaderspeicher";
     public static final String FEEDBACK = "agej.rueckmeldung";
+    public static final String GPU_CULLING = "agej.gpuverdeckung";
+    public static final String PERSISTENT = "agej.dauerpuffer";
     private int width = 1;
     private int height = 1;
     private float renderScale = 1.0f;
@@ -221,6 +227,7 @@ public class Renderer {
         post.init(shader);
         env.init(shader);
         particles.init(shader);
+        rain.init(shader);
         volume.init(shader);
         shafts.init(shader);
         temporal.init(shader);
@@ -237,7 +244,19 @@ public class Renderer {
 
     private void detect() {
         gpu = Gpu.detect();
+        GpuGuard.Step step = GpuGuard.choose(gpu, System.getProperty("os.name", ""));
+        GpuGuard.apply(step);
+
+        if (step == GpuGuard.Step.BASIC && gpu.gpuDriven()) {
+            gpu = Gpu.detect();
+        }
+        GpuGuard.start(gpu);
         System.out.println(gpu.describe());
+
+        if (step != GpuGuard.Step.FULL) {
+            System.out.println("Grafik laeuft in der Stufe \"" + step.text + "\" (Grund und Meldungen: "
+                    + GpuGuard.LOG + ", voll erzwingen: -D" + GpuGuard.PROPERTY + "=voll)");
+        }
 
         if (gpu.debug) {
             Modern.listen(Boolean.getBoolean("agej.debug"));
@@ -272,7 +291,7 @@ public class Renderer {
             }
         }
 
-        if (gpu.bufferStorage) {
+        if (gpu.bufferStorage && !"false".equals(System.getProperty(PERSISTENT))) {
             ring = new StreamRing();
 
             for (Batches batches : new Batches[] { solid, transparent, shadows, captured, moving }) {
@@ -280,7 +299,7 @@ public class Renderer {
             }
         }
 
-        if (gpu.gpuDriven() && Modern.storageAlignment() <= 256) {
+        if (gpu.gpuDriven() && Modern.storageAlignment() <= 256 && !"false".equals(System.getProperty(GPU_CULLING))) {
             try {
                 culler = new GpuCulling();
                 culler.init(shader);
@@ -303,8 +322,48 @@ public class Renderer {
         return gpuCulling && culler != null;
     }
 
+    public void refresh(Scene scene) {
+        if (this.scene == null || !sameProbes(scene.probes()) || env.probeCount() != scene.probes().size()) {
+            bake(scene);
+            return;
+        }
+
+        this.scene = scene;
+        resetState();
+        textures.keepOnly(scene);
+        textures.request(scene);
+        boneBuffers.keepOnly(scene);
+        cells.update(scene.nodes());
+        ground.prepare(scene.terrain);
+        atlas.forget();
+        volume.markAll();
+        java.util.Arrays.fill(mirrorsDirty, true);
+        watch.reset();
+        watch.watch(scene.nodes(), scene.lights(), this::changed);
+        shadowSun = null;
+        resetState();
+        backToScreen();
+    }
+
+    private boolean sameProbes(List<Vertex> probes) {
+        if (probes.size() != bakedProbes.size()) {
+            return false;
+        }
+        for (int i = 0; i < probes.size(); i++) {
+            if (probes.get(i).subtract(bakedProbes.get(i)).length() > 0.001f) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     public void bake(Scene scene) {
         this.scene = scene;
+        bakedProbes = new ArrayList<>();
+
+        for (Vertex probe : scene.probes()) {
+            bakedProbes.add(probe.copy());
+        }
 
         resetState();
         textures.keepOnly(scene);
@@ -537,8 +596,11 @@ public class Renderer {
     public void draw(Scene scene, Camera camera, int width, int height, float dt) {
         clock.begin();
         adaptResolution();
+        GlError.check("vor dem Bild (Laden oder Spielcode)");
         drawFrame(scene, camera, width, height, dt);
         clock.end();
+        guard();
+        GpuGuard.stage("Spielablauf");
     }
 
     private void adaptResolution() {
@@ -757,6 +819,12 @@ public class Renderer {
         particles.draw(scene, camera.position, view, lens, ssao.depthTexture(), width, height, lightInputs(width, height), volume);
         done("Teilchen");
 
+        if (scene.rain > 0.001f) {
+            profiler.begin("Regen");
+            rain.draw(scene, camera.position, view, lens, ssao.depthTexture(), width, height, ambientUp());
+            done("Regen");
+        }
+
         profiler.begin("Durchsichtiges");
         drawTransparent(camera.position, lens, view);
         done("Durchsichtiges");
@@ -839,6 +907,9 @@ public class Renderer {
         setFloat(target, "uFog", scene.fog);
         setVertex(target, "uFogColor", scene.fogColor());
         setVertex(target, "uFogSun", scene.atmosphere ? scene.fogSun : ZERO);
+        setFloat(target, "uRainFall", scene.rain);
+        setFloat(target, "uFlash", scene.lightning);
+        setFloat(target, "uOvercast", scene.overcast);
 
         glEnable(GL_DEPTH_TEST);
         glDepthFunc(GL_LESS);
@@ -1034,6 +1105,10 @@ public class Renderer {
         viewScale = Math.min(Math.max(scale, 0.25f), 2.0f);
     }
 
+    public void rainAmount(float share) {
+        rain.amount(share);
+    }
+
     public void grassDensity(float share) {
         grass.density = Math.min(Math.max(share, 0.0f), 2.0f);
     }
@@ -1170,6 +1245,7 @@ public class Renderer {
         Modern.labels(false);
 
         particles.destroy();
+        rain.destroy();
         profiler.destroy();
         sky.destroy();
         ssao.destroy();
@@ -1257,9 +1333,42 @@ public class Renderer {
     private void done(String where) {
         profiler.end();
 
-        if (frame % 240 == 1) {
+        if (frame < GpuGuard.WATCHED_FRAMES || frame % 240 == 1) {
             GlError.check(where);
         }
+    }
+
+    private void guard() {
+        GpuGuard.Step next = GpuGuard.review();
+
+        if (next == null || next.ordinal() < GpuGuard.Step.SIMPLE.ordinal()) {
+            return;
+        }
+
+        if (culler != null) {
+            culler.destroy();
+            culler = null;
+        }
+        if (feedback != null) {
+            feedback.destroy();
+            feedback = null;
+            int plain = shader.load("default");
+            glDeleteProgram(program);
+            program = plain;
+            locations.remove(plain);
+            assignUnits();
+        }
+        if (ring != null) {
+            for (Batches batches : new Batches[] { solid, transparent, shadows, captured, moving }) {
+                batches.stream(null);
+            }
+            ring.destroy();
+            ring = null;
+        }
+        if (next.ordinal() >= GpuGuard.Step.SAFE.ordinal()) {
+            GpuGuard.log("Texturkompression und Shaderspeicher sind ab dem naechsten Start aus.");
+        }
+        resetState();
     }
 
     private void resetState() {
@@ -1595,6 +1704,24 @@ public class Renderer {
         glEnable(GL_CULL_FACE);
     }
 
+    private void checkCulling(Matrix view, Matrix projection) {
+        cullChecks++;
+        culler.cull(solid, view, projection, NEAR_PLANE, false);
+        int tested = culler.tested();
+        int inView = culler.survivors();
+        culler.cull(solid, view, projection, NEAR_PLANE, true);
+        int kept = culler.survivors();
+
+        if (tested >= 20 && inView == 0) {
+            GpuGuard.fault("Selbsttest GPU-Verdeckung", "Sichtpruefung auf der Grafikkarte behaelt 0 von " + tested + " Teilen");
+        } else if (inView >= 50 && kept == 0) {
+            GpuGuard.fault("Selbsttest GPU-Verdeckung", "Verdeckung versteckt alle " + inView + " sichtbaren Teile");
+        } else if (cullChecks == CULL_CHECKS) {
+            GpuGuard.log("Selbsttest GPU-Verdeckung bestanden: " + kept + " von " + inView + " im Bild sichtbar, " + tested
+                    + " geprueft");
+        }
+    }
+
     private void drawDepth(Matrix view, Matrix projection) {
         glUseProgram(depthProgram);
         glColorMask(false, false, false, false);
@@ -1612,6 +1739,10 @@ public class Renderer {
             solid.upload();
             ssao.copyDepth(post.sceneFbo());
             culler.pyramid(ssao.depthTexture(), width, height);
+
+            if (cullChecks < CULL_CHECKS) {
+                checkCulling(view, projection);
+            }
             culler.cull(solid, view, projection, NEAR_PLANE, true);
             gpuTested = culler.tested();
             post.begin();
@@ -1774,6 +1905,9 @@ public class Renderer {
         setFloat("uTime", scene.clock);
         setVertex("uWind", scene.wind);
         setFloat("uRain", scene.wetness);
+        setFloat("uRainFall", scene.rain);
+        setFloat("uFlash", scene.lightning);
+        setFloat("uOvercast", scene.overcast);
 
         if (!scene.waters().isEmpty()) {
             Water first = scene.waters().get(0);

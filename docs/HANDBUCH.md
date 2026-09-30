@@ -11,13 +11,15 @@ Das Projekt ist in zwei Teile getrennt:
   Spiel ist ein eigenes Paket und benutzt nur, was es aus der Engine
   braucht.
 
-Drei Spiele liegen schon bei:
+Drei Spiele, eine Testwelt und ein Oberflaechen-Beispiel liegen schon bei:
 
 | Spiel | Paket | zeigt |
 |-------|-------|-------|
 | Ueberlebe die Nacht | `game.night` | grosses Spiel: Menues, Mehrspieler, Karten, Musik |
 | Kristalle sammeln | `game.collector` | kleinstes Spiel: Welt, Spieler, Gegenstaende, Anzeige |
 | Arena | `game.arena` | Gegner in Wellen, Leben, Schiessen, Hauptmenue, Pause, Einblendungen |
+| Testwelt | `game.testwelt` | kleine Landschaft: Tageszeit, Wetter, Regen, Gewitter zum Ausprobieren |
+| Oberflaechen-Beispiel | `game.menue` | Hauptmenue und Anzeige aus dem Oberflaechen-Editor, per Name im Code verbunden |
 
 ```
 mvn compile exec:java     starten (com.example.game.Main)
@@ -26,9 +28,17 @@ mvn package               lauffaehiges Jar in target/
 mvn package -Pbacken      dazu Texturen und Detailstufen vorab backen
 mvn verify -Pinstaller    Spiel mit eigener Java-Laufzeit (Kapitel 29)
 mvn compile exec:java -Dexec.mainClass=com.example.game.EditorMain -Dexec.args=dorf
-                          Welteneditor (Kapitel 29)
+                          Editor (Kapitel 29)
 mvn compile exec:java -Dexec.mainClass=com.example.game.AnimationEditorMain -Dexec.args=held
-                          Animationseditor (Kapitel 32)
+                          derselbe Editor, gleich im Bereich Animation (Kapitel 32)
+mvn compile exec:java -Dexec.mainClass=com.example.game.TestweltMain
+                          Testwelt: Tageszeit und Wetter ausprobieren (Kapitel 34)
+mvn compile exec:java -Dexec.mainClass=com.example.game.MenueDemoMain
+                          Oberflaechen-Beispiel: Menue und Anzeige (Kapitel 35)
+mvn compile exec:java -Dexec.mainClass=com.example.engine.online.MasterServer
+                          Vermittlung: Serverliste, Spielersuche (Kapitel 33)
+mvn compile exec:java -Dexec.mainClass=com.example.game.arena.ArenaServer
+                          dedizierter Arena-Server (Kapitel 33)
 ```
 
 ---
@@ -44,12 +54,16 @@ AGEJ/
       engine/               die Engine - hier aendert ein Spiel nichts
       game/                 die Spiele
           Main.java         waehlt, welches Spiel startet
-          EditorMain.java   startet den Welteneditor
-          AnimationEditorMain.java  startet den Animationseditor
+          EditorMain.java   startet den Editor
+          AnimationEditorMain.java  startet den Editor im Bereich Animation
+          TestweltMain.java startet die Testwelt (Kapitel 34)
+          MenueDemoMain.java startet das Oberflaechen-Beispiel (Kapitel 35)
           night/            Ueberlebe die Nacht
           collector/        Kristalle sammeln
           arena/            Arena
-  src/main/resources/       shaders/, worlds/, models/, animations/, sounds/, music/, lang/
+          testwelt/         Testwelt: Landschaft, Tageszeit, Wetter
+          menue/            Oberflaechen-Beispiel
+  src/main/resources/       shaders/, worlds/, models/, animations/, sounds/, music/, lang/, ui/
   src/test/java/            Pruefungen
 ```
 
@@ -87,7 +101,8 @@ engine.database        Database, Table, Row
 engine.ui              Window, Input, Gamepad, Controls, Language, Gui, Menus,
                        Theme, Frame, Panel, Spacer, Tabs, Widget, Label,
                        Button, TextField, Checkbox, Radio, RadioGroup,
-                       Slider, Dropdown, Bar, Text, FontAtlas
+                       Slider, Dropdown, Bar, Menu, ValueField, Splitter,
+                       Pointer, Text, FontAtlas
 engine.audio           Audio, Voice, Bus, Sound, SoundEvent, Music, Wav,
                        SoundSpot, ReverbZone
 engine.net             Multiplayer, GameServer, Member, Room, Peer, LanGame,
@@ -96,7 +111,8 @@ engine.netcode         NetServer, NetClient, NetPlayer, Command, EntityState,
                        Snapshot, Walker, Simulation, Solids, History, Hitboxes,
                        Shot, AntiCheat, Link, UdpTransport, SimulatedNetwork,
                        BitWriter, BitReader (Actionspiele, Kapitel 28)
-engine.editor          Editor, WorldDocument, Lens (Welteneditor, Kapitel 29),
+engine.editor          Editor, EditorShell, Outline, Inspector, AnimationWorkspace,
+                       WorldDocument, Lens (Editor, Kapitel 29),
                        EditorPanels, AssetBrowser, Thumbnails, MaterialBlock,
                        MaterialPanel, TerrainPanel, TimelinePanel, TimelineView
                        (Kapitel 31)
@@ -113,6 +129,12 @@ engine.jobs            Jobs (Helfer auf mehreren Kernen, Kapitel 29)
                        Neu in engine.model: MotionDatabase, MotionMatching,
                        AnimationGraph; in engine.editor: GraphView,
                        AnimationEditor (Kapitel 32)
+engine.online          SecureTransport, NatTransport, Relay, PortMapping, Mux, NetStack,
+                       Messenger, MasterServer, Matchmaker, Ticket, Gate, Rating,
+                       ServerHost, Identity, Crypto, OnlineConfig (Kapitel 33)
+engine.voice           VoiceChat, VoiceRelay, SpeechCodec, Microphone, VoiceInput (Kapitel 33)
+engine.platform        Platform, SteamPlatform, LocalPlatform, Achievements, Cloud,
+                       Workshop, Saves (Kapitel 33)
 ```
 
 **Die Richtung ist fest:** `game` darf alles aus `engine` benutzen,
@@ -124,6 +146,7 @@ Spielbestimmtes mehr enthaelt, wandert es in die Engine.
 **Pruefungen.** `Tests` startet alle Gruppen nacheinander:
 `PhysicsTest`, `DynamicsTest`, `UiTest`, `WorldTest`, `GameTest`,
 `AnimTest`, `MotionTest`, `MatchingTest`, `NavTest`, `AiTest`, `SystemsTest`, `NetcodeTest`,
+`OnlineTest`, `VoiceTest`, `PlatformTest`,
 `ToolsTest`, `EditingTest`, `ModelTest`, `FbxTest`, `RenderTest`, `NetTest`,
 `DatabaseTest`, `AudioTest`, `NightTest` und
 die Grafikgruppen.
@@ -882,6 +905,7 @@ grade     <saettigung> <kontrast> [waerme] [toenung]   Farbabstimmung, 1 1 0 0 =
 lut       <bild.png>                 Farbtabelle (Breite = Hoehe x Hoehe, etwa 1024 x 32)
 motionblur <0..1>                    Bewegungsunschaerfe
 rain      <0..1>                     die ganze Welt nass: dunkler, glaenzend, spiegelt
+                                     (fallenden Regen macht weather regen)
 
 material  <name> <r g b> <metallisch> <rauheit> [leucht r g b]
 specular  <0..1>                     auf das zuletzt genannte material
@@ -899,6 +923,10 @@ mesh      <name> rounded <groesse> <radius> <teilung>
 mesh      <name> sphere <ringe> <segmente>
 mesh      <name> obj <pfad>
 mesh      <name> trunk|crown|rock [samen]   Baumstamm, Baumkrone oder Stein, erzeugt
+mesh      <name> tree|treeleaves [samen] [hoehe]        Laubbaum: Holz oder Blaetter (Kapitel 34)
+mesh      <name> spruce|spruceneedles [samen] [hoehe]   Fichte: Holz oder Nadeln
+mesh      <name> bush|bushwood [samen] [hoehe]          Busch: Blaetter oder Zweige
+mesh      <name> boulder [samen]     Felsbrocken mit Bruchflaechen
 model     <pfad.glb> <x y z> [name]  glTF-Modell (Kapitel 13); rotate/scale/play/collider wirken darauf
 play      <animation> [einmal]       Animation des letzten model abspielen
 object    <form> <material> <x y z> [name]
@@ -925,24 +953,33 @@ vehicle   <x y z> [richtung]         Auto mit vier gefederten Raedern (Farbe: le
 light     <x y z> <r g b> <reichweite> [schattenlos]      Laterne: etwa 25 13 5.5
 spot      <x y z> <richtung x y z> <r g b> <reichweite> <winkel> [schattenlos]
 particles <x y z> <richtung x y z> <streuung> <r g b> <groesse> [dauer] [rate] [art]
-                                     art: glut (Standard), funken, feuer, rauch
+                                     art: glut (Standard), funken, feuer, rauch, staub, blaetter
 fire      <x y z> [groesse] [licht]  Feuer mit Rauch und flackerndem Licht (licht 0 = ohne)
 smoke     <x y z> [groesse] [rate] [r g b]   Rauchsaeule
 sparks    <x y z> [richtung x y z] [rate]    Funken, prallen an Boden und Waenden ab
+addon     <art> [name=wert ...]      Erweiterung am letzten object/model: streuen (Gras, Blumen,
+                                     Steine, Bueschen) oder ausstossen (Rauch, Feuer, Funken, Staub,
+                                     Blaetter, Glut); an=0 schaltet aus (Kapitel 35)
 
 time      <stunde>                   echter Himmel mit Tageszeit (statt sky/sun/moon)
 daylength <minuten>                  so lange dauert ein ganzer Tag; ohne: Zeit steht
 clouds    <0..1>                     Wolken
+weather   <art> [wechsel_min] [uebergang_s]   Wetter: klar, heiter, wolkig, bedeckt, regen,
+                                     gewitter; steuert Wolken, Regen, Naesse, Wind, Blitze
+                                     (Kapitel 34); wechsel_min > 0 = wechselt von selbst
 wind      <x y z>                    Wind fuer Gras, Blaetter, Wolken und Wellen (m/s)
-terrain   <punkte> <abstand> <hoehe> <samen>     Gelaende erzeugen (punkte = 129, 257, 513, 1025 ...)
+terrain   <punkte> <abstand> <hoehe> <samen> [form]  Gelaende erzeugen (punkte = 129, 257, 513, 1025 ...);
+                                     form: leer, flach, huegel, berge, insel, tal, gemischt (Standard)
 terrain   <bild.png> <abstand> <hoehe> [tiefste]  oder aus einem Graubild (16 Bit empfohlen)
 terrainlayer <material> <meter> [hoehe_von hoehe_bis] [neigung_von neigung_bis]
                                      Bodenart; die erste deckt alles, jede weitere malt darueber
 terrainpaint <bild.png>              gemalte Bodenarten (RGBA), nach den terrainlayer (Kapitel 31)
 grass     <bodenart> <halme je m2> [hoehe] [reichweite]
 grasscolor <r g b>
+grassalso <bodenart> <anteil 0..1>  Gras auch auf einer zweiten Bodenart, duenner (Waldrand, Lichtung)
 water     <hoehe> <x1 z1> <x2 z2> [klarheit] [wellen]  See oder Meer als Rechteck
 watercolor <r g b>                   Farbe des letzten water
+waterfoam <0..1>                     Schaum am Ufer und auf Wellen des letzten water (Standard 1)
 sway      <staerke>                  Material wiegt sich im Wind (Stamm 0.0015, Laub 0.004)
 translucency <0..1>                  Licht scheint durch (Laub)
 plant     <form> <material> <anzahl> <x1 z1> <x2 z2> [bodenart] [groesse_min groesse_max] [abstand] [neigung]
@@ -1249,6 +1286,43 @@ Schirmen waechst sie mit (4K: doppelt), dazu kommt die eigene Groesse
 aus den Optionen (`graphics.uiScale`, 75 bis 200 %). Grosse Schrift und
 hohe Aufloesung nehmen automatisch eine zweite, groessere Zeichenkarte
 - Ueberschriften bleiben scharf.
+
+Werkzeuge mit vielen Feldern wirken mit etwas kleineren Bausteinen
+ruhiger. `uiDensity` im eigenen `Game` verkleinert alles gemeinsam
+(Schrift, Knoepfe, Abstaende), die Einstellung aus den Optionen gilt
+weiter obendrauf:
+
+```java
+uiDensity = 0.7f;                 // im Konstruktor: 70 %, der Editor nutzt das
+gui.theme.studio();               // dunkles, ruhiges Aussehen mit blauer Auswahl
+```
+
+### Aussehen, Leisten und Trenner
+
+| Baustein | macht |
+|----------|-------|
+| `Theme` | alle Farben und Abstaende; `studio()` schaltet auf das dunkle Werkzeug-Aussehen um |
+| `theme.buttonOn` | Flaeche ausgewaehlter Knoepfe (Reiter, Werkzeuge); leer = wie normale Knoepfe |
+| `frame.inset(seite, oben)` | eigener Innenrand, etwa fuer schmale Menue- und Statusleisten |
+| `Splitter` | Trennlinie zum Ziehen; `new Splitter(true)` aendert Breiten, `false` Hoehen, `onMove((x, y) -> ...)` meldet die Maus |
+| `Pointer` | Form des Mauszeigers: Pfeil, Schreibstrich ueber Textfeldern, Doppelpfeil ueber Trennern und Reglern; `Game` stellt ihn selbst ein |
+| `Box` | freier Rahmen: Kinder mit fester Lage und Anker (`place(teil, x, y, b, h, waagerecht, senkrecht)`), Farbe, Rand |
+| `Picture` | Bild aus `/textures/` in der Oberflaeche, haelt das Seitenverhaeltnis |
+| `Layout` | eine im Editor gebaute Oberflaeche (`/ui/<name>.ui`), siehe Kapitel 35 |
+| `slider.show(wert)` | stellt den Regler still um, ohne `onChange` auszuloesen (zum Nachfuehren von aussen) |
+
+### Wem gehoert der Mauszeiger?
+
+Spiele mit Menueseiten (Hauptmenue, Optionen) fangen den Mauszeiger
+ein, sobald keine Seite offen ist - so dreht die Maus die Kamera. Werkzeuge
+und Testprogramme steuern den Zeiger lieber selbst:
+
+```java
+menusControlCursor = false;       // im Konstruktor; Editor und Testwelt tun das
+```
+
+Dann gibt `Game` den Zeiger nur frei, solange eine Menueseite (etwa die
+Optionen) offen ist, und stellt danach wieder her, wie es vorher war.
 
 ### Fokus: ohne Maus bedienen
 
@@ -2799,6 +2873,9 @@ Weg durch die Luft hat. Daraus folgen von selbst:
 * nachts Mond und Sterne; unter etwa -4 Grad Sonnenhoehe uebernimmt der
   Mond das Hauptlicht (`scene.moonStrength`).
 
+Wolken, Regen, Nebel und Gewitter steuert am bequemsten das Wetter
+(`Weather`, Kapitel 34).
+
 Aendert sich das Licht, rechnen sich Lichtproben und Spiegelungen von
 selbst neu - verteilt ueber mehrere Bilder, damit nichts ruckelt.
 `scene.sun(...)` oder `sky` in der Weltdatei schalten zurueck auf den
@@ -2868,6 +2945,8 @@ for (float[] stelle : wald.spots(60, 1)) {
   genauso setzen.
 * Viele gleiche Baeume werden gebuendelt und bekommen Detailstufen
   (Kapitel 24) - die Beispielwelt hat rund 2000 Baeume.
+* Deutlich echter wirken die gewachsenen Baeume aus Kapitel 34
+  (`Trees`: Laubbaum, Fichte, Busch) und `Plants.boulder`.
 
 ### Regionen nachladen
 
@@ -3508,14 +3587,17 @@ Die Pruefungen in `NetcodeTest` laufen alle so.
 
 ### Arena online
 
-Im Hauptmenue der Arena: **Online eroeffnen** startet den Server im
+Im Hauptmenue der Arena: **Schnelles Spiel** sucht ueber die Vermittlung
+Mitspieler, **Serverliste** zeigt offene Server (Kapitel 33).
+**Online eroeffnen** startet den Server im
 eigenen Spiel (UDP-Anschluss 7790) und tritt selbst bei. Andere tragen
 die Adresse des Rechners ein (z. B. `192.168.0.20` oder
 `192.168.0.20:7790`) und waehlen **Online beitreten**. Gemeinsam
 kaempft man gegen Wellen von Gegnern, die nur der Server steuert;
 Schuesse werden mit Zeitausgleich geprueft, wer faellt, steht nach 3 s
 wieder auf. Die Anzeige oben links zeigt Ping, Verlust, Spielerzahl und
-Datenrate.
+Datenrate. Mit **V** spricht man (Sprachchat); alle Verbindungen sind
+verschluesselt.
 
 ---
 
@@ -3527,7 +3609,8 @@ nachvollziehen und das fertige Spiel verteilen.
 
 | Werkzeug | wo | wofuer |
 |----------|----|--------|
-| Welteneditor | `engine.editor`, Start `game.EditorMain` | Welten mit der Maus bauen statt Text tippen |
+| Editor | `engine.editor`, Start `game.EditorMain` | Welten, Gelaende, Animationen und Filme mit der Maus bauen |
+| Testwelt | `game.testwelt`, Start `game.TestweltMain` | Landschaft, Tageszeit und Wetter ausprobieren (Kapitel 34) |
 | Datenzugriff | `engine.assets.Resources` | Dateien aus dem Quellordner oder dem Jar |
 | Backen | `engine.assets.AssetBaker`, `mvn package -Pbacken` | Texturen und Detailstufen vorab, Welten pruefen |
 | Neuladen | `engine.tools.HotReload` | Shader, Texturen, Sprachen, Welten im laufenden Spiel |
@@ -3536,58 +3619,122 @@ nachvollziehen und das fertige Spiel verteilen.
 | Helfer | `engine.jobs.Jobs` | Arbeit auf mehrere Prozessorkerne verteilen |
 | Installer | `mvn verify -Pinstaller` | Spiel mit eigener Java-Laufzeit zum Weitergeben |
 
-### Der Welteneditor
+### Der Editor
+
+Welten, Gelaende, Animationen und Zwischensequenzen bearbeitet man in
+**einem** Editor:
 
 ```
 mvn compile exec:java -Dexec.mainClass=com.example.game.EditorMain -Dexec.args=dorf
+mvn compile exec:java -Dexec.mainClass=com.example.game.AnimationEditorMain -Dexec.args=held
 ```
 
-Ohne Namen oeffnet er `default`. Gibt es die Welt noch nicht, beginnt er
-mit Himmel, Sonne und Boden. Gestartet wird aus dem Projektordner, dann
-speichert `Strg+S` direkt nach `src/main/resources/worlds/<name>.world`.
+Der zweite Befehl oeffnet denselben Editor gleich im Bereich *Animation*.
+Ohne Namen oeffnet er die Welt `default`. Gibt es die Welt noch nicht,
+beginnt er mit Himmel, Sonne und Boden. Gestartet wird aus dem
+Projektordner, dann speichert *Datei, Speichern* direkt nach
+`src/main/resources/worlds/<name>.world`.
 
 ```
-+-------------------------------------------------------------+
-| Speichern  Rueckgaengig  Wiederholen  Raster  Probespielen  |
-| + Wuerfel  + Kugel  + Licht  + Startpunkt                   |
-+----------+---------------------------------+----------------+
-| Inhalt   |                                 | Eigenschaften  |
-| kiste 82 |        die Welt, wie im Spiel   | Zeilen des     |
-| lampe 89 |        Punkte = Lichter, Start- | Eintrags zum   |
-| ...      |        punkte, Sonden, Zonen    | Bearbeiten     |
-+----------+---------------------------------+----------------+
-| dorf *  |  kiste (1.25 0.50 0.00)  |  Verschieben X          |
-+-------------------------------------------------------------+
++------------------------------------------------------------------------+
+| Datei Bearbeiten Einfuegen Ansicht Hilfe | Welt Gelaende Animation     |
+|                                          | Zeitleiste  | Kamera Spielen|
++--------------+-----------------------------------------+---------------+
+| Szene        | Verschieben Drehen Skalieren  Raster    | Eigenschaften |
+|  - Objekte   |                                         | Name          |
+|     kiste    |          die Welt, wie im Spiel         | Position X Y Z|
+|  - Lichter   |                                         | Drehung X Y Z |
+|     lampe    |                                         | Groesse X Y Z |
+| Dateien      |                                         | Material      |
++--------------+-----------------------------------------+---------------+
+| dorf *  |  Objekt kiste (1.25 0.50 0.00)                                 |
+| Linksklick: auswaehlen - Ziehen: verschieben - Tab: Kamera - F1: Hilfe  |
++------------------------------------------------------------------------+
 ```
 
-| Eingabe | Wirkung |
+**Alles ist anklickbar.** Jede Funktion steht in einem Menue oder auf
+einem Knopf; Tastenkuerzel sind nur eine Abkuerzung und stehen im Menue
+daneben. Bleibt die Maus kurz auf einem Knopf oder Feld, erklaert ein
+Hinweis, was er tut. Unten steht immer, was Maus und Tasten gerade
+bewirken. *Hilfe, Erste Schritte* (oder F1) fuehrt beim ersten Start
+durch den Editor.
+
+**Leisten nach Wunsch.** Die Linien zwischen der Welt und den Leisten
+(links, rechts, ueber der Zeitleiste, im Bereich Animation auch ueber
+dem Graphen) lassen sich mit der Maus ziehen; der Zeiger wird dort zum
+Doppelpfeil. Die Breiten merkt sich der Editor fuer den naechsten Start.
+*Ansicht, Seitenleisten* blendet beide Seiten aus. Alles ist dunkel und
+kompakt gehalten, die Auswahl ist blau.
+
+**Zwei Modi, eine Taste: Tab.**
+
+| Modus | Maus | Tasten |
+|-------|------|--------|
+| **Mauszeiger** (Start) | Menues, Felder und Knoepfe bedienen; in der Welt auswaehlen und ziehen | rechte Maus halten: kurz umsehen, dabei `W A S D` |
+| **Kamera** (nach Tab) | umsehen ohne Taste; Klick waehlt, was im Kreuz liegt | `W A S D` fliegen, `Q E` runter/hoch, Umschalt schnell, Rad Tempo |
+
+Oben in der Mitte steht, in welchem Modus man ist. `Tab` oder `Esc`
+wechselt zurueck zum Mauszeiger; der Knopf *Kamera (Tab)* oben rechts tut
+dasselbe.
+
+**Bereiche.** Oben in der Mitte waehlt man, woran man arbeitet. Jeder
+Bereich zeigt nur, was er braucht:
+
+| Bereich | Inhalt |
+|---------|--------|
+| Welt | Teile setzen, verschieben, drehen, skalieren und einstellen |
+| Formen | Gelaende und Objekte mit dem Pinsel formen, Gelaende bemalen (Kapitel 31 und 35) |
+| Animation | Zustaende und Uebergaenge einer Figur, live ausprobieren (Kapitel 32) |
+| Zeitleiste | Zwischensequenzen (Kapitel 31) |
+| Oberflaeche | Menues und Anzeigen per Ziehen und Ablegen (Kapitel 35) |
+
+**Teile bearbeiten.**
+
+* *Einfuegen* setzt Wuerfel, Kugel, Licht, Figur oder Startpunkt vor die
+  Kamera; Modelle, Bauteile und Texturen kommen aus dem Reiter *Dateien*.
+* Links in der *Szene* stehen alle Teile nach Gruppen (Objekte, Figuren,
+  Lichter, Effekte, Spielpunkte). Das Suchfeld filtert, ein zweiter
+  Klick auf einen Eintrag faehrt die Kamera hin.
+* Die Werkzeugleiste ueber der Welt waehlt, was Ziehen bewirkt:
+  **Verschieben** (auf dem Boden), **Drehen** (nach links/rechts ziehen)
+  oder **Skalieren** (nach oben/rechts ziehen). Die farbigen Pfeile
+  wirken nur auf ihre Achse (rot X, gruen Y, blau Z).
+* Rechts unter *Eigenschaften* stehen Name, Position, Drehung und Groesse
+  als Zahlenfelder (Enter uebernimmt), dazu Material, *Als Bauteil
+  speichern*, die *Erweiterungen* (Gras, Steine, Rauch ..., Kapitel 35) und
+  bei Figuren der Animationsgraph. Unter *Erweitert:
+  Textzeilen* bearbeitet man die Zeilen der Weltdatei direkt.
+* Umschalt+Klick nimmt Teile dazu, Ziehen im Leeren zieht einen Rahmen.
+
+| Kuerzel (freiwillig) | Wirkung |
 |---------|---------|
-| Maus links | Teil auswaehlen (Objekte am Umriss, alles andere am Punkt) |
-| Pfeilspitze ziehen | entlang der Achse verschieben (rot X, gruen Y, blau Z) |
-| rechte Maus halten | umsehen; dabei `W A S D` fliegen, `Q E` runter/hoch, Umschalt schnell, Rad Tempo |
-| Rad ohne rechte Maus | vor- und zurueckfahren |
-| `G` / `R` / `S` | verschieben / drehen / skalieren mit der Maus, wie in Blender |
-| `X` `Y` `Z` | waehrend `G R S`: nur diese Achse (noch einmal: wieder frei) |
-| Maus links oder Eingabe | bestaetigen |
-| Esc oder rechte Maus | abbrechen, alles springt zurueck |
+| `Tab` | Mauszeiger / Kamera |
+| `F1` | Erste Schritte |
+| `F5` | probespielen, `F5` oder Esc zurueck |
+| `F` | Kamera zur Auswahl |
+| `Strg+S` / `Strg+Z` / `Strg+Y` | speichern / rueckgaengig / wiederholen (200 Schritte) |
+| `Strg+D` / `Entf` / `Strg+A` | verdoppeln / loeschen / alles waehlen |
+| `G` / `R` / `S`, dann `X Y Z` | verschieben / drehen / skalieren wie in Blender, nur eine Achse |
 | `Strg` halten | Raster kurz umschalten (0,25 m, 15 Grad, 0,1 fach) |
-| `Entf` / `Strg+D` | loeschen / verdoppeln |
-| `Strg+Z` / `Strg+Y` | rueckgaengig / wiederholen (200 Schritte) |
-| `F` | Kamera auf die Auswahl |
-| `F5` | probespielen: Welt frisch laden, laufen, springen, Physik; `F5` oder Esc zurueck |
+| `T` | Bereich Formen an/aus |
+
+**Datei-Menue.** *Neue Welt* und *Welt oeffnen* wechseln die Welt, ohne
+den Editor zu schliessen (Ungespeichertes landet vorher in
+`editor-sicherung/`). *Speichern* sichert Welt, Gelaende und Animation
+zusammen.
 
 **Wie er arbeitet.** Der Editor aendert die Weltdatei selbst, Zeile fuer
 Zeile. Kommentare, Leerzeilen, Reihenfolge und Abstaende bleiben, wie
 sie sind; beim Verschieben werden nur die drei Zahlen ersetzt. Deshalb
 kann man jederzeit weiter von Hand in der Datei arbeiten - speichert man
-sie im Texteditor, laedt der Welteneditor sie neu.
+sie im Texteditor, laedt der Editor sie neu.
 
 Ein **Eintrag** ist eine platzierbare Zeile (`object`, `model`, `light`,
 `spot`, `spawn`, `player`, `probe`, `zone`, `sound`, `decal`, `fire`,
 `smoke`, `sparks`, `particles`, `vehicle`, `ragdoll`) mit den Zeilen,
 die direkt darunter zu ihr gehoeren (`rotate`, `scale`, `collider`,
 `item`, `body`, `play`, `feet`, `look`, `face`, `adopt`, `graph`, `decalnormal`).
-Im Feld "Eigenschaften" stehen genau diese Zeilen; aendern und
+Unter *Erweitert: Textzeilen* stehen genau diese Zeilen; aendern und
 "Uebernehmen" baut die Welt neu. Ein Tippfehler zeigt sich unten mit
 Zeilennummer, die alte Welt bleibt stehen, bis die Zeile stimmt.
 
@@ -3607,7 +3754,11 @@ Formen und Stoffe der Hauptwelt benutzen; sie bearbeitet man weiter als
 Text, der Editor zeigt nur die Hauptwelt.
 
 **Eigener Editor.** `Editor` ist ein normales `Game`. Ein Spiel kann
-davon erben und eigene Knoepfe oder Pruefungen ergaenzen. Das
+davon erben und eigene Knoepfe oder Pruefungen ergaenzen. Die Bausteine
+der Oberflaeche sind auch fuer Spiele da: `Menu` (Menue mit Eintraegen,
+Kuerzel-Hinweis, gesperrten und angehakten Eintraegen), `ValueField`
+(Zahlenfeld, Enter uebernimmt), `TextField.onDone(...)` und
+`widget.tip("...")` fuer Hinweise beim Draufzeigen. Das
 Dokument ist auch ohne Fenster nutzbar:
 
 ```java
@@ -4022,7 +4173,7 @@ Mehrere Tuecher rechnen gleichzeitig auf mehreren Kernen (Kapitel 29).
 
 ## 31. Werkzeuge fuer Welten, Filme und gekaufte Modelle
 
-Dieses Kapitel baut auf Kapitel 29 auf. Der Welteneditor formt und bemalt
+Dieses Kapitel baut auf Kapitel 29 auf. Der Editor formt und bemalt
 jetzt das Gelaende, waehlt mehrere Teile auf einmal, speichert Gruppen als
 wiederverwendbare Bauteile, hat einen Materialeditor mit Vorschaukugel,
 eine Dateiuebersicht mit Vorschaubildern und eine Zeitleiste fuer
@@ -4030,12 +4181,12 @@ Zwischensequenzen. Ausserdem liest die Engine FBX-Dateien.
 
 | Werkzeug | Aufruf im Editor | Ergebnis in den Dateien |
 |----------|------------------|-------------------------|
-| Gelaende formen und bemalen | Knopf *Gelaende* oder `T` | `<welt>_hoehe.png`, `<welt>_farbe.png`, `terrain`, `terrainpaint` |
+| Gelaende formen und bemalen | Bereich *Formen* oben | `<welt>_hoehe.png`, `<welt>_farbe.png`, `terrain`, `terrainpaint` |
 | Mehrfachauswahl | Umschalt+Klick, Rahmen ziehen, `Strg+A` | - |
 | Bauteile | *Als Bauteil speichern* | `/prefabs/<name>.prefab`, Zeile `prefab` |
 | Materialeditor | Objekt anklicken, unten im Eigenschaftsfenster | Zeile `material` und `skin`, `hair`, `sheen`, `texture` |
 | Dateiuebersicht | Reiter *Dateien* links | - |
-| Zeitleiste | Knopf *Zeitleiste* | `/sequences/<name>.seq` |
+| Zeitleiste | Bereich *Zeitleiste* oben | `/sequences/<name>.seq` |
 | FBX-Import | `model /models/figur.fbx ...` | - |
 
 ### FBX-Dateien
@@ -4081,7 +4232,8 @@ in etwa 0,4 Sekunden. `mvn package -Pbacken` prueft FBX-Dateien mit.
 
 ### Gelaende formen und bemalen
 
-Mit `T` oder dem Knopf *Gelaende* wird die linke Maus zum Pinsel. Unter dem
+Im Bereich *Formen* (oben) wird die linke Maus zum Pinsel. Er wirkt auf
+das Gelaende und auf jedes Objekt unter dem Mauszeiger (Kapitel 35). Unter dem
 Mauszeiger liegt ein Kreis auf dem Boden: aussen die Pinselgroesse, innen
 der harte Kern.
 
@@ -4090,10 +4242,53 @@ der harte Kern.
 | Heben / Senken | hebt oder senkt, weich zum Rand hin |
 | Glaetten | mittelt mit den Nachbarn |
 | Ebnen | zieht auf die Hoehe, an der der Strich begann |
-| Malen | deckt mit der gewaehlten Bodenart (1 bis 4) |
+| Aufrauen | legt feine Unebenheiten auf glatte Flaechen |
+| Malen | deckt mit der gewaehlten Bodenart (Knoepfe tragen ihren Namen, z. B. Wiese, Kies) |
 
 Mit Umschalt tauschen Heben und Senken, mit Umschalt+Mausrad aendert sich
 die Pinselgroesse. Jeder Strich ist ein Schritt fuer `Strg+Z`.
+
+Unter den Pinseln liegen:
+
+- **Automatisch bemalen:** bemalt alles neu nach Hoehe und Steigung (Fels an Haengen, Kies am Ufer). Ein Schritt fuer `Strg+Z`.
+- **Wasser und Gras:** Wasser hinzufuegen oder entfernen, die Wasserhoehe mit einem Regler verschieben, die Grasdichte stellen. Beides wirkt sofort, ohne die Welt neu zu bauen.
+- **Alle Teile auf den Boden setzen:** stellt Objekte, Pflanzen und Lichter nach dem Formen wieder auf die neue Oberflaeche.
+- **+ Neues Gelaende erzeugen:** ersetzt das Gelaende durch ein neues (siehe unten).
+
+#### Gelaende anlegen
+
+Hat eine Welt noch kein Gelaende, zeigt der Bereich *Formen* den Abschnitt
+**Gelaende anlegen**. Voreingestellt ist eine **leere, ebene Flaeche** - die
+formt man ganz selbst. Die anderen Formen sind nur Vorlagen als Start:
+
+| Feld | Bedeutung |
+|------|-----------|
+| Form | Leere Flaeche (Standard), Huegelland, Gebirge, Insel, Tal mit See, Flachland, Gemischt |
+| Flaeche | 128 m, 256 m, 512 m, 1 km oder 2 km im Quadrat |
+| Hoechste Erhebung | passt sich der Form an (Huegel 24 m, Gebirge 140 m ...) |
+| Variante | Zufallszahl; *Neu wuerfeln* gibt eine andere Landschaft gleicher Form |
+| Mit Wasser / Mit Gras | See oder Meer in passender Hoehe, Gras auf der Wiese |
+
+*Gelaende erzeugen* schreibt alle noetigen Zeilen in einem Schritt (also mit
+`Strg+Z` rueckgaengig): vier Bodenarten mit eigenen Texturen
+(`gelaende_wiese`, `gelaende_kies`, `gelaende_fels` und `gelaende_boden`
+bzw. `gelaende_schnee` im Gebirge), die `terrain`-Zeile mit Form, Gras und
+Wasser. Die Kamera schaut danach von oben schraeg auf das neue Land.
+Vorhandene Teile bleiben erhalten, mit *Alle Teile auf den Boden setzen*
+stehen sie wieder richtig.
+
+In der Weltdatei sieht das so aus:
+
+```
+terrain      257 1 24 4711 huegel
+terrainlayer gelaende_wiese 4
+terrainlayer gelaende_boden 3   -1000 100000   24 34
+terrainlayer gelaende_kies 2   -1000 1.44   0 26
+terrainlayer gelaende_fels 6   -1000 100000   30 90
+grass 0 100 0.45 60
+```
+
+Im eigenen Code: `Heightmap.generate(punkte, abstand, hoehe, samen, Heightmap.Shape.HILLS)`.
 
 Warum das schnell bleibt:
 
@@ -4129,6 +4324,24 @@ brush.radius = 4.0f;
 brush.begin(x, z);
 brush.apply(x, z, 0.3f);
 brush.end();
+```
+
+### Fluessig arbeiten
+
+Der Editor baut nach einer Aenderung nicht mehr alles neu:
+
+- **Verschieben, Drehen, Skalieren und Umbenennen** wirken direkt auf das Teil, ohne Neuaufbau.
+- **Neuaufbau mit Zwischenspeicher:** Formen, Hoehenfeld, Himmelslicht und Bemalung des Gelaendes werden gemerkt (`WorldCache`). Ein Neuaufbau von `testgebiet` dauert so etwa 45 statt 300 ms.
+- **Licht nur auffrischen:** Nach einem Neuaufbau wird das Licht nur aufgefrischt (`renderer.refresh`). Voll neu gebacken wird nur, wenn sich die Lichtproben geaendert haben.
+- **Fluessige Vorschau** (Menue *Ansicht*, standardmaessig an): Die Aufloesung passt sich an, damit 60 Bilder je Sekunde bleiben. Globale Beleuchtung, Lichtstrahlen im Nebel und Bewegungsunschaerfe sind aus. Zum Beurteilen des fertigen Bilds ausschalten oder *Spielen* druecken.
+- **Im Hintergrund:** Ist das Fenster nicht vorn, zeichnet der Editor nur 20 Bilder je Sekunde (`backgroundFps` in `Game`). Laeuft kein Ton, ruht die Tonberechnung nach 4 Sekunden.
+
+Eigene Spiele koennen das auch nutzen:
+
+```java
+backgroundFps = 20;                                      // im Konstruktor
+WorldFile datei = new WorldFile().cache(new WorldCache());
+refreshScene();                                          // nach kleinen Aenderungen statt bake()
 ```
 
 ### Mehrfachauswahl
@@ -4214,7 +4427,7 @@ erreicht ist.
 
 Im Editor:
 
-1. Mit dem Knopf *Zeitleiste* oeffnet sich unten das Fenster.
+1. Im Bereich *Zeitleiste* (oben) oeffnet sich unten das Fenster.
 2. Einen Namen eingeben, dann *Laden* oder gleich eine neue Sequenz beginnen.
 3. Punkte setzen:
    - *+ Kamera* merkt sich die aktuelle Editorkamera.
@@ -4264,7 +4477,7 @@ Stelle - ohne dass jemand Uebergaenge von Hand baut.
 
 Der **Animationsgraph** beschreibt dazu alle Zustaende, Mischungen und
 Uebergaenge einer Figur in einer Textdatei `/animations/<name>.anim`.
-Der **Animationseditor** zeigt ihn als Knotenbild, spielt die Figur live
+Der Bereich **Animation** im Editor zeigt ihn als Knotenbild, spielt die Figur live
 ab und speichert die Datei.
 
 ```
@@ -4277,7 +4490,7 @@ mvn compile exec:java -Dexec.mainClass=com.example.game.AnimationEditorMain -Dex
 | `MotionMatching` | `engine.model` | eine `Motion`: steuert, sucht, blendet, bewegt die Wurzel |
 | `AnimationGraph` | `engine.model` | liest und schreibt `.anim`, baut daraus den `Animator` |
 | `GraphView` | `engine.editor` | Knotenbild (Zustaende, Pfeile, Live-Anzeige) |
-| `AnimationEditor` | `engine.editor` | der Editor als eigenes Programm |
+| `AnimationWorkspace` | `engine.editor` | der Bereich Animation im Editor |
 
 ### Die Aufnahme
 
@@ -4422,45 +4635,54 @@ Enthaelt der Graph Motion Matching, schaltet `apply` die Wurzelbewegung
 ein. Datenbanken werden je Figur und Aufnahmen nur einmal gebaut;
 `AnimationGraph.forgetBases()` gibt sie frei.
 
-### Der Animationseditor
+### Animation im Editor
+
+Der Bereich *Animation* im Editor (Kapitel 29) bearbeitet Animationsgraphen.
+Ist in der Welt eine Figur ausgewaehlt, bearbeitet er genau diese Figur
+an ihrem Platz: rechts bei der Figur *Animation bearbeiten* klicken oder
+oben den Bereich *Animation* waehlen. Sonst erscheint eine Vorschaufigur.
 
 ```
-+-------------------------------------------------+------------------+
-|                                                 | Eigenschaften    |
-|              Figur (live)                       | des gewaehlten   |
-|                                                 | Zustands/Pfeils  |
-+-------------------------------------------------+------------------+
-|  [Ueberall]      [Bewegung] ----> [Winken]      | Parameter        |
-|                        <----                    | vx  ====o====    |
-|                  Knotenbild                     | winken [Ausloes.]|
-+-------------------------------------------------+------------------+
++-------------------------+---------------------------+------------------+
+| Figur und Parameter     |                           | Eigenschaften    |
+| Jetzt: Bewegung         |       Figur (live)        | des gewaehlten   |
+| [x] Figur mit WASD      |                           | Zustands/Pfeils  |
+| vx ===o===  winken [>]  |                           | oder der Ebene   |
++-------------------------+---------------------------+------------------+
+| Graph: held v  + Zustand  + Ebene  Ebene: Basis v  Figur zuruecksetzen |
+|   [Ueberall]        [Bewegung] ----> [Winken]                          |
+|                               <----                                    |
++------------------------------------------------------------------------+
 ```
 
-* **Oben:** Speichern, Rueckgaengig, Wiederholen, *+ Zustand*, *+ Ebene*,
-  Auswahl der Ebene, *Figur zuruecksetzen*.
+* **Graph** (unten links) waehlt einen Animationsgraphen oder legt mit
+  *+ Neuer Graph ...* einen an. *Graph mit dieser Figur verbinden* schreibt
+  `graph <name>` zur Figur in die Weltdatei; rechts bei der Figur geht das
+  auch ueber die Auswahlliste *Graph*.
 * **Knotenbild:** Zustaende ziehen; **Umschalt+Ziehen** von einem Zustand
   zu einem anderen legt einen Uebergang an (vom Knoten *Ueberall* auch
   ohne Umschalt). Ziehen im Leeren schiebt die Ansicht, das Mausrad
-  zoomt. Klick auf einen Pfeil waehlt ihn. `Entf` loescht.
+  zoomt. Beim Oeffnen passt sich die Ansicht dem Graphen an. Klick auf
+  einen Pfeil waehlt ihn. *Bearbeiten, Loeschen* (oder `Entf`) loescht.
 * **Live:** der laufende Zustand leuchtet gruen, der gerade verlassene
-  orange, ein feuernder Uebergang blinkt. Unten steht, welches Stueck
-  der Aufnahme Motion Matching gerade spielt.
+  orange, ein feuernder Uebergang blinkt.
 * **Eigenschaften:** Name, Art (Clip, Linie, Flaeche, Motion Matching),
   Animation, Punkte, Aufnahmen mit Haken fuer *benutzen* und *Schleife*,
   Tempo, Schleife, *Als Start*. Fuer Uebergaenge: Blendzeit,
   *Erst gegen Ende wechseln*, Ausloeser, Bedingungen, *Richtung umkehren*.
   Fuer Ebenen: Gewicht, Additiv, Maske, Figur, uebernommene Aufnahmen.
 * **Parameter:** Schieber, Schalter und Knoepfe wirken sofort auf die
-  Figur. Mit **Mit WASD steuern** laeuft die Figur mit der Tastatur
-  relativ zur Kamera (Umschalt rennt) - so prueft man Motion Matching
-  direkt.
-* **Kamera:** rechte Maus umkreist die Figur, Mausrad (ausserhalb des
-  Knotenbilds) aendert den Abstand.
-* `Strg+S` speichert nach `src/main/resources/animations/` (beim
-  Entwickeln) oder in den Datenordner, `Strg+Z` / `Strg+Y` machen
-  rueckgaengig und wieder.
-
-Ein neuer Name (`-Dexec.args=wache`) beginnt einen leeren Graphen.
+  Figur.
+* **Selbst laufen:** `Tab` schaltet in den Kamera-Modus. Dann laeuft die
+  Figur mit `W A S D` relativ zur Kamera (Umschalt rennt), die Maus
+  umkreist sie - so prueft man Motion Matching direkt. `Tab` gibt den
+  Mauszeiger zurueck. Im Mauszeiger-Modus umkreist die rechte Maus die
+  Figur, das Mausrad aendert den Abstand.
+* *Datei, Speichern* sichert den Graphen nach
+  `src/main/resources/animations/` (beim Entwickeln) oder in den
+  Datenordner, zusammen mit der Welt. Rueckgaengig und Wiederholen gelten
+  im Bereich *Animation* fuer den Graphen.
+* Beim Verlassen des Bereichs steht die Figur wieder an ihrem Platz.
 
 ### Tipps
 
@@ -4476,17 +4698,890 @@ Ein neuer Name (`-Dexec.args=wache`) beginnt einen leeren Graphen.
 
 ---
 
-## 33. Wenn etwas nicht geht
+## 33. Online und Plattform
 
-* **"OpenGL meldet: GL_INVALID_OPERATION", Baeume fehlen, alles langsam
-  (vor allem Intel-Grafik)**: Frueher bat die Engine um OpenGL 3.3, und
-  manche Treiber gaben dann auch nur 3.3, meldeten aber die neuen
-  Faehigkeiten trotzdem. Die neuen Shader scheiterten. Jetzt fragt das
-  Fenster nacheinander nach 4.6, 4.5, 4.4, 4.3, 4.1 und 3.3. Die Stufe richtet
-  sich nach der Version, die wirklich kam. In der ersten Konsolenzeile
-  muessen Version und Stufe zusammenpassen, zum Beispiel
-  `OpenGL 4.6 | Stufe: voll`. Zum Vergleichen erzwingt `-Dagej.gl=33`
-  die Grundstufe.
+Dieses Kapitel macht aus dem Mehrspieler von Kapitel 28 einen Dienst fuer
+das Internet: verschluesselte Verbindungen, eine eigene **Vermittlung**
+mit Serverliste und Spielersuche, Verbindungen durch Heimrouter,
+**dedizierte Server** zum Mieten, **Sprachchat** und die Anbindung an
+**Steam** (Erfolge, Workshop, Cloud-Spielstaende).
+
+| Baustein | Paket | macht |
+|----------|-------|-------|
+| `SecureTransport` | `engine.online` | verschluesselt jede Verbindung, prueft den Server |
+| `NatTransport`, `Relay` | `engine.online` | Loecher durch Router stanzen, sonst weiterleiten |
+| `PortMapping` | `engine.online` | Port im Heimrouter per UPnP freigeben |
+| `Mux`, `NetStack` | `engine.online` | ein UDP-Anschluss fuer Spiel, Sprache und Vermittlung |
+| `MasterServer` | `engine.online` | Vermittlung: Serverliste, Spielersuche, Wertung |
+| `Matchmaker` | `engine.online` | die Seite des Spiels zur Vermittlung |
+| `Ticket`, `Gate` | `engine.online` | Eintrittskarten, nur vermittelte Spieler kommen hinein |
+| `ServerHost` | `engine.online` | dedizierter Server mit Konsole und Einstellungsdatei |
+| `VoiceChat`, `VoiceRelay` | `engine.voice` | Sprachchat im Spiel und auf dem Server |
+| `SpeechCodec` | `engine.voice` | eigener Sprachcodec, 12 bis 32 kbit/s |
+| `Platform`, `SteamPlatform`, `LocalPlatform` | `engine.platform` | Steam oder lokaler Ersatz |
+| `Achievements`, `Cloud`, `Workshop`, `Saves` | `engine.platform` | Erfolge, Cloud, Mods, Spielstaende |
+
+```
+Spiel:     NetClient / NetServer    VoiceChat      Matchmaker
+               |                        |               |
+Mux:        Kanal 0xE9              Kanal 0xA7      Kanal 0xB0
+               \________________________|______________/
+SecureTransport:      Handschlag, AES-256-GCM, Schutz vor Wiederholung
+NatTransport:         Lochstanzen, Weiterleitung ueber die Vermittlung
+UdpTransport:         ein einziger UDP-Anschluss
+```
+
+```java
+NetStack stack = NetStack.open(0, Identity.load(Path.of("profil/online.key")));
+NetClient client = new NetClient(stack.game(), adresse, "Anna");
+VoiceChat voice = new VoiceChat(stack.voice(), adresse, audio);
+```
+
+Ein `NetStack` ersetzt den `UdpTransport` aus Kapitel 28; `NetServer`
+und `NetClient` merken davon nichts.
+
+### Verschluesselte Verbindungen
+
+Jede Verbindung beginnt mit einem Handschlag nach dem Muster
+**Noise IK**: X25519-Schluesseltausch, danach verschluesselt
+**AES-256-GCM** jedes Paket. Das kostet 25 Byte je Paket und weniger als
+eine Mikrosekunde Rechenzeit; ein Handschlag braucht unter einer
+Millisekunde.
+
+* **Kein Mittelsmann:** Der Spieler kennt den Schluessel des Servers
+  (von der Vermittlung oder aus der Serverliste). Wer sich dazwischen
+  schaltet, kann den Handschlag nicht beenden.
+* **Kein Mitlesen, kein Faelschen:** Jedes Paket traegt eine Pruefsumme;
+  geaenderte oder erfundene Pakete werden verworfen.
+* **Keine Wiederholung:** Jedes Paket hat eine Nummer, doppelte fliegen raus.
+* **Adresswechsel:** Wechselt der Router mitten im Spiel den Port, laeuft
+  die Verbindung weiter.
+* **Schutz vor Flut:** Handschlaege sind je Adresse und insgesamt begrenzt.
+* **Identitaet:** Jeder Spieler hat einen eigenen Schluessel
+  (`Identity`, Datei `profil/online.key`). Daraus entsteht seine Spieler-ID.
+
+```java
+SecureTransport secure = stack.secure;
+secure.trust(adresse, serverSchluessel);   // Schluessel vorgeben (sicher)
+secure.trustOnFirstUse = true;             // oder beim ersten Mal uebernehmen (direktes Beitreten)
+secure.serving(true).admission(gate);      // als Server annehmen, Tuersteher pruefen lassen
+```
+
+Wer direkt ueber die Adresse beitritt, uebernimmt den Schluessel beim
+ersten Kontakt. Ueber die Vermittlung ist der Schluessel immer vorher
+bekannt.
+
+### Die Vermittlung (MasterServer)
+
+Die Vermittlung laeuft auf einem kleinen Server im Internet (ein
+guenstiger Mietserver reicht) und macht drei Dinge: **Serverliste**,
+**Spielersuche** und **Hilfe beim Verbinden**.
+
+```
+java -cp agej.jar com.example.engine.online.MasterServer 7800 vermittlung
+mvn compile exec:java -Dexec.mainClass=com.example.engine.online.MasterServer
+```
+
+Beim ersten Start legt sie `vermittlung/vermittlung.key` an und zeigt,
+was in die `online.cfg` des Spiels gehoert:
+
+```
+vermittlung spiele.example.de:7800
+schluessel 02aeee06...
+signatur 7804a94b...
+region eu
+```
+
+Die `online.cfg` liegt in `src/main/resources/`; eine Datei gleichen
+Namens im Arbeitsordner hat Vorrang (praktisch fuer Server).
+`-Dagej.vermittlung=adresse:port` ueberschreibt nur die Adresse.
+
+**Spielarten** stehen in `vermittlung/vermittlung.cfg` (Beispiel in
+`docs/server/`):
+
+```
+spielart arena 1 4 mindestens 1 gastgeber      1 Team zu 4, notfalls weniger
+spielart duell 2 1 gastgeber                   1 gegen 1
+spielart team 2 2 gastgeber                    2 gegen 2
+```
+
+`gastgeber` heisst: Ist kein dedizierter Server frei, wird ein Spieler
+selbst zum Gastgeber.
+
+**Spielersuche:**
+
+1. Spieler melden sich mit Spielart und Region an (auch als Gruppe:
+   gleicher Gruppencode, alle landen im selben Team).
+2. Jede halbe Sekunde bildet die Vermittlung Spiele. Zuerst kommt dran,
+   wer am laengsten wartet. Gesucht wird in einem Wertungsfenster, das mit
+   der Wartezeit waechst (100 Punkte plus 25 je Sekunde). Nach 30 s darf
+   es auch eine andere Region sein.
+3. Die Teams werden nach Staerke ausgeglichen.
+4. Ein freier **Pool-Server** wird reserviert, sonst wird ein Spieler
+   Gastgeber.
+5. Jeder bekommt eine **Eintrittskarte**: von der Vermittlung
+   unterschrieben, nur fuer ihn, nur fuer diesen Server, 2 Minuten gueltig.
+6. Nach dem Spiel meldet der Server das Ergebnis. Die **Wertung** folgt
+   dem Glicko-Verfahren: Siege gegen Staerkere zaehlen mehr, neue Spieler
+   finden schnell ihre Staerke. Sie wird in `vermittlung/spieler.db`
+   gespeichert.
+
+```java
+Matchmaker m = new Matchmaker(stack, OnlineConfig.load(), "Anna").events(this);
+m.connect();
+m.search("arena", "", 1);                 // Spielart, Gruppencode, Gruppengroesse
+m.refresh("arena", "");                   // Serverliste holen, m.servers()
+m.join(eintrag);                          // aus der Liste beitreten
+m.host("Annas Runde", "arena", "default", 8, false, false, false, null);   // eigenes Spiel anbieten
+
+public void found(Matchmaker m, Matchmaker.Found f) {
+    SocketAddress server = m.connect(f); // Schluessel, Karte und Router-Hilfe vorbereiten
+    client = new NetClient(stack.game(), server, "Anna");
+}
+```
+
+Die Serverliste fragt jeden dedizierten Server zusaetzlich direkt an und
+zeigt den echten Ping.
+
+### Verbindung durch Router (NAT)
+
+Zu Hause steckt jeder Rechner hinter einem Router, der Anfragen von
+aussen abweist. Die Vermittlung hilft so:
+
+1. Beide Seiten reden schon mit der Vermittlung; sie kennt ihre
+   oeffentlichen Adressen (und die Adressen im eigenen Netz).
+2. Sie stellt beide einander vor. Beide schicken gleichzeitig kleine
+   Pakete an alle Adressen des anderen. Dadurch oeffnen beide Router
+   den Weg (**Lochstanzen**), meist in unter einer Sekunde.
+3. Klappt das nach 2,5 s nicht (manche Firmen- oder Mobilfunknetze),
+   laufen die Pakete ueber die Vermittlung (**Weiterleitung**). Auch dann
+   bleiben sie Ende-zu-Ende verschluesselt; die Vermittlung sieht nur
+   Datensalat und begrenzt die Bandbreite je Paar.
+
+Wer zu Hause dauerhaft einen Server anbietet, kann den Port auch direkt
+im Router oeffnen lassen (UPnP):
+
+```java
+PortMapping freigabe = PortMapping.open(7790, "AGEJ Arena");
+freigabe.state();             // SEARCHING, OPEN, FAILED
+freigabe.externalAddress();   // z. B. 203.0.113.7:7790
+freigabe.close();             // beim Beenden wieder schliessen
+```
+
+Zum Testen stellt `SimulatedNetwork` Router nach:
+`netz.behindNat("192.168.1.10", 5000, "router-a", false)` (Heimrouter)
+oder mit `true` einen strengen Router, bei dem nur die Weiterleitung hilft.
+
+### Dedizierte Server
+
+`ServerHost` macht aus Spielregeln einen Server ohne Fenster: Einstellungs-
+datei, Konsole, Anmeldung bei der Vermittlung, Reservierungen,
+Eintrittskarten, Sprach-Weiterleitung und auf Wunsch UPnP.
+
+```java
+public final class MeinServer implements ServerHost.Rules {
+    public void start(ServerHost host, NetServer server) { ... Welt laden, Ereignisse setzen ... }
+    public void reserved(ServerHost host, String spiel, String art, int spieler) { ... neue Runde ... }
+    public void update(ServerHost host, float dt) { ... bei Rundenende: host.finish(punkteTeam0, punkteTeam1) ... }
+}
+new ServerHost(ServerHost.Config.load(Path.of("server.cfg"), args), OnlineConfig.load()).run(new MeinServer());
+```
+
+Die Arena bringt ihren Server mit:
+
+```
+java -Djava.awt.headless=true -cp agej.jar com.example.game.arena.ArenaServer --name "Arena 1" --pool ja
+mvn compile exec:java -Dexec.mainClass=com.example.game.arena.ArenaServer -Dexec.args="--port 7791"
+```
+
+| Einstellung | Bedeutung |
+|-------------|-----------|
+| `name`, `port`, `spieler`, `spielart`, `karte`, `region` | wie sie klingen |
+| `liste ja` | in der Serverliste zeigen |
+| `pool ja` | nur fuer die Spielersuche, die Vermittlung teilt Spiele zu |
+| `offen ja` | Beitritt auch direkt ueber die Adresse |
+| `passwort <text>` | Passwort fuer direktes Beitreten (Spieler: `stack.secure.hello(adresse, passwort.getBytes(UTF_8))`) |
+| `upnp ja` | Port im Heimrouter freigeben |
+| `takt 60` | Takte je Sekunde |
+| `schluessel server.key` | Schluesseldatei des Servers |
+
+Konsole: `status`, `sage <text>`, `raus <name>`, `ende`. In
+`docs/server/` liegen Beispiele fuer `server.cfg`, `vermittlung.cfg` und
+systemd-Dienste fuer Linux-Mietserver (Server und Vermittlung starten
+dann mit dem Rechner und nach einem Absturz neu). Freizugeben sind nur
+die UDP-Ports (Standard 7790 fuer Spiele, 7800 fuer die Vermittlung).
+
+### Sprachchat
+
+```java
+VoiceChat voice = new VoiceChat(stack.voice(), server, audio);
+voice.start();                            // Mikrofon oeffnen
+voice.mode = VoiceChat.Mode.PUSH_TO_TALK; // oder OPEN (spricht bei Stimme), OFF
+voice.channel = VoiceChat.TEAM;           // ALL, TEAM oder NEAR (nur wer in der Naehe ist)
+voice.push(controls.down("sprechen"));    // Taste V oder Gamepad Zurueck
+voice.update(dt, id -> positionVon(id));  // Stimmen kommen aus der Richtung der Figur
+voice.mute(id, true);  voice.volume(id, 0.5f);  voice.speaking();
+```
+
+Auf dem Server leitet `VoiceRelay` weiter (bei `ServerHost` automatisch):
+nur an das eigene Team, nur in Hoerweite oder an alle, mit Obergrenze je
+Sprecher. Der Server entpackt nichts und kostet deshalb kaum Rechenzeit.
+
+**So klingt es gut:**
+
+* **Eigener Codec** (`SpeechCodec`, reines Java): 16 kHz Breitband,
+  Rahmen zu 16 ms, 12 bis 32 kbit/s (Standard 16). Er arbeitet mit einer
+  Frequenzzerlegung (MDCT), Baendern wie das Gehoer und einem
+  arithmetischen Coder. Leere Baender fuellt er mit passendem Rauschen,
+  damit nichts blechern klingt. Packen und Entpacken eines Rahmens
+  brauchen zusammen etwa 0,1 bis 0,2 ms.
+* **Aufbereitung:** Hochpass gegen Brummen, automatische Lautstaerke,
+  Erkennung von Sprache mit Nachlauf (sendet nichts in Pausen).
+* **Jitterpuffer:** Pakete kommen verschieden schnell an. Der Puffer
+  wartet so wenig wie moeglich und passt sich dem Netz an (2 bis 10 Rahmen).
+  Fehlende Rahmen werden weich ueberbrueckt; beim Loslassen der Taste
+  endet die Stimme sauber.
+* Sprache laeuft ueber den Kanal **SPEECH** des Mischers und senkt die
+  Musik kurz ab.
+* Ein Echofilter fehlt: Mit Lautsprechern im offenen Modus hoeren die
+  anderen sich selbst. Kopfhoerer oder Sprechtaste verwenden.
+
+### Plattform: Steam und der lokale Ersatz
+
+`Game` startet die Plattform von selbst (`platform`) und ruft sie jedes
+Bild auf. Ohne Steam laeuft alles gleich weiter mit `LocalPlatform`:
+Erfolge, Cloud und Mods liegen dann im Ordner `profil/`.
+
+**Steam einschalten:**
+
+1. In Steamworks die App anlegen, dort Erfolge und Werte eintragen
+   (gleiche IDs wie in `erfolge.cfg`).
+2. `src/main/resources/plattform.cfg`: `steam_app 480` (480 ist die
+   Test-App "Spacewar" von Valve; spaeter die eigene App-ID).
+3. Aus dem Steamworks-SDK `redistributable_bin/win64/steam_api64.dll`
+   (Linux: `libsteam_api.so`, macOS: `libsteam_api.dylib`) neben das Spiel
+   legen, beim Entwickeln in den Projektordner.
+4. Steam starten, Spiel starten. In der Konsole steht
+   `Steam verbunden: <Name>`.
+
+Beim Entwickeln schreibt die Engine `steam_appid.txt` selbst. Im
+fertigen Spiel (`agej.installiert`) startet sie das Spiel ueber Steam
+neu, wenn es ohne Steam geoeffnet wurde. Die Anbindung ruft die
+Steam-Bibliothek direkt ueber LWJGL auf (`libffi`); es braucht keine
+weitere Java-Bibliothek. Fehlt Steam, meldet die Konsole den Grund und das
+Spiel laeuft lokal weiter.
+
+**Erfolge:**
+
+```
+# src/main/resources/erfolge.cfg
+erfolg ERSTE_WELLE wellen 1        schaltet frei, sobald der Wert "wellen" 1 erreicht
+erfolg JAEGER gegner 50
+erfolg ONLINE                      nur von Hand
+```
+
+```java
+Achievements erfolge = platform.achievements();
+erfolge.add("gegner", 1);          // Wert hochzaehlen (Steam: Statistik)
+erfolge.unlock("ONLINE");          // von Hand freischalten
+erfolge.progress("JAEGER", 25, 50);   // Steam zeigt den Fortschritt an
+```
+
+Namen stehen in den Sprachdateien (`erfolg.ONLINE=Gemeinsam stark`).
+Ohne Steam zeigt die Engine oben rechts eine Einblendung; Steam zeigt
+seine eigene.
+
+**Cloud-Spielstaende:**
+
+```java
+spielstand.save("platz1");         // lokal und in die Cloud
+spielstand.load("platz1");         // der neuere Stand gewinnt
+Saves.write(platform, "platz1", bytes);   Saves.read(platform, "platz1");
+platform.cloud().files();
+```
+
+**Workshop:**
+
+```java
+platform.workshop().mount();       // abonnierte Inhalte einhaengen: Welten, Modelle,
+                                   // Bauteile, Animationen werden wie eigene Dateien gefunden
+Workshop.Publish neu = new Workshop.Publish();
+neu.folder = Path.of("meinmod");  neu.title = "Wuestenkarte";  neu.tags = List.of("Karte");
+Workshop.Upload upload = platform.workshop().publish(neu);   // upload.progress, upload.state
+```
+
+Ein Mod ist ein Ordner mit derselben Struktur wie `src/main/resources`
+(`worlds/`, `models/`, `prefabs/` ...) und optional einer `mod.txt` (erste
+Zeile = Titel). Ohne Steam liegen Mods in `profil/mods/`.
+
+**Steam Deck:** `platform.steamDeck()` erkennt das Geraet. Beim ersten
+Start waehlt die Engine dann 1280x800, Vollbild und die mittlere
+Grafikstufe. Das Gamepad ist schon belegt.
+
+### Und Konsolen?
+
+PlayStation, Xbox und Switch lassen nur die Werkzeuge ihrer Hersteller
+zu, meist C++, und das nur nach Vertrag. Eine offizielle
+Java-Laufzeit gibt es dort nicht, und JIT-Compiler (wie in Java) sind in
+der Regel verboten. Ein Java-Spiel muesste fuer Konsolen im Kern neu
+geschrieben oder mit einem eigenen Werkzeug nach C++ uebersetzt werden.
+AGEJ zielt deshalb auf **Windows, Linux und macOS** sowie auf das
+**Steam Deck** und andere PC-Handhelds. Dort laeuft dasselbe Jar.
+
+### Pruefungen
+
+`OnlineTest` spielt alles mit `SimulatedNetwork` durch: Handschlag,
+Faelschungen, falscher Serverschluessel, Abweisung, Heimrouter
+(direkt), strenger Router (Weiterleitung), Spielersuche mit Gastgeber
+und Wertung, Pool-Server mit zwei Teams, UPnP gegen einen nachgebauten
+Router. `VoiceTest` prueft den Codec (Datenrate, Klang, Verluste), die
+Spracherkennung und Teamfunk mit und ohne Paketverlust. `PlatformTest`
+prueft Erfolge, Cloud, Spielstaende und Workshop. Mit
+`-Dagej.steam.bibliothek=<datei>` laeuft der Steam-Teil gegen eine
+nachgebaute Steam-Bibliothek.
+
+---
+
+## 34. Testwelt: Wetter, Regen und gewachsene Pflanzen
+
+Die Testwelt ist eine kleine Landschaft von 256 x 256 m, nur zum
+Ausprobieren: Wiese mit Kiesweg, ein See, ein Mischwald aus Fichten und
+Buchen, eine Felskuppe, Buesche und Steine. Tag und Nacht, Wolken,
+Regen und Gewitter lassen sich mit der Maus umschalten.
+
+![Testwelt](testwelt.png)
+
+*Von links oben: Kiesweg am Vormittag, See am Nachmittag, Mischwald,
+Felskuppe, Regen am See, Abendsonne im Wald, Gewitter in der
+Daemmerung, Sternennacht mit Mond.*
+
+```
+mvn compile exec:java -Dexec.mainClass=com.example.game.TestweltMain
+mvn compile exec:java -Dexec.mainClass=com.example.game.TestweltMain -Dexec.args=landschaft
+```
+
+Ohne Angabe laedt sie `testgebiet`; jede andere Welt geht auch.
+
+### Bedienung
+
+Links oben steht ein Bedienfeld. **Tab** schaltet zwischen Mauszeiger
+(Feld bedienen) und Umsehen (Maus dreht die Kamera) um; Esc gibt den
+Mauszeiger ebenfalls frei.
+
+| Taste | wirkt |
+|-------|-------|
+| W A S D | laufen, beim Fliegen in Blickrichtung |
+| Leertaste / Strg | springen / ducken, beim Fliegen hoch / runter |
+| Umschalt | schneller |
+| 1 bis 6 | Wetter: klar, heiter, wolkig, bedeckt, Regen, Gewitter |
+| Pfeiltasten | Uhrzeit eine Stunde vor oder zurueck |
+| T | Zeitraffer: ein Tag in 2 Minuten |
+| F | Fliegen an oder aus |
+| H | Bedienfeld aus- und einblenden |
+
+Im Feld: Schieber fuer die Uhrzeit, Knoepfe fuer das Wetter, *Wetter
+wechselt von selbst*, *Schnelle Uebergaenge* (Sekunden statt knapp
+einer Minute), *Fliegen*, *Leistung anzeigen*, *Einstellungen* (alle
+Grafikstufen aus Kapitel 27) und *Beenden*.
+
+### Das Wetter
+
+```java
+Weather wetter = new Weather(Weather.Kind.FAIR);
+scene.weather = wetter;           // ab jetzt steuert es Wolken, Regen, Wind und Nebel
+
+wetter.set(Weather.Kind.RAIN);    // wechselt langsam (wetter.change Sekunden, Standard 40)
+wetter.now(Weather.Kind.CLEAR);   // sofort
+wetter.cycle = 5;                 // alle etwa 5 Minuten ein neues, passendes Wetter; 0 = aus
+wetter.kind();                    // das gewuenschte Wetter
+wetter.settled();                 // true, wenn der Uebergang fertig ist
+```
+
+In der Weltdatei:
+
+```
+weather regen            Regen von Anfang an
+weather heiter 6         heiter, wechselt alle etwa 6 Minuten
+weather wolkig 0 10      wolkig, Uebergaenge dauern 10 Sekunden
+```
+
+| Art | Name | Wolken | grauer Himmel | Regen | Wind |
+|-----|------|--------|---------------|-------|------|
+| `CLEAR` | klar | kaum | nein | nein | schwach |
+| `FAIR` | heiter | einzelne | nein | nein | normal |
+| `CLOUDY` | wolkig | viele | etwas | nein | etwas mehr |
+| `OVERCAST` | bedeckt | geschlossen | ja | nein | mehr |
+| `RAIN` | regen | geschlossen | ja | kraeftig | mehr |
+| `STORM` | gewitter | geschlossen, dunkel | ja | Wolkenbruch | Sturm mit Boeen, Blitze |
+
+Was das Wetter jedes Bild veraendert (`Scene`):
+
+* `clouds` - wie viel Himmel die Wolken bedecken.
+* `overcast` - graue Wolkendecke: das Sonnenlicht wird schwach und
+  weich (keine harten Glanzpunkte mehr), das Himmelslicht wird grau und
+  kommt von oben, der Dunst am Horizont wird grau, Sonne, Mond und
+  Sterne verschwinden hinter der Decke.
+* `rain` - wie stark es gerade faellt.
+* `wetness` - wie nass die Welt ist. Sie steigt im Regen in etwa einer
+  Minute und trocknet danach in einigen Minuten, in der Sonne schneller.
+  Nasse Flaechen werden dunkler und glaenzen; auf flachem Boden bilden
+  sich Pfuetzen, die den Himmel spiegeln.
+* `wind` und `fog` - Grundwerte aus der Welt, vom Wetter verstaerkt.
+* `lightning` - Helligkeit eines Blitzes (Himmel, Wolken, Gelaende und
+  Wasser leuchten kurz auf, mehrfach flackernd).
+
+Der Tag laeuft dabei weiter: Regen am Abend ist dunkler als mittags,
+nachts leuchten Blitze die Wolken von innen an.
+
+### Wie Regen gezeichnet wird
+
+* **Tropfen:** bis zu 32 000 Striche in einem Kasten von 28 x 18 x 28 m
+  rund um die Kamera. Sie fallen in der Welt (nicht mit der Kamera),
+  der Wind treibt sie schraeg, ferne Tropfen werden duenner und
+  blasser, gegen die Sonne blitzen sie auf. Die Grafikkarte rechnet
+  alles selbst aus - es gibt keine Tropfen im Speicher.
+* **Spritzer:** kleine Kronen dort, wo Tropfen auf den Boden fallen
+  (im hohen Gras sieht man sie kaum - wie in echt).
+* **Ringe:** auf Wasser und in Pfuetzen breiten sich Ringe aus.
+* **Kantenglaettung:** Regen, Teilchen und Durchsichtiges markieren
+  sich fuer die Kantenglaettung (TAA) als "beweglich", damit schnelle,
+  duenne Striche nicht verwischen.
+* **Ton:** `sounds/regen.wav` laeuft leiser oder lauter mit dem Regen,
+  Donner (`donner_nah.wav`, `donner_fern.wav`) kommt je nach Abstand
+  des Blitzes mit der Schallgeschwindigkeit verspaetet. `Game` spielt
+  das von selbst ab.
+* Die Menge der Tropfen folgt der Grafikeinstellung *Gras*
+  (`renderer.rainAmount(...)` stellt sie direkt ein).
+
+Regen faellt ueberall - auch in Hoehlen und Haeusern. Welten mit
+Innenraeumen sollten dort kein Regenwetter einstellen.
+
+### Gewachsene Baeume
+
+`Trees` laesst Baeume wachsen: Stamm mit Wurzelanlauf, Hauptaeste,
+Seitenaeste und Zweige, dazu Blattkarten (Laubbaum, Busch) oder
+Nadelzweige (Fichte). Holz und Laub sind zwei Formen, damit sie
+verschiedene Materialien bekommen; gleicher Samen und gleiche Hoehe
+ergeben denselben Baum.
+
+```java
+Mesh holz = Trees.wood(Trees.Kind.BROADLEAF, 3, 15.0f);      // Art, Samen, Hoehe (0 = Standard)
+Mesh laub = Trees.foliage(Trees.Kind.BROADLEAF, 3, 15.0f);
+Mesh fichte = Trees.wood(Trees.Kind.SPRUCE, 1, 20.0f);
+Mesh nadeln = Trees.foliage(Trees.Kind.SPRUCE, 1, 20.0f);
+Mesh busch = Trees.foliage(Trees.Kind.BUSH, 2, 1.8f);
+Mesh brocken = Plants.boulder(4);                            // Fels mit Bruchflaechen, etwa 1,5 m
+```
+
+| Art | Standardhoehe | Aussehen |
+|-----|---------------|----------|
+| `BROADLEAF` | 13 m | Buche/Linde: runde Krone, 600 bis 800 Blattkarten |
+| `SPRUCE` | 18 m | Fichte: Quirle, haengende Zweige, unten duerre Aeste |
+| `BUSH` | 1,6 m | dichter Busch aus Zweigen und Blattkarten |
+
+In der Weltdatei:
+
+```
+material laub   1 1 1   0.0 0.75
+texture pflanzen/laub
+cutout 0.4
+sway 0.0012
+translucency 0.35
+
+mesh buche  tree 1 15
+mesh buchel treeleaves 1 15
+plant buche buchenrinde 14   -128 -128 128 20   1   0.85 1.15   7 30
+with  buchel laub
+solid 0.35 6
+```
+
+* Holz und Laub brauchen **dasselbe** `sway`, sonst loesen sich die
+  Blaetter im Wind von den Aesten.
+* Die Blattkarten tragen gerundete Normalen der ganzen Krone; so wirkt
+  die Krone von weitem wie ein Ganzes und nicht wie viele Zettel.
+* Viele gleiche Baeume werden gebuendelt und bekommen Detailstufen
+  (Kapitel 24). Drei bis vier Samen je Art reichen fuer einen Wald.
+
+### Texturen
+
+Alle Texturen der Landschaft sind erzeugt (keine Fotos) und liegen mit
+Farbe, Normalen, Hoehe und ORM (Verdeckung, Rauheit, Metall) in
+`textures/`:
+
+| Ordner | Inhalt |
+|--------|--------|
+| `gelaende/wiese` | Gras mit trockenen Stellen und Bluemchen |
+| `gelaende/waldboden` | Laub, Nadeln, Zweige und Moos |
+| `gelaende/kies` | runde Kiesel in Sand |
+| `gelaende/fels` | Bruchflaechen, Flechten, Moos in Rissen |
+| `pflanzen/rinde` | tief gefurchte Rinde (Eiche) |
+| `pflanzen/rinde_buche` | glatte graue Buchenrinde |
+| `pflanzen/rinde_fichte` | schuppige Fichtenrinde |
+| `pflanzen/laub` | Zweig mit Blaettern, ausgeschnitten |
+| `pflanzen/nadeln` | Fichtenzweig, ausgeschnitten |
+
+### Ein eigenes Testgebiet
+
+Die Testwelt besteht aus drei Dateien:
+
+```
+worlds/testgebiet.world          Himmel, Wetter, Materialien, Pflanzen, Toene
+worlds/testgebiet/hoehe.png      Hoehenbild, 513 x 513, 16 Bit (0,5 m je Punkt, 40 m hoch)
+worlds/testgebiet/farben.png     Bodenarten als RGBA: Wiese, Waldboden, Kies, Fels
+```
+
+Wer das Gelaende aendern will, malt die beiden Bilder in einem
+Malprogramm um oder benutzt den Bereich *Formen* im Editor
+(Kapitel 31) - `terrainpaint` uebernimmt die Farben, `plant ... <bodenart>`
+setzt Baeume nur dorthin, wo die Bodenart ueberwiegt.
+
+---
+
+## 35. Formen, Erweiterungen und Oberflaechen-Editor
+
+Dieses Kapitel beschreibt drei Werkzeuge des Editors:
+
+- Der Pinsel wirkt auf das Gelaende und auf **jedes Objekt**.
+- Objekte bekommen **Erweiterungen** wie Gras oder Rauch, aehnlich den Modifiern in Blender.
+- Menues und Anzeigen baut man im **Oberflaechen-Editor** per Ziehen und Ablegen.
+
+Ausserdem ist der Editor noch etwas kompakter geworden (`uiDensity 0.7`).
+Fuer kleine Schrift gibt es eine dritte, feine Zeichenkarte, damit sie
+scharf bleibt.
+
+| Werkzeug | Aufruf | Ergebnis in den Dateien |
+|----------|--------|-------------------------|
+| Objekte formen | Bereich *Formen*, auf ein Objekt pinseln | `mesh <name> obj /worlds/<welt>_<name>.obj` und die OBJ-Datei |
+| Leeres Gelaende | Bereich *Formen*, *Gelaende anlegen* | `terrain 257 1 20 <samen> leer` |
+| Erweiterungen | Bereich *Welt*, Objekt waehlen, *+ Streuen* / *+ Ausstossen* | Zeile `addon ...` unter dem Objekt |
+| Oberflaechen | Bereich *Oberflaeche* | `/ui/<name>.ui` |
+
+### Objekte formen
+
+Im Bereich *Formen* zeigt die erste Zeile rechts, worauf der Pinsel gerade
+zeigt: "Pinsel auf: Gelaende" oder "Pinsel auf: Objekt kiste". Es gelten
+dieselben Werkzeuge wie beim Gelaende:
+
+| Werkzeug | Wirkung auf Objekte |
+|----------|---------------------|
+| Heben / Senken | drueckt die Oberflaeche entlang der Flaechenrichtung nach aussen oder innen |
+| Glaetten | mittelt jeden Punkt mit seinen Nachbarn |
+| Ebnen | zieht auf die Ebene, an der der Strich begann |
+| Aufrauen | legt Unebenheiten auf (Stein, Rinde, Erde) |
+| Malen | nur fuer das Gelaende |
+
+Beim ersten Strich auf ein Objekt passiert Folgendes:
+
+1. Die Form wird fein unterteilt, auf etwa 16 000 bis 50 000 Dreiecke. Die Unterteilung folgt den Rundungen, eine Kugel bleibt rund.
+2. Das Objekt bekommt eine eigene Form: `mesh kugel_form obj /worlds/default_kugel_form.obj`.
+3. Beim Speichern (`Strg+S`) schreibt der Editor die OBJ-Datei neben die Weltdatei.
+
+Jeder Strich ist ein Schritt fuer `Strg+Z`. Weitere Hilfen:
+
+- **Nur ausgewaehlte Objekte formen:** Der Pinsel trifft dann nur die im Bereich *Welt* gewaehlten Objekte, nie das Gelaende.
+- **Gewaehltes Objekt feiner unterteilen:** vervierfacht die Dreiecke fuer feinere Details, hoechstens 200 000.
+- **Kleine Pinsel:** Die Pinselgroesse geht bis 5 cm hinunter, `Umschalt+Mausrad` aendert sie.
+
+Im eigenen Code geht das auch:
+
+```java
+Mesh fein = MeshBrush.refine(Mesh.sphere(16, 24));   // unterteilen
+MeshBrush pinsel = new MeshBrush(fein);
+TerrainBrush einstellung = new TerrainBrush();        // Werkzeug, Groesse, Staerke, Haerte
+einstellung.mode = TerrainBrush.Mode.RAISE;
+pinsel.begin(treffer, 0.2f, einstellung);
+pinsel.apply(treffer, 0.2f, einstellung, dt);        // Punkte in Objektkoordinaten
+MeshBrush.Stroke strich = pinsel.end();              // strich.undo() / strich.redo()
+pinsel.writeObj(Path.of("fels.obj"));
+```
+
+### Leeres Gelaende
+
+Neue Gelaende sind jetzt standardmaessig **leer und eben** (Form `leer`).
+Man formt alles selbst mit Heben, Senken, Glaetten und Aufrauen. Kies
+erscheint automatisch erst in Senken unter -0,5 m, Fels an steilen
+Haengen. Die frueheren Formen (Huegelland, Gebirge, ...) stehen weiter als
+Vorlagen in der Liste.
+
+```
+terrain 257 1 20 7 leer          256 x 256 m, alles auf Hoehe 0
+```
+
+### Erweiterungen (addon)
+
+Eine Erweiterung haengt an einem Objekt (`object`) oder einer Figur
+(`model`) und wird mit ihm geladen, verschoben und geloescht. Im Editor
+steht sie im Eigenschaftsfenster unter **Erweiterungen**:
+
+- **+ Streuen / + Ausstossen** fuegen eine Erweiterung hinzu.
+- **►** klappt die Einstellungen auf.
+- Der **Haken** schaltet sie aus, ohne die Werte zu verlieren.
+- **▲ ▼** aendern die Reihenfolge, **×** entfernt sie.
+
+Jede Aenderung ist sofort in der Welt zu sehen. Rauch und Feuer laufen
+auch im Editor, nicht erst beim Spielen.
+
+In der Weltdatei steht eine Erweiterung als Zeile mit Einstellungen der
+Form `name=wert`. Nicht genannte Werte kommen aus passenden Vorgaben, zum
+Beispiel hat `art=feuer` von selbst 60 Teilchen je Sekunde und Licht:
+
+```
+object huegel wiese 0 0 0 huegel
+scale 3
+addon streuen art=gras dichte=80 groesse=0.35 farbe=0.3,0.46,0.16
+addon streuen art=steine dichte=0.5 neigung=60
+object wuerfel stein 4 0.5 2 ofen
+addon ausstossen art=feuer
+addon ausstossen art=rauch versatz=0,0.8,0
+```
+
+Die Reihenfolge der Zeilen unter dem Objekt ist egal. Erweiterungen werden
+erst gebaut, wenn `rotate` und `scale` feststehen.
+
+**Streuen** verteilt Teile auf der Oberflaeche des Objekts, je nach Flaeche:
+
+| Einstellung | Bedeutung | Standard |
+|-------------|-----------|----------|
+| `art` | `gras`, `blumen`, `steine`, `buesche`, `eigene` | gras |
+| `dichte` | Gras: Halme je m², sonst Stueck je m² | je nach Art (Gras 80, Steine 0,6) |
+| `groesse` | Hoehe bzw. Durchmesser in Metern | je nach Art |
+| `zufall` | Streuung der Groesse, 0 bis 1 | 0,35 |
+| `neigung` | nur auf Flaechen, die hoechstens so steil sind (Grad) | 35 (Steine 60) |
+| `farbe` | r,g,b | je nach Art |
+| `wind` | wie stark es sich im Wind wiegt | 0,5 |
+| `samen` | andere Verteilung bei gleicher Einstellung | 1 |
+| `form`, `material` | bei `art=eigene`: Namen aus der Weltdatei | - |
+
+Gras und Blumen sind Bueschel mit mehreren Halmen und doppelseitigem,
+durchscheinendem Material. Pro Objekt entstehen hoechstens 8000 Teile,
+gleiche Formen teilen sich Speicher und Zeichenaufrufe.
+
+**Ausstossen** laesst Teilchen aus dem Objekt kommen:
+
+| Einstellung | Bedeutung | Standard |
+|-------------|-----------|----------|
+| `art` | `rauch`, `feuer`, `funken`, `staub`, `blaetter`, `glut` | rauch |
+| `menge` | Teilchen je Sekunde | je nach Art |
+| `tempo`, `richtung` | Anfangstempo in m/s, Richtung x,y,z | je nach Art |
+| `streuung` | wie sehr die Richtung zufaellig abweicht | je nach Art |
+| `groesse`, `dauer` | Groesse in Metern, Lebensdauer in Sekunden | je nach Art |
+| `farbe` | r,g,b | je nach Art |
+| `quelle` | `mitte`, `oben` (Oberseite) oder `oberflaeche` (ueberall) | Feuer, Rauch, Funken: oben |
+| `versatz` | Verschiebung x,y,z vom Objekt | 0,0,0 |
+| `licht` | 1 = wirft flackerndes Licht | Feuer: 1 |
+
+`staub` (auch fuer Schnee) schwebt langsam und wird von Sonne und Lampen
+beleuchtet. `blaetter` fallen trudelnd, drehen sich und bleiben am Boden
+liegen.
+
+#### Eigene Erweiterungen (wie ein Plugin)
+
+Ein Spiel kann eigene Arten anmelden. Sie erscheinen dann im Editor wie
+die eingebauten: mit Knopf, Reglern, Auswahllisten und Farbfeldern.
+
+```java
+public final class Wackeln implements Addon {
+    public static final AddonType TYPE = new AddonType("wackeln", Wackeln::new,
+            Setting.number("staerke", 0.0f, 30.0f, 8.0f).title("Stärke (Grad)"),
+            Setting.number("tempo", 0.1f, 10.0f, 2.0f).title("Tempo"))
+            .title("Wackeln").tip("Lässt das Objekt hin und her kippen.");
+
+    private final Node node;
+    private final float staerke;
+    private final float tempo;
+    private float zeit;
+
+    private Wackeln(Place ort, Values werte) {
+        node = ort.parts.get(0);
+        staerke = werte.number("staerke");
+        tempo = werte.number("tempo");
+    }
+
+    @Override
+    public void update(float dt) {
+        zeit += dt;
+        node.rotation(0.0f, 0.0f, (float) Math.sin(zeit * tempo) * staerke);
+    }
+}
+
+Addons.register(Wackeln.TYPE);          // einmal, z. B. im Konstruktor des Spiels oder Editors
+```
+
+| Baustein | Aufgabe |
+|----------|---------|
+| `AddonType(name, macher, einstellungen...)` | Art mit Wort fuer die Weltdatei; `title`, `tip`, `presets` fuer Vorgaben je nach Art |
+| `Setting.number / whole / choice / color / vector / toggle / mesh / material / text` | Einstellungen; der Editor baut daraus Regler, Listen, Farbfelder und Zahlenfelder |
+| `Place` | wo die Erweiterung haengt: `world`, `parts` (Teile), `position`, `surface(anzahl, samen, neigung)`, `area(neigung)`, `shape(schluessel, ...)` fuer geteilte Formen |
+| `Values` | die Werte aus der Zeile: `number`, `whole`, `color`, `vector`, `on`, `choice`, `enabled()` |
+| `Addon.update(dt)` | wird jedes Bild im Spiel aufgerufen (optional) |
+
+### Oberflaechen-Editor
+
+Der Bereich **Oberflaeche** (oben rechts neben *Zeitleiste*) ist ein
+kleines Figma fuer Spiel-Oberflaechen:
+
+- **Links:** Datei (Neu, Oeffnen, Speichern), die **Bausteine** und die **Ebenen** als Baum.
+- **Mitte:** die Zeichenflaeche in Spielgroesse (Standard 1920 x 1080), dargestellt mit dem Aussehen des Spiels.
+- **Rechts:** die Eigenschaften des gewaehlten Teils.
+
+| Baustein | im Spiel | wichtige Eigenschaften |
+|----------|----------|------------------------|
+| Rahmen | `Box` | Flaeche, Rand, Randbreite, Inhalt abschneiden; nimmt andere Teile auf |
+| Text | `Label` | Text, Schriftgroesse, Textfarbe, Ausrichtung, Zeilen umbrechen |
+| Knopf | `Button` | Text, Schriftgroesse, Flaeche, Textfarbe, Rand |
+| Bild | `Picture` | Pfad unter `/textures/`, Toenung, Seitenverhaeltnis halten |
+| Haken | `Checkbox` | Text, angehakt |
+| Regler | `Slider` | Text, Min, Max, Wert, Schritt |
+| Eingabe | `TextField` | Vorgabe, Platzhalter |
+| Auswahl | `Dropdown` | Text, Optionen (`Leicht|Mittel|Schwer`), Wert |
+
+Bedienung:
+
+| Aktion | Wirkung |
+|--------|---------|
+| Baustein auf die Flaeche ziehen | legt ihn dort ab, in den Rahmen unter dem Mauszeiger |
+| Baustein anklicken | legt ihn in die Mitte |
+| Klick / Ziehen | waehlen / verschieben |
+| weisse Griffe | Groesse aendern |
+| rosa Linien | Kante oder Mitte fluchtet mit Rahmen oder Nachbarn (rastet ein) |
+| Mausrad / rechte Maus / Leertaste+Ziehen | zoomen / Ansicht schieben |
+| Pfeiltasten (mit Umschalt) | 1 (10) Punkte schieben |
+| `Strg+D`, `Strg+C`, `Strg+V`, `Entf` | verdoppeln, kopieren, einfuegen, loeschen |
+| `Strg+Z`, `Strg+Y`, `Strg+S` | rueckgaengig, wiederholen, speichern |
+| `Strg+0`, `Strg+1` | einpassen, 100 % |
+
+**Anker** legen fest, was bei anderen Bildschirmgroessen passiert:
+
+| waagerecht / senkrecht | Wirkung |
+|------------------------|---------|
+| Links / Oben | Abstand zum linken bzw. oberen Rand bleibt |
+| Rechts / Unten | klebt am rechten bzw. unteren Rand (Punkteanzeige oben rechts) |
+| Mitte | bleibt mittig (Hauptmenue) |
+| Strecken | waechst mit (Leiste ueber die ganze Breite, Hintergrund) |
+| Skalieren | Lage und Groesse wachsen anteilig mit |
+
+Rechts unten steht immer die passende Zeile Code fuer das gewaehlte Teil,
+zum Beispiel `ui.onPress("spielen", () -> ...);`. Ohne Auswahl stellt man
+die Grundflaeche ein. Mit *Spielszene dahinter zeigen* sieht man, wie eine
+Anzeige ueber der Welt wirkt.
+
+#### Die Datei
+
+Die Datei ist Text, eine Zeile je Teil. Die Reihenfolge ist die
+Zeichenreihenfolge, ein Rahmen steht vor seinen Kindern:
+
+```
+# Oberflaeche hauptmenue
+oberflaeche 1920 1080
+rahmen menue 700 250 520 580 anker=mitte,mitte farbe=#14171EE6 rand=#2E3440
+text titel 40 36 440 64 in=menue anker=strecken,oben text="Mein Spiel" schrift=48 ausrichtung=mitte
+knopf spielen 100 176 320 56 in=menue anker=mitte,oben text=Spielen farbe=#2B5C9E textfarbe=#FFFFFF
+regler lautstaerke 100 412 320 52 in=menue anker=mitte,oben text=Lautstärke min=0 max=1 wert=0.8
+```
+
+- **Aufbau:** `<art> <name> <x> <y> <breite> <hoehe>`. `x` und `y` zaehlen im Rahmen (`in=`).
+- **Farben:** `#RRGGBB` oder `#RRGGBBAA`, wobei AA die Deckkraft ist.
+- **Texte mit Leerzeichen** stehen in Anfuehrungszeichen.
+- **Sprachschluessel:** Ein Text mit `@` vorne ist ein Schluessel, zum Beispiel `text=@menue.start`.
+- **Fehler** nennen die Zeile. `mvn package -Pbacken` prueft alle Oberflaechen mit.
+- **Neuladen:** Aendert man die Datei, waehrend das Spiel laeuft, laedt es sie neu. Verbundene Funktionen bleiben dabei erhalten.
+
+#### Im Code benutzen
+
+```java
+@Override
+protected void start() {
+    Layout menue = layout("hauptmenue");              // laden und anzeigen
+    Layout anzeige = layout("anzeige").hide();
+
+    menue.onPress("spielen", () -> { menue.hide(); anzeige.show(); });
+    menue.onPress("beenden", this::quit);
+    menue.onChange("lautstaerke", audio::master);
+    menue.onToggle("vollbild", an -> { graphics.mode = an ? Window.Mode.FULLSCREEN : Window.Mode.WINDOW; applyGraphics(); });
+}
+
+@Override
+protected void update(float dt) {
+    anzeige.text("punkte", "Punkte: " + punkte);
+    anzeige.size("leben", 388 * leben, 16);          // Lebensbalken
+}
+```
+
+| Methode | macht |
+|---------|-------|
+| `layout(name)` | laedt `/ui/<name>.ui` einmal, haengt sie an und gibt sie zurueck |
+| `onPress`, `onChange`, `onToggle`, `onSelect`, `onEnter` | verbinden Knopf, Regler, Haken, Auswahl, Eingabe mit einer Funktion |
+| `button(n)`, `text(n)`, `slider(n)`, `checkbox(n)`, `field(n)`, `dropdown(n)`, `box(n)`, `picture(n)` | das Teil selbst, fuer alles Weitere |
+| `text(n, "...")`, `show(n, an)`, `enable(n, an)`, `move(n, x, y)`, `size(n, b, h)` | schnell aendern |
+| `show()`, `hide()`, `toggle()`, `visible()` | die ganze Oberflaeche ein- und ausblenden |
+| `reload()` | neu laden, Funktionen bleiben |
+
+Ein falscher Name meldet sofort, welche Teile es gibt, zum Beispiel:
+"Oberflaeche hauptmenue hat kein Teil 'start' (hintergrund, menue, titel,
+...)". Leere Stellen einer Oberflaeche lassen die Maus durch. Die Kamera
+dreht sich also auch dann, wenn eine Anzeige sichtbar ist.
+
+Das Beispiel `game.menue.MenueDemo` zeigt beides zusammen:
+`mvn compile exec:java -Dexec.mainClass=com.example.game.MenueDemoMain`.
+
+---
+
+## 36. Wenn etwas nicht geht
+
+### Grafikwaechter: Treiberfehler abfangen
+
+Grafiktreiber unterscheiden sich. Was auf einer Karte laeuft, kann auf
+einer anderen den Fehler `GL_INVALID_OPERATION` ausloesen. Die Folge sind
+dann fehlende Teile, zum Beispiel keine Baeume. Deshalb prueft die Engine
+in den ersten 900 Bildern nach jedem Zeichenabschnitt, ob der Treiber
+einen Fehler meldet.
+
+| Stufe | Was abgeschaltet ist | wann |
+|-------|----------------------|------|
+| voll | nichts | Standard |
+| einfach | GPU-Verdeckung, Textur-Rueckmeldung, Dauerpuffer | beim ersten Fehler sofort, ohne Neustart; Intel-Grafik unter Windows startet gleich hier |
+| sicher | zusaetzlich Texturkompression und Shaderspeicher | wenn in "einfach" weiter Fehler kommen, ab dem naechsten Start |
+| grund | alles wie OpenGL 3.3 | wenn auch "sicher" nicht reicht, ab dem naechsten Start |
+
+Die Stufe wird pro Grafiktreiber in `profil/grafik-stufe.txt` gemerkt.
+Nach einem Treiberwechsel beginnt die Engine wieder bei "voll". Ausserdem
+prueft sie sich in den ersten Bildern selbst:
+
+- **GPU-Verdeckung:** Verschwinden auf der Grafikkarte alle sichtbaren Teile, obwohl der Treiber keinen Fehler meldet, gilt das auch als Fehler.
+- **Komprimierte Texturen:** Nimmt der Treiber ein Format nicht an, laedt die Engine die Textur entpackt.
+- **Bodentexturen:** Nimmt der Treiber komprimierte Texturfelder nicht an, laedt die Engine sie unkomprimiert. Das geht sofort und ohne Neustart.
+
+| Datei oder Schalter | wofuer |
+|---------------------|--------|
+| `grafik.log` (im Startordner, installiert `~/.agej`) | Grafikkarte, Treiber, Stufe und jede Meldung mit dem Abschnitt, in dem sie kam, zum Beispiel `[Szene] GL_INVALID_OPERATION ...` |
+| `-Dagej.grafik=voll` / `einfach` / `sicher` / `grund` | Stufe erzwingen |
+| `profil/grafik-stufe.txt` loeschen | gemerkte Stufe vergessen |
+| `-Dagej.pruefen=true` | strenge Pruefung vor jedem Zeichenaufruf: Fehler, zwei Lesertypen auf einer Texturstelle, Schattenleser ohne Tiefenvergleich. Langsam, nur zum Suchen |
+| `-Dagej.debug=true` | alle Treibermeldungen mit Aufrufstelle |
+
+Im Absturzbericht stehen die Stufe und die Meldungen ebenfalls. Bleibt
+ein Fehler, genuegt `grafik.log`, um ihn zu finden.
+
+
+* **"keine Vermittlung eingestellt" / "Vermittlung antwortet nicht"**:
+  In `online.cfg` fehlen `schluessel` und `signatur`, oder die
+  Vermittlung laeuft nicht bzw. UDP-Port 7800 ist auf dem Server nicht
+  freigegeben. Direktes Beitreten ueber die Adresse geht trotzdem.
+* **"Eintrittskarte abgelaufen / ungueltig"**: Die Uhr des Servers geht
+  falsch (Zeitabgleich einschalten) oder der Server kennt eine andere
+  Vermittlung (`signatur` vergleichen).
+* **"kein Mikrofon gefunden"**: Mikrofon in den Windows-Einstellungen
+  erlauben (Datenschutz, Mikrofon, Desktop-Apps). Hoeren geht auch ohne.
+* **"Steam nicht verfuegbar (...)"**: Steam laeuft nicht, die App-ID in
+  `plattform.cfg` passt nicht oder das Konto besitzt die App nicht. Das
+  Spiel laeuft dann lokal weiter.
+
+* **"OpenGL meldet: GL_INVALID_OPERATION", Baeume oder andere Teile
+  fehlen**: Dafuer gibt es den **Grafikwaechter** (oben in diesem Kapitel). Er merkt
+  Fehler des Treibers selbst, schaltet sofort auf eine sichere Stufe und
+  schreibt alles in `grafik.log`. Das Fenster fragt ausserdem nacheinander
+  nach OpenGL 4.6, 4.5, 4.4, 4.3, 4.1 und 3.3, und die Stufe richtet sich
+  nach der Version, die wirklich kam.
 * **Streulicht rauscht oder zieht Schlieren**: es sammelt ueber die Zeit;
   nach schnellen Schnitten braucht es ein paar Bilder. Ohne TAA rauscht
   es staerker. Abschalten: `grafik.streulicht`.

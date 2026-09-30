@@ -66,10 +66,39 @@ public final class Daylight {
 
         Vertex moonFloor = new Vertex(0.010f, 0.013f, 0.022f).mul(scene.moonStrength / 0.15f * smooth(-2.0f, NIGHT, height));
 
-        scene.fogColor = new Vertex(encode(fog[0] + moonFloor.x), encode(fog[1] + moonFloor.y), encode(fog[2] + moonFloor.z));
+        float cover = Math.min(Math.max(scene.overcast, 0.0f), 1.0f);
+        float[] clear = ambient(sun, outside, color, moonFloor);
+        float grey = overcastLight(clear, cover);
+        float[] tone = { 0.94f, 0.97f, 1.04f };
+        float[] horizon = new float[3];
+
+        for (int c = 0; c < 3; c++) {
+            horizon[c] = fog[c] + (c == 0 ? moonFloor.x : c == 1 ? moonFloor.y : moonFloor.z);
+            horizon[c] += (grey * tone[c] * 0.72f - horizon[c]) * cover;
+        }
+
+        scene.fogColor = new Vertex(encode(horizon[0]), encode(horizon[1]), encode(horizon[2]));
         scene.skyHorizon = scene.fogColor;
-        scene.fogSun = new Vertex(color[0], color[1], color[2]).mul(0.02f);
-        scene.skyLight = ambient(sun, outside, color, moonFloor);
+        scene.fogSun = new Vertex(color[0], color[1], color[2]).mul(0.02f * (1.0f - cover));
+        scene.cloudLight = new Vertex(grey * tone[0], grey * tone[1], grey * tone[2]);
+        scene.sunColor = scene.sunColor.mul(1.0f - 0.8f * cover);
+
+        for (int c = 0; c < 3; c++) {
+            clear[c] += (grey * tone[c] * 0.62f - clear[c]) * cover;
+            clear[3 + c] -= clear[3 + c] * cover;
+            clear[6 + c] += (grey * tone[c] * 0.38f - clear[6 + c]) * cover;
+            clear[9 + c] -= clear[9 + c] * cover;
+        }
+        scene.skyLight = clear;
+    }
+
+    static float overcastLight(float[] clear, float cover) {
+        float up = 0.0f;
+
+        for (int c = 0; c < 3; c++) {
+            up += (clear[c] + clear[6 + c]) * (c == 0 ? 0.2126f : c == 1 ? 0.7152f : 0.0722f);
+        }
+        return up * (1.35f - 0.4f * Math.max(cover - 0.8f, 0.0f) / 0.2f);
     }
 
     static float[] ambient(Vertex sun, float[] outside, float[] sunColor, Vertex floor) {

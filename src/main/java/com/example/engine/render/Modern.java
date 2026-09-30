@@ -53,7 +53,9 @@ public final class Modern {
     }
 
     static void dispatch(int x, int y) {
+        GlCheck.draw("Rechenshader");
         GL45C.glDispatchCompute(Math.max(x, 1), Math.max(y, 1), 1);
+        GlCheck.after("Rechenshader");
     }
 
     static void imagesWritten() {
@@ -162,12 +164,15 @@ public final class Modern {
         listener = GLDebugMessageCallback.create((source, type, id, severity, length, message, user) -> {
             String text = GLDebugMessageCallback.getMessage(length, message);
 
-            if (heard.size() < 200 && heard.add(text)) {
-                System.err.println("OpenGL meldet: " + text);
+            boolean problem = type == GL45C.GL_DEBUG_TYPE_ERROR || severity == GL45C.GL_DEBUG_SEVERITY_HIGH;
 
-                if (everything) {
-                    new Throwable("Stelle des Aufrufs").printStackTrace();
-                }
+            if (problem) {
+                GpuGuard.heard(text, type == GL45C.GL_DEBUG_TYPE_ERROR);
+            } else if (heard.size() < 200 && heard.add(text)) {
+                System.err.println("OpenGL meldet: " + text);
+            }
+            if (everything && problem) {
+                new Throwable("Stelle des Aufrufs").printStackTrace();
             }
         });
         GL45C.glDebugMessageCallback(listener, 0L);

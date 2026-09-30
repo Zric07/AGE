@@ -28,6 +28,9 @@ uniform float uClouds;
 uniform vec2  uCloudOffset;
 uniform vec3  uLightTo;
 uniform vec3  uLightColor;
+uniform float uOvercast;
+uniform vec3  uCloudLight;
+uniform float uFlash;
 
 out vec4 FragColor;
 
@@ -79,18 +82,20 @@ float cloudDensity(vec2 xz, int octaves) {
 }
 
 vec3 stars(vec3 dir) {
-    vec3 cell = floor(dir * 180.0);
+    vec3 cell = floor(dir * 420.0);
     float chance = hash(cell);
 
-    if (chance < 0.985) {
+    if (chance < 0.9935) {
         return vec3(0.0);
     }
 
-    vec3 centre = (cell + 0.5) / 180.0;
-    float spot = smoothstep(0.0035, 0.0, length(dir - normalize(centre)));
+    vec3 centre = (cell + 0.2 + 0.6 * vec3(hash(cell + 3.1), hash(cell + 5.7), hash(cell + 9.3))) / 420.0;
+    float spot = smoothstep(0.0011, 0.0, length(dir - normalize(centre)));
     float warmth = hash(cell + 7.0);
+    float bright = pow((chance - 0.9935) / 0.0065, 6.0) * 2.4 + 0.05;
+    float twinkle = 0.8 + 0.2 * sin(dot(cell, vec3(1.3, 2.1, 0.7)) + uCloudOffset.x * 0.01);
 
-    return mix(vec3(0.75, 0.82, 1.0), vec3(1.0, 0.9, 0.75), warmth) * spot * (chance - 0.985) * 90.0;
+    return mix(vec3(0.75, 0.82, 1.0), vec3(1.0, 0.88, 0.72), warmth) * spot * bright * twinkle * 6.0;
 }
 
 vec3 moonDisc(vec3 dir, vec3 light, float cosAngle) {
@@ -114,7 +119,7 @@ vec3 atmosphere(vec3 dir) {
 }
 
 vec4 clouds(vec3 dir, vec3 behind) {
-    if (uClouds <= 0.0 || dir.y <= 0.01) {
+    if ((uClouds <= 0.0 && uOvercast <= 0.0) || dir.y <= 0.01) {
         return vec4(0.0);
     }
 
@@ -123,7 +128,7 @@ vec4 clouds(vec3 dir, vec3 behind) {
     vec2 xz = uViewPos.xz + dir.xz * t;
     float density = cloudDensity(xz, 5);
 
-    if (density <= 0.001) {
+    if (density <= 0.001 && uOvercast <= 0.0) {
         return vec4(0.0);
     }
 
@@ -141,6 +146,15 @@ vec4 clouds(vec3 dir, vec3 behind) {
     float fade = smoothstep(0.01, 0.18, dir.y);
     float alpha = clamp(density * 1.2, 0.0, 1.0) * fade;
     color = mix(behind, color, smoothstep(0.0, 0.12, dir.y) * 0.85 + 0.15);
+
+    if (uOvercast > 0.0) {
+        float body = cloudDensity(xz * 1.9 + 311.0, 4);
+        vec3 deck = uCloudLight * (0.78 + 0.35 * density - 0.3 * body);
+        color = mix(color, deck, uOvercast);
+        alpha = mix(alpha, fade, uOvercast);
+    }
+
+    color += vec3(0.75, 0.8, 1.0) * uFlash * (0.5 + 0.9 * density);
     return vec4(color, alpha);
 }
 
@@ -158,19 +172,24 @@ void main() {
         float sunCos = dot(dir, normalize(uSunTo));
         float edge = 1.0 - uSunSize;
         float disc = float(uDisc) * smoothstep(uSunSize - edge * 0.05, uSunSize + edge * 0.05, sunCos);
-        sky += uSunLight * disc * 18.0 * smoothstep(-0.01, 0.01, dir.y);
+        sky += uSunLight * disc * 18.0 * smoothstep(-0.01, 0.01, dir.y) * (1.0 - uOvercast);
 
-        sky += stars(dir) * smoothstep(0.0, 0.15, dir.y) * uNight;
+        sky += stars(dir) * smoothstep(0.0, 0.15, dir.y) * uNight * (1.0 - uOvercast);
+        float moonUp = smoothstep(-0.05, 0.35, uMoonTo.y);
+        sky += vec3(0.002, 0.0032, 0.0068) * uNight * (0.25 + 0.75 * moonUp) * (1.0 - 0.6 * max(dir.y, 0.0));
 
-        if (uMoonTo.y > -0.05) {
+        if (uMoonTo.y > -0.05 && uOvercast < 0.99) {
             vec3 moon = normalize(uMoonTo);
             float moonCos = dot(dir, moon);
-            sky += moonDisc(dir, moon, moonCos) * (0.15 + 0.85 * uNight) * smoothstep(-0.01, 0.01, dir.y);
+            sky += moonDisc(dir, moon, moonCos) * (0.15 + 0.85 * uNight) * smoothstep(-0.01, 0.01, dir.y) * (1.0 - uOvercast);
             sky += vec3(0.6, 0.7, 0.9) * pow(max(moonCos, 0.0), 60.0) * 0.03 * uNight;
         }
 
         vec4 cloud = clouds(dir, sky);
-        FragColor = vec4(mix(sky, cloud.rgb, cloud.a), 1.0);
+        sky = mix(sky, cloud.rgb, cloud.a);
+        sky = mix(sky, pow(uSkyColor, vec3(2.2)) + vec3(0.75, 0.8, 1.0) * uFlash * 0.4,
+                  uOvercast * (1.0 - smoothstep(-0.02, 0.22, dir.y)));
+        FragColor = vec4(sky, 1.0);
         return;
     }
 

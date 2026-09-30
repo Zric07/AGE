@@ -5,11 +5,13 @@ import java.util.List;
 import com.example.engine.math.Vertex;
 import com.example.engine.mesh.Mesh;
 import com.example.engine.mesh.Plants;
+import com.example.engine.mesh.Trees;
 import com.example.engine.render.GrassRenderer;
 import com.example.engine.scene.Material;
 import com.example.engine.scene.Scene;
 import com.example.engine.sky.Atmosphere;
 import com.example.engine.sky.Daylight;
+import com.example.engine.sky.Weather;
 import com.example.engine.terrain.Heightmap;
 import com.example.engine.terrain.Planting;
 import com.example.engine.terrain.Terrain;
@@ -33,7 +35,10 @@ public class LandTest {
         wasser();
         gras();
         pflanzen();
+        baeume();
+        wetter();
         weltdatei();
+        testgebiet();
         regionen();
         laden();
     }
@@ -293,6 +298,125 @@ public class LandTest {
               trunk.low().y + ".." + trunk.high().y);
         check("Pflanzen: Krone ueber dem Stamm", crown.low().y > 1.0f && crown.high().y < Plants.TREE_HEIGHT + 2.0f, "");
         check("Pflanzen: Stein mit Detailstufen", rock.levels() > 1 && rock.triangles(0) > 400, rock.levels() + "");
+    }
+
+    static void baeume() {
+        Mesh wood = Trees.wood(Trees.Kind.BROADLEAF, 3, 14.0f);
+        Mesh leaves = Trees.foliage(Trees.Kind.BROADLEAF, 3, 14.0f);
+        float top = Math.max(wood.high().y, leaves.high().y);
+        check("Baeume: Laubbaum so hoch wie gewuenscht", top > 12.0f && top < 17.0f, top + " m");
+        check("Baeume: Laubbaum mit Aesten und vielen Blattkarten", wood.triangles(0) > 3000 && leaves.indices.length / 6 > 300,
+              wood.triangles(0) + " Dreiecke, " + leaves.indices.length / 6 + " Karten");
+        check("Baeume: Krone sitzt oben", leaves.low().y > 3.0f, leaves.low().y + " m");
+
+        Mesh spruce = Trees.foliage(Trees.Kind.SPRUCE, 1, 20.0f);
+        float wide = Math.max(spruce.high().x - spruce.low().x, spruce.high().z - spruce.low().z);
+        check("Baeume: Fichte schlank und hoch", spruce.high().y > 18.0f && wide < 20.0f * 0.6f,
+              spruce.high().y + " m hoch, " + wide + " m breit");
+        check("Baeume: Stamm steckt im Boden", Trees.wood(Trees.Kind.SPRUCE, 1, 20.0f).low().y < 0.0f, "");
+
+        Mesh again = Trees.foliage(Trees.Kind.SPRUCE, 1, 20.0f);
+        Mesh other = Trees.foliage(Trees.Kind.SPRUCE, 2, 20.0f);
+        check("Baeume: gleicher Samen, gleicher Baum", again.verts.length == spruce.verts.length
+              && again.verts[5] == spruce.verts[5], "");
+        check("Baeume: anderer Samen, anderer Baum", other.verts.length != spruce.verts.length
+              || other.verts[5] != spruce.verts[5], "");
+
+        Mesh bush = Trees.foliage(Trees.Kind.BUSH, 1, 1.5f);
+        check("Baeume: Busch bleibt niedrig", bush.high().y < 2.6f && bush.indices.length > 100, bush.high().y + " m");
+
+        Mesh boulder = Plants.boulder(4);
+        double outward = 0.0;
+
+        for (int i = 0; i < boulder.verts.length / Mesh.STRIDE; i++) {
+            int o = i * Mesh.STRIDE;
+            outward += boulder.verts[o] * boulder.verts[o + 3] + boulder.verts[o + 1] * boulder.verts[o + 4]
+                    + boulder.verts[o + 2] * boulder.verts[o + 5];
+        }
+        check("Felsbrocken: Flaechen zeigen nach aussen", outward > 0.0, outward + "");
+        check("Felsbrocken: flacher Boden und Detailstufen", boulder.low().y > -0.36f && boulder.levels() > 1,
+              boulder.low().y + ", " + boulder.levels() + " Stufen");
+    }
+
+    static void wetter() {
+        check("Wetter: Namen deutsch und englisch", Weather.Kind.named("regen") == Weather.Kind.RAIN
+              && Weather.Kind.named("Storm") == Weather.Kind.STORM && Weather.Kind.named("hagel") == null, "");
+
+        Scene scene = new Scene();
+        scene.time(12.0f);
+        Vertex clearSun = scene.sunColor;
+        float[] clearSky = scene.skyLight.clone();
+        Weather weather = new Weather(Weather.Kind.CLEAR);
+        weather.change = 10.0f;
+        scene.weather = weather;
+        scene.animate(0.5f);
+        check("Wetter: klar ohne Regen", scene.rain == 0.0f && scene.clouds < 0.1f && scene.wetness == 0.0f, "");
+
+        weather.set(Weather.Kind.RAIN);
+        scene.animate(5.0f);
+        boolean between = scene.overcast > 0.2f && scene.overcast < 0.9f;
+
+        for (int i = 0; i < 40; i++) {
+            scene.animate(1.0f);
+        }
+        check("Wetter: wechselt langsam und kommt an", between && weather.settled() && near(scene.rain, 0.7f, 0.01f),
+              scene.overcast + " / " + scene.rain);
+        check("Wetter: Regen macht nass", scene.wetness > 0.3f, scene.wetness + "");
+        check("Wetter: bedeckter Himmel daempft die Sonne", scene.sunColor.y < clearSun.y * 0.35f,
+              scene.sunColor.y + " statt " + clearSun.y);
+
+        float[] sky = scene.skyLight;
+        float spread = Math.abs(sky[0] - sky[2]) / Math.max(sky[1], 1e-4f);
+        float clearSpread = Math.abs(clearSky[0] - clearSky[2]) / Math.max(clearSky[1], 1e-4f);
+        check("Wetter: Himmelslicht wird grau", spread < clearSpread * 0.6f, spread + " statt " + clearSpread);
+
+        float wet = scene.wetness;
+        weather.set(Weather.Kind.CLEAR);
+
+        for (int i = 0; i < 200; i++) {
+            scene.animate(1.0f);
+        }
+        check("Wetter: danach trocknet es", scene.wetness < wet && scene.rain == 0.0f, scene.wetness + "");
+
+        Vertex calm = scene.wind;
+        weather.now(Weather.Kind.STORM);
+        float brightest = 0.0f;
+
+        for (int i = 0; i < 1200; i++) {
+            scene.animate(0.05f);
+            brightest = Math.max(brightest, scene.lightning);
+        }
+        check("Wetter: Gewitter blitzt", brightest > 0.2f, brightest + "");
+        check("Wetter: Gewitter bringt Sturm", scene.wind.length() > calm.length() * 1.5f, scene.wind.length() + "");
+
+        Weather.Kind before = weather.kind();
+        weather.cycle = 0.05f;
+        weather.set(before);
+        boolean changed = false;
+
+        for (int i = 0; i < 40 && !changed; i++) {
+            scene.animate(1.0f);
+            changed = weather.kind() != before;
+        }
+        check("Wetter: wechselt auf Wunsch von selbst", changed, weather.kind() + "");
+    }
+
+    static void testgebiet() {
+        Scene scene = new Scene();
+        World world = new World(scene);
+        new WorldFile().load(world, "testgebiet");
+
+        check("Testgebiet: Hoehenbild und Malbild geladen", scene.terrain != null && scene.terrain.map.size == 513
+              && scene.terrain.layers().size() == 4 && scene.terrain.splat != null, "");
+        check("Testgebiet: See und Wetter", scene.waters().size() == 1 && scene.weather != null
+              && scene.weather.kind() == Weather.Kind.FAIR, "");
+        check("Testgebiet: Wald, Buesche und Felsen", scene.nodes().size() > 300 && world.colliders().size() > 100,
+              scene.nodes().size() + " Teile, " + world.colliders().size() + " Koerper");
+
+        float lake = scene.terrain.height(-26.0f, 20.0f);
+        float meadow = scene.terrain.height(12.0f, 70.0f);
+        check("Testgebiet: See liegt tiefer als die Wiese", lake < scene.waters().get(0).height - 1.0f
+              && meadow > scene.waters().get(0).height, lake + " / " + meadow);
     }
 
     static void weltdatei() {

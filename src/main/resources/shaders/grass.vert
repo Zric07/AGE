@@ -16,6 +16,8 @@ uniform ivec2 uCell;
 uniform float uCellSize;
 uniform int   uPerCell;
 uniform int   uGrassLayer;
+uniform int   uGrassAlso;
+uniform float uGrassAlsoShare;
 uniform float uBladeHeight;
 uniform vec4  uWaterArea;
 uniform float uWaterLevel;
@@ -40,6 +42,18 @@ uint hash(uint x) {
 float random(inout uint seed) {
     seed = hash(seed);
     return float(seed & 0xffffu) / 65535.0;
+}
+
+float patchHash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+float patchNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(patchHash(i), patchHash(i + vec2(1.0, 0.0)), f.x),
+               mix(patchHash(i + vec2(0.0, 1.0)), patchHash(i + vec2(1.0, 1.0)), f.x), f.y);
 }
 
 vec2 groundUV(vec2 xz) {
@@ -74,6 +88,12 @@ void main() {
     vec4 splat = textureLod(uSplat, groundUV(xz), 0.0);
     float weight = uGrassLayer == 0 ? splat.r : uGrassLayer == 1 ? splat.g : uGrassLayer == 2 ? splat.b : splat.a;
 
+    if (uGrassAlso >= 0) {
+        float also = uGrassAlso == 0 ? splat.r : uGrassAlso == 1 ? splat.g : uGrassAlso == 2 ? splat.b : splat.a;
+        float clump = smoothstep(0.45, 0.75, patchNoise(xz * 0.16 + 41.0) * 0.7 + patchNoise(xz * 0.6) * 0.3);
+        weight = max(weight, also * uGrassAlsoShare * clump * 1.8);
+    }
+
     float step = uArea.z / (uArea.w - 1.0);
     float h = heightAt(xz);
     float dx = heightAt(xz + vec2(step, 0.0)) - heightAt(xz - vec2(step, 0.0));
@@ -88,8 +108,12 @@ void main() {
         return;
     }
 
+    float meadow = patchNoise(xz * 0.07) * 0.6 + patchNoise(xz * 0.23 + 17.0) * 0.4;
+    float parched = smoothstep(0.5, 0.8, 1.0 - meadow);
+    dry = max(dry, random(seed) < parched * 0.6 ? 0.4 + random(seed) * 0.6 : 0.0);
+
     vec3 root = vec3(xz.x, h - 0.02, xz.y);
-    float height = uBladeHeight * size * (0.5 + 0.5 * weight);
+    float height = uBladeHeight * size * (0.5 + 0.5 * weight) * mix(0.65, 1.35, meadow);
     float far = distance(uEye, root);
     float thin = 1.0 + smoothstep(uReach * 0.25, uReach, far) * 1.6;
     float shrink = 1.0 - smoothstep(uReach * 0.8, uReach, far);
@@ -120,6 +144,7 @@ void main() {
     vNormal = normalize(mix(blade, ground, 0.72));
     vUV = vec2(aBlade.x + 0.5, t);
     vTangent = vec4(across.x, 0.0, across.y, 1.0);
-    vTint = mix(vec3(1.0), vec3(1.35, 1.15, 0.5), dry * t) * shade * mix(0.3, 1.05, t);
+    vec3 patchTint = mix(vec3(0.85, 0.95, 0.9), vec3(1.08, 1.04, 0.86), meadow);
+    vTint = mix(vec3(1.0), vec3(1.35, 1.15, 0.5), dry * t) * patchTint * shade * mix(0.3, 1.05, t);
     gl_Position = uViewProj * vec4(world, 1.0);
 }

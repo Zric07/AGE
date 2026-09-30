@@ -1,5 +1,7 @@
 package com.example.engine.world;
 
+import com.example.engine.addon.Addon;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -29,6 +31,7 @@ public class World {
     private final List<Ragdoll> ragdolls = new ArrayList<>();
     private final List<Mob> mobs = new ArrayList<>();
     private final List<Emitter> emitters = new ArrayList<>();
+    private final List<Addon> addons = new ArrayList<>();
     private final List<Cloth> cloths = new ArrayList<>();
     private final List<Item> items = new ArrayList<>();
     private final List<Vertex> spawns = new ArrayList<>();
@@ -57,6 +60,7 @@ public class World {
         physics.clear();
         mobs.clear();
         emitters.clear();
+        addons.clear();
         cloths.clear();
         items.clear();
         spawns.clear();
@@ -131,6 +135,15 @@ public class World {
 
     public List<Emitter> emitters() {
         return emitters;
+    }
+
+    public Addon add(Addon addon) {
+        addons.add(addon);
+        return addon;
+    }
+
+    public List<Addon> addons() {
+        return addons;
     }
 
     public World addSpawn(Vertex where) {
@@ -394,6 +407,10 @@ public class World {
 
         for (Item item : items) {
             item.follow();
+        }
+
+        for (int i = 0; i < addons.size(); i++) {
+            addons.get(i).update(dt);
         }
 
         if (!cloths.isEmpty()) {

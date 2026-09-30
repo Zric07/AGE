@@ -16,16 +16,15 @@ import com.example.engine.Game;
 import com.example.engine.Key;
 import com.example.engine.assets.Resources;
 import com.example.engine.math.Vertex;
-import com.example.engine.mesh.Mesh;
 import com.example.engine.model.Actor;
 import com.example.engine.model.AnimationGraph;
 import com.example.engine.model.Animator;
 import com.example.engine.model.Model;
-import com.example.engine.scene.Material;
 import com.example.engine.ui.Button;
 import com.example.engine.ui.Checkbox;
 import com.example.engine.ui.Dropdown;
 import com.example.engine.ui.Frame;
+import com.example.engine.ui.Gui;
 import com.example.engine.ui.Input;
 import com.example.engine.ui.Label;
 import com.example.engine.ui.Language;
@@ -33,94 +32,247 @@ import com.example.engine.ui.Panel;
 import com.example.engine.ui.Slider;
 import com.example.engine.ui.TextField;
 
-public class AnimationEditor extends Game implements GraphView.Listener {
-    private static final float MARGIN = 8.0f;
-    private static final float TOP = 64.0f;
-    private static final float BOTTOM = 84.0f;
-    private static final float SIDE = 430.0f;
+final class AnimationWorkspace implements GraphView.Listener {
     private static final int MOST_UNDO = 100;
     private static final String[] KIND_KEYS = { "editor.anim.art.clip", "editor.anim.art.linie", "editor.anim.art.flaeche",
             "editor.anim.art.matching" };
 
-    private final String name;
+    private final Editor editor;
+    private final Gui gui;
     private final Deque<String> undo = new ArrayDeque<>();
     private final Deque<String> redo = new ArrayDeque<>();
     private final Map<String, Float> live = new HashMap<>();
+    private final Frame left;
+    private final Frame right;
+    private final Frame bottom;
+    private final Frame properties;
+    private final Frame parametersFrame;
+    private final GraphView view;
+    private final Dropdown graphChoice;
+    private final Dropdown layerChoice;
+    private final List<String> graphNames = new ArrayList<>();
+    private String name = "";
     private AnimationGraph graph;
     private Actor actor;
+    private boolean preview;
+    private WorldDocument.Entry figure;
     private int layerIndex;
-    private GraphView view;
-    private Frame toolbar;
-    private Frame graphFrame;
-    private Frame properties;
-    private Frame parametersFrame;
-    private Frame statusFrame;
-    private Label status;
     private Label liveInfo;
-    private Dropdown layerChoice;
+    private Button linkInfo;
     private Checkbox steer;
-    private Button undoButton;
-    private Button redoButton;
     private String propsShown = "";
     private String paramsShown = "";
     private String mergeKey;
     private long mergeTime;
     private boolean unsaved;
-    private boolean steering;
+    private boolean steering = true;
     private String message = "";
     private String error;
     private float orbitYaw = -90.0f;
     private float orbitPitch = -15.0f;
     private float orbitDistance = 3.4f;
+    private boolean active;
 
-    public AnimationEditor(String name) {
-        super("AGEJ Animationseditor - " + name, 1600, 900);
-        this.name = name.endsWith(".anim") ? name.substring(0, name.length() - 5) : name;
+    AnimationWorkspace(Editor editor) {
+        this.editor = editor;
+        this.gui = editor.gui();
+
+        left = gui.add(new Frame(""));
+        left.key("editor.anim.figur");
+        left.draggable = false;
+        left.scrollable = true;
+        parametersFrame = left;
+
+        right = gui.add(new Frame(""));
+        right.key("editor.eigenschaften");
+        right.draggable = false;
+        right.scrollable = true;
+        properties = right;
+
+        bottom = gui.add(new Frame(""));
+        bottom.key("editor.anim.graph");
+        bottom.draggable = false;
+        view = new GraphView(this);
+        Panel row = bottom.stack(Panel.row());
+        graphChoice = row.add(new Dropdown(Language.text("editor.anim.datei")));
+        graphChoice.prefWidth = 230.0f;
+        graphChoice.tip(Language.text("editor.anim.datei.tipp"));
+        graphChoice.onChange((index, option) -> {
+            if (index == graphNames.size()) {
+                editor.ask("editor.anim.neu.titel", "editor.anim.neu.name", this::create);
+                graphChoice.choose(Math.max(0, graphNames.indexOf(name)));
+            } else if (index < graphNames.size() && !graphNames.get(index).equals(name)) {
+                open(graphNames.get(index), actor != null && !preview ? actor : null, figure);
+            }
+        });
+        row.add(new Button(Language.text("editor.anim.plus.zustand")).onPress(this::addState))
+                .tip(Language.text("editor.anim.plus.zustand.tipp"));
+        row.add(new Button(Language.text("editor.anim.plus.ebene")).onPress(this::addLayer))
+                .tip(Language.text("editor.anim.plus.ebene.tipp"));
+        layerChoice = row.add(new Dropdown(Language.text("editor.anim.ebene.wahl")));
+        layerChoice.prefWidth = 200.0f;
+        layerChoice.tip(Language.text("editor.anim.ebene.tipp"));
+        layerChoice.onChange((index, option) -> {
+            layerIndex = index;
+            view.select(null);
+            propsShown = "";
+            view.layer(layer());
+        });
+        row.add(new Button(Language.text("editor.anim.zuruecksetzen")).onPress(this::respawn))
+                .tip(Language.text("editor.anim.zuruecksetzen.tipp"));
+        bottom.stack(view);
+        visible(false);
     }
 
-    public AnimationGraph graph() {
+    boolean active() {
+        return active;
+    }
+
+    String name() {
+        return name;
+    }
+
+    AnimationGraph graph() {
         return graph;
     }
 
-    public Actor actor() {
+    Actor actor() {
         return actor;
     }
 
-    public String error() {
-        return error;
+    GraphView view() {
+        return view;
     }
 
-    public String message() {
-        return message;
+    boolean unsaved() {
+        return unsaved;
     }
 
-    @Override
-    protected void start() {
-        Language.bundle("editor");
-        graph = readGraph();
-        scene.sun(-0.4f, -0.9f, -0.3f, 3.2f);
-        Vertex sky = new Vertex(0.55f, 0.66f, 0.8f);
-        scene.sky(sky, new Vertex(0.35f, 0.5f, 0.78f), new Vertex(0.3f, 0.28f, 0.25f));
-        scene.add(Mesh.plane(40, 200.0f), Material.matt(0.42f, 0.44f, 0.4f));
-        buildUi();
-        respawn();
-        input.cursorFree(true);
-        bake();
+    boolean canUndo() {
+        return !undo.isEmpty();
     }
 
-    @Override
-    protected void update(float dt) {
-        view.linkKey = key(Key.SHIFT) || key(Key.RIGHT_SHIFT);
-        shortcuts();
-        orbit();
-        drive();
-        layout();
+    boolean canRedo() {
+        return !redo.isEmpty();
+    }
+
+    String status() {
+        String text = Language.text("editor.anim.status", name.isEmpty() ? "-" : name) + (unsaved ? " *" : "");
+        String note = error != null ? error : message;
+        return note.isEmpty() ? text : text + "   |   " + note;
+    }
+
+    void visible(boolean on) {
+        left.visible = on;
+        right.visible = on;
+        bottom.visible = on;
+    }
+
+    void layout(float x, float top, float width, float height, float leftSide, float rightSide, float graphHeight,
+                float margin) {
+        float upper = height - graphHeight - margin;
+        left.at(x, top);
+        left.size(leftSide, upper);
+        right.at(x + width - rightSide, top);
+        right.size(rightSide, upper);
+        bottom.at(x, top + upper + margin);
+        bottom.size(width, graphHeight);
+        view.prefer(width - 24.0f, Math.max(graphHeight - bottom.titleHeight() - 76.0f, 80.0f));
+    }
+
+    void enter(String wanted, Actor inWorld, WorldDocument.Entry entry) {
+        active = true;
+        visible(true);
+        listGraphs();
+
+        if (graph == null || !wanted.equals(name) || inWorld != actor || entry != figure) {
+            open(wanted, inWorld, entry);
+        } else {
+            applied(false);
+        }
+    }
+
+    void leave() {
+        active = false;
+        visible(false);
+
+        if (actor != null && preview) {
+            actor.detach();
+        }
+        actor = null;
+        preview = false;
+        figure = null;
+    }
+
+    void open(String wanted, Actor inWorld, WorldDocument.Entry entry) {
+        if (actor != null && preview) {
+            actor.detach();
+        }
+
+        name = wanted.endsWith(".anim") ? wanted.substring(0, wanted.length() - 5) : wanted;
+        graph = read(name);
+        undo.clear();
+        redo.clear();
+        live.clear();
+        unsaved = false;
+        layerIndex = 0;
+        figure = entry;
+        actor = inWorld;
+        preview = inWorld == null;
+        view.select(null);
+        view.fit();
+
+        if (preview) {
+            respawn();
+        } else {
+            applied(false);
+        }
+        listGraphs();
+    }
+
+    private void create(String wanted) {
+        String clean = wanted.trim().replaceAll("[^A-Za-z0-9_\\-]", "_");
+
+        if (clean.isEmpty()) {
+            return;
+        }
+        open(clean, actor != null && !preview ? actor : null, figure);
+        unsaved = true;
+    }
+
+    private void listGraphs() {
+        graphNames.clear();
+
+        for (String file : Resources.list("/animations")) {
+            if (file.endsWith(".anim")) {
+                graphNames.add(file.substring(0, file.length() - 5));
+            }
+        }
+        if (!name.isEmpty() && !graphNames.contains(name)) {
+            graphNames.add(name);
+        }
+
+        graphChoice.clearOptions();
+        graphNames.forEach(graphChoice::add);
+        graphChoice.add(Language.text("editor.anim.neu.eintrag"));
+        graphChoice.choose(Math.max(0, graphNames.indexOf(name)));
+    }
+
+    void update(float dt, boolean flying) {
+        if (figure != null) {
+            figure = editor.document().entryAt(figure.line);
+        }
+
+        view.linkKey = editor.down(Key.SHIFT) || editor.down(Key.RIGHT_SHIFT);
+        orbit(flying);
+        drive(flying);
         showLive();
         fillProperties();
         fillParameters();
-        undoButton.enabled = !undo.isEmpty();
-        redoButton.enabled = !redo.isEmpty();
-        status.caption = name + (unsaved ? " *" : "") + "   |   " + (error != null ? error : message);
+
+        if (linkInfo != null) {
+            linkInfo.visible = figure != null && !name.equals(editor.document().attached(figure, "graph"));
+        }
     }
 
     @Override
@@ -138,11 +290,15 @@ public class AnimationEditor extends Game implements GraphView.Listener {
         applied(true);
     }
 
-    public void save() {
+    boolean save() {
+        if (graph == null || name.isEmpty()) {
+            return true;
+        }
+
         Path file = Resources.target(AnimationGraph.path(name));
 
         if (file == null) {
-            file = dataFolder().resolve("animationen").resolve(name + ".anim");
+            file = Game.dataFolder().resolve("animationen").resolve(name + ".anim");
         }
 
         try {
@@ -150,12 +306,15 @@ public class AnimationEditor extends Game implements GraphView.Listener {
             Files.writeString(file, "# Animationsgraph " + name + "\n" + graph.text(), StandardCharsets.UTF_8);
             unsaved = false;
             message = Language.text("editor.gespeichert", file.getFileName());
+            listGraphs();
+            return true;
         } catch (IOException failure) {
             error = Language.text("editor.nicht.gespeichert", failure.getMessage());
+            return false;
         }
     }
 
-    public void undo() {
+    void undo() {
         if (undo.isEmpty()) {
             return;
         }
@@ -164,7 +323,7 @@ public class AnimationEditor extends Game implements GraphView.Listener {
         message = Language.text("editor.zurueck");
     }
 
-    public void redo() {
+    void redo() {
         if (redo.isEmpty()) {
             return;
         }
@@ -173,7 +332,7 @@ public class AnimationEditor extends Game implements GraphView.Listener {
         message = Language.text("editor.wieder");
     }
 
-    public AnimationGraph.State addState() {
+    AnimationGraph.State addState() {
         AnimationGraph.Layer layer = layer();
         snapshot(null);
         String base = Language.text("editor.anim.neu.zustand");
@@ -196,7 +355,7 @@ public class AnimationEditor extends Game implements GraphView.Listener {
         return state;
     }
 
-    public void addLayer() {
+    void addLayer() {
         snapshot(null);
         AnimationGraph.Layer layer = new AnimationGraph.Layer(Language.text("editor.anim.neu.ebene") + (graph.layers.size() + 1));
         layer.additive = true;
@@ -210,14 +369,14 @@ public class AnimationEditor extends Game implements GraphView.Listener {
         applied(true);
     }
 
-    public void remove() {
+    boolean remove() {
         Object item = view.selection();
         AnimationGraph.Layer layer = layer();
 
         if (item instanceof AnimationGraph.State state) {
             if (layer.states.size() <= 1) {
                 message = Language.text("editor.anim.letzter");
-                return;
+                return true;
             }
             snapshot(null);
             layer.states.remove(state);
@@ -226,19 +385,20 @@ public class AnimationEditor extends Game implements GraphView.Listener {
             snapshot(null);
             layer.links.remove(link);
         } else {
-            return;
+            return false;
         }
         view.select(null);
         applied(true);
+        return true;
     }
 
-    public void trigger(String parameter) {
+    void trigger(String parameter) {
         if (actor != null) {
             actor.animator().trigger(parameter);
         }
     }
 
-    public void value(String parameter, float value) {
+    void value(String parameter, float value) {
         live.put(parameter, value);
 
         if (actor != null) {
@@ -246,9 +406,9 @@ public class AnimationEditor extends Game implements GraphView.Listener {
         }
     }
 
-    private AnimationGraph readGraph() {
+    private AnimationGraph read(String wanted) {
         try {
-            return AnimationGraph.load(name);
+            return AnimationGraph.load(wanted);
         } catch (IllegalArgumentException missing) {
             AnimationGraph fresh = new AnimationGraph();
             fresh.model = "/models/mensch.glb";
@@ -258,51 +418,9 @@ public class AnimationEditor extends Game implements GraphView.Listener {
             first.y = 120.0f;
             layer.states.add(first);
             fresh.layers.add(layer);
-            message = Language.text("editor.anim.neu", name);
+            message = Language.text("editor.anim.neu", wanted);
             return fresh;
         }
-    }
-
-    private void buildUi() {
-        toolbar = gui.add(new Frame("").bare().anchor(0.5f, 0.0f).fitContent());
-        Panel row = toolbar.stack(Panel.row());
-        row.add(new Button("").onPress(this::save)).key("editor.speichern");
-        undoButton = row.add(new Button("").onPress(this::undo));
-        undoButton.key("editor.rueckgaengig");
-        redoButton = row.add(new Button("").onPress(this::redo));
-        redoButton.key("editor.wiederholen");
-        row.add(new Button("").onPress(this::addState)).key("editor.anim.plus.zustand");
-        row.add(new Button("").onPress(this::addLayer)).key("editor.anim.plus.ebene");
-        layerChoice = row.add(new Dropdown(""));
-        layerChoice.prefWidth = 170.0f;
-        layerChoice.onChange((index, option) -> {
-            layerIndex = index;
-            view.select(null);
-            propsShown = "";
-            view.layer(layer());
-        });
-        row.add(new Button("").onPress(this::respawn)).key("editor.anim.zuruecksetzen");
-
-        graphFrame = gui.add(new Frame(""));
-        graphFrame.key("editor.anim.graph");
-        graphFrame.draggable = false;
-        view = graphFrame.stack(new GraphView(this));
-
-        properties = gui.add(new Frame(""));
-        properties.key("editor.eigenschaften");
-        properties.draggable = false;
-        properties.scrollable = true;
-
-        parametersFrame = gui.add(new Frame(""));
-        parametersFrame.key("editor.anim.parameter");
-        parametersFrame.draggable = false;
-        parametersFrame.scrollable = true;
-
-        statusFrame = gui.add(new Frame("").bare());
-        statusFrame.draggable = false;
-        status = statusFrame.stack(new Label(""));
-        statusFrame.stack(new Label("").tint(gui.theme.textOff).wrap()).key("editor.anim.hilfe");
-        refreshLayers();
     }
 
     private void refreshLayers() {
@@ -323,60 +441,28 @@ public class AnimationEditor extends Game implements GraphView.Listener {
         return graph.layers.get(Math.max(0, Math.min(layerIndex, graph.layers.size() - 1)));
     }
 
-    private void layout() {
-        float width = gui.screenWidth();
-        float height = gui.screenHeight();
-        float graphWidth = Math.max(width - SIDE - MARGIN * 3.0f, 300.0f);
-        float graphHeight = Math.max((height - TOP - BOTTOM) * 0.58f, 220.0f);
-        float graphTop = height - BOTTOM - graphHeight - MARGIN;
+    private void orbit(boolean flying) {
+        float mx = editor.pointerX();
 
-        graphFrame.at(MARGIN, graphTop);
-        graphFrame.size(graphWidth, graphHeight);
-        view.prefer(graphWidth - 24.0f, graphHeight - graphFrame.titleHeight() - 24.0f);
+        if (flying) {
+            orbitYaw += editor.input().deltaX() * 0.25f;
+            orbitPitch = Math.max(-80.0f, Math.min(10.0f, orbitPitch - editor.input().deltaY() * 0.25f));
 
-        float sideHeight = height - TOP - BOTTOM - MARGIN;
-        properties.at(width - SIDE - MARGIN, TOP);
-        properties.size(SIDE, sideHeight * 0.58f);
-        parametersFrame.at(width - SIDE - MARGIN, TOP + sideHeight * 0.58f + MARGIN);
-        parametersFrame.size(SIDE, sideHeight * 0.42f - MARGIN);
-        statusFrame.at(MARGIN, height - BOTTOM);
-        statusFrame.size(width - MARGIN * 2.0f, BOTTOM - MARGIN);
-    }
-
-    private void shortcuts() {
-        boolean control = key(Key.CONTROL) || key(Key.RIGHT_CONTROL);
-        boolean s = pressed(Key.S);
-        boolean z = pressed(Key.Z);
-        boolean y = pressed(Key.Y);
-        boolean delete = pressed(Key.DELETE);
-
-        if (gui.typing() != null) {
-            return;
-        }
-        if (control) {
-            if (s) save();
-            if (z) undo();
-            if (y) redo();
-            return;
-        }
-        if (delete) {
-            remove();
-        }
-    }
-
-    private void orbit() {
-        float mx = input.mouseX() * window.pixelRatio() / gui.scale();
-
-        if (input.scroll() != 0.0f) {
-            if (view.contains(mx) && gui.overUi()) {
-                view.zoomAt(input.scroll() > 0.0f ? 1.1f : 0.9f);
-            } else if (!gui.overUi()) {
-                orbitDistance = Math.max(1.2f, Math.min(20.0f, orbitDistance * (input.scroll() > 0.0f ? 0.88f : 1.13f)));
+            if (editor.input().scroll() != 0.0f) {
+                orbitDistance = Math.max(1.2f, Math.min(20.0f, orbitDistance * (editor.input().scroll() > 0.0f ? 0.88f : 1.13f)));
             }
-        }
-        if (input.mouseDown(Input.MOUSE_RIGHT) && !gui.overUi()) {
-            orbitYaw += input.deltaX() * 0.3f;
-            orbitPitch = Math.max(-80.0f, Math.min(10.0f, orbitPitch - input.deltaY() * 0.3f));
+        } else {
+            if (editor.input().scroll() != 0.0f) {
+                if (bottom.visible && view.contains(mx) && gui.overUi() && editor.pointerY() > bottom.y) {
+                    view.zoomAt(editor.input().scroll() > 0.0f ? 1.1f : 0.9f);
+                } else if (!gui.overUi()) {
+                    orbitDistance = Math.max(1.2f, Math.min(20.0f, orbitDistance * (editor.input().scroll() > 0.0f ? 0.88f : 1.13f)));
+                }
+            }
+            if (editor.input().mouseDown(Input.MOUSE_RIGHT) && !gui.overUi()) {
+                orbitYaw += editor.input().deltaX() * 0.3f;
+                orbitPitch = Math.max(-80.0f, Math.min(10.0f, orbitPitch - editor.input().deltaY() * 0.3f));
+            }
         }
 
         Vertex target = actor == null ? new Vertex(0.0f, 1.0f, 0.0f) : actor.position.add(new Vertex(0.0f, 1.0f, 0.0f));
@@ -384,19 +470,19 @@ public class AnimationEditor extends Game implements GraphView.Listener {
         double pitch = Math.toRadians(orbitPitch);
         Vertex forward = new Vertex((float) (Math.cos(yaw) * Math.cos(pitch)), (float) Math.sin(pitch),
                 (float) (Math.sin(yaw) * Math.cos(pitch)));
-        camera.position = target.subtract(forward.mul(orbitDistance));
-        camera.look(orbitYaw, orbitPitch);
+        editor.camera().position = target.subtract(forward.mul(orbitDistance));
+        editor.camera().look(orbitYaw, orbitPitch);
     }
 
-    private void drive() {
-        if (actor == null || !steering || gui.typing() != null) {
+    private void drive(boolean flying) {
+        if (actor == null || !steering || !flying || gui.typing() != null) {
             return;
         }
 
-        float forward = (key(Key.W) ? 1.0f : 0.0f) - (key(Key.S) ? 1.0f : 0.0f);
-        float side = (key(Key.D) ? 1.0f : 0.0f) - (key(Key.A) ? 1.0f : 0.0f);
-        float speed = key(Key.SHIFT) ? 3.6f : 1.4f;
-        Vertex ahead = camera.forward();
+        float forward = (editor.down(Key.W) ? 1.0f : 0.0f) - (editor.down(Key.S) ? 1.0f : 0.0f);
+        float side = (editor.down(Key.D) ? 1.0f : 0.0f) - (editor.down(Key.A) ? 1.0f : 0.0f);
+        float speed = editor.down(Key.SHIFT) ? 3.6f : 1.4f;
+        Vertex ahead = editor.camera().forward();
         ahead = new Vertex(ahead.x, 0.0f, ahead.z);
         ahead = ahead.lengthSquared() > 1e-6f ? ahead.normalize() : new Vertex(0.0f, 0.0f, 1.0f);
         Vertex right = new Vertex(-ahead.z, 0.0f, ahead.x);
@@ -432,7 +518,7 @@ public class AnimationEditor extends Game implements GraphView.Listener {
     }
 
     private void showLive() {
-        if (actor == null) {
+        if (actor == null || actor.animator() == null) {
             view.live(null, null, 1.0f);
             return;
         }
@@ -455,14 +541,21 @@ public class AnimationEditor extends Game implements GraphView.Listener {
     }
 
     private void respawn() {
+        if (!preview) {
+            editor.rebuildNow();
+            actor = editor.actorOf(figure);
+            applied(false);
+            return;
+        }
         if (actor != null) {
             actor.detach();
             actor = null;
         }
 
         try {
-            actor = Model.load(graph.model).spawn(scene);
-            actor.position(0.0f, 0.0f, 0.0f);
+            actor = Model.load(graph.model).spawn(editor.scene());
+            Vertex stage = editor.stage();
+            actor.position(stage.x, stage.y, stage.z);
             applied(false);
         } catch (RuntimeException failure) {
             error = failure.getMessage();
@@ -509,15 +602,10 @@ public class AnimationEditor extends Game implements GraphView.Listener {
     }
 
     private void restore(String text) {
-        Object old = view.selection();
         graph = AnimationGraph.parse(text);
         view.select(null);
         mergeKey = null;
         applied(true);
-
-        if (old == null) {
-            view.select(null);
-        }
     }
 
     private void edit(String key, Runnable change) {
@@ -575,7 +663,7 @@ public class AnimationEditor extends Game implements GraphView.Listener {
         }
 
         propsShown = key;
-        Panel body = properties.body;
+        Panel body = right.body;
         body.clear();
 
         if (item instanceof AnimationGraph.State state) {
@@ -857,8 +945,13 @@ public class AnimationEditor extends Game implements GraphView.Listener {
             gui.focus(null);
             snapshot(null);
             graph.model = model.text().trim();
-            respawn();
             unsaved = true;
+
+            if (preview) {
+                respawn();
+            } else {
+                message = Language.text("editor.anim.modell.welt");
+            }
         }));
 
         Panel adoptRow = body.add(Panel.row());
@@ -897,16 +990,24 @@ public class AnimationEditor extends Game implements GraphView.Listener {
             key.append(p.name).append(':').append(p.kind).append(';');
         }
 
+        key.append(preview);
+
         if (key.toString().equals(paramsShown) || gui.typing() != null) {
             return;
         }
 
         paramsShown = key.toString();
-        Panel body = parametersFrame.body;
+        Panel body = left.body;
         body.clear();
         liveInfo = body.add(new Label(""));
+        body.add(new Label(Language.text(preview ? "editor.anim.figur.vorschau" : "editor.anim.figur.welt")).tint(gui.theme.textOff).wrap());
+        linkInfo = body.add(new Button(Language.text("editor.anim.verbinden")).onPress(() -> editor.attachGraph(figure, name)));
+        linkInfo.tip(Language.text("editor.anim.verbinden.tipp"));
+        linkInfo.visible = false;
         steer = body.add(new Checkbox(Language.text("editor.anim.steuern")).checked(steering));
+        steer.tip(Language.text("editor.anim.steuern.tipp"));
         steer.onChange(on -> steering = on);
+        body.add(new Label(Language.text("editor.anim.parameter")));
 
         for (AnimationGraph.Parameter p : graph.parameters) {
             Panel row = body.add(Panel.row());

@@ -33,6 +33,9 @@ uniform float uFoam;
 uniform float uTime;
 uniform vec2  uWind;
 uniform vec3  uAmbient;
+uniform float uRainFall;
+uniform float uFlash;
+uniform float uOvercast;
 
 uniform float uFog;
 uniform vec3  uFogColor;
@@ -98,6 +101,31 @@ vec3 reflection(vec3 R, float distanceToEye, out float found) {
     return vec3(0.0);
 }
 
+vec2 rainRipples(vec2 p, float time) {
+    vec2 sum = vec2(0.0);
+
+    for (int layer = 0; layer < 2; layer++) {
+        vec2 q = p * (layer == 0 ? 2.3 : 3.7) + float(layer) * 17.31;
+        vec2 cell = floor(q);
+        vec2 local = fract(q);
+
+        for (int j = -1; j <= 1; j++) {
+            for (int i = -1; i <= 1; i++) {
+                vec2 c = cell + vec2(float(i), float(j));
+                vec2 h = fract(sin(vec2(dot(c, vec2(12.9898, 78.233)), dot(c, vec2(39.3468, 11.135)))) * 43758.5453);
+                float t = fract(time * (0.9 + h.y * 0.5) + h.x * 13.0);
+                vec2 d = local - vec2(float(i), float(j)) - h;
+                float r = length(d);
+                float x = r - t * 0.85;
+                float window = exp(-x * x * 180.0);
+                float wave = cos(x * 42.0) * window * (1.0 - t) * (1.0 - t);
+                sum += d / max(r, 0.0001) * wave;
+            }
+        }
+    }
+    return sum * 0.35;
+}
+
 void main() {
     if (vWorldPos.x < uArea.x || vWorldPos.z < uArea.y || vWorldPos.x > uArea.z || vWorldPos.z > uArea.w) {
         discard;
@@ -116,6 +144,11 @@ void main() {
     vec3 ripple = (r1 * 0.6 + r2 * 0.4) * detail + r3 * (1.0 - detail * 0.5) * 0.5;
     vec3 wave = normalize(mix(vNormal, vec3(0.0, 1.0, 0.0), smoothstep(40.0, 220.0, distanceToEye) * 0.75));
     vec3 N = normalize(wave + vec3(ripple.x, 0.0, ripple.y) * 0.22);
+
+    if (uRainFall > 0.0 && distanceToEye < 60.0) {
+        vec2 drops = rainRipples(vWorldPos.xz, uTime) * uRainFall * (1.0 - smoothstep(25.0, 60.0, distanceToEye));
+        N = normalize(N + vec3(drops.x, 0.0, drops.y) * 1.6);
+    }
 
     if (below) {
         N = -N;
@@ -156,9 +189,9 @@ void main() {
     float nh = max(dot(N, H), 0.0);
     float d = nh * nh * (a2 - 1.0) + 1.0;
     float spec = a2 / (PI * d * d) * 0.25 * max(dot(N, L), 0.0);
-    vec3 glint = uLightColor * spec * fresnel * shadow;
+    vec3 glint = uLightColor * spec * fresnel * shadow * (1.0 - uOvercast);
 
-    vec3 color = mix(water, reflected, fresnel) + glint;
+    vec3 color = mix(water, reflected + vec3(0.75, 0.8, 1.0) * uFlash * 0.6, fresnel) + glint;
 
     float shore = 1.0 - smoothstep(0.0, 0.3, thickness * max(V.y, 0.2));
     float surf = 0.5 + 0.5 * sin(thickness * 9.0 - uTime * 1.6);

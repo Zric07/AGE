@@ -15,6 +15,7 @@ public final class Link {
     private static final int MAX_PENDING = 256;
 
     public final SocketAddress address;
+    public int reliableBudget = RELIABLE_BUDGET;
     int token;
 
     private int sequence;
@@ -51,7 +52,7 @@ public final class Link {
         double lastSent = -1.0;
     }
 
-    Link(SocketAddress address, double now) {
+    public Link(SocketAddress address, double now) {
         this.address = address;
         this.lastReceived = now;
         this.windowStart = now;
@@ -119,6 +120,17 @@ public final class Link {
         outgoing.add(entry);
     }
 
+    public boolean due(double now) {
+        double wait = Math.max(rtt * 1.25, 0.03);
+
+        for (Outgoing entry : outgoing) {
+            if (entry.lastSent < 0.0 || now - entry.lastSent >= wait) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public int pending() {
         return outgoing.size();
     }
@@ -127,7 +139,7 @@ public final class Link {
         return delivered.poll();
     }
 
-    void write(BitWriter out, double now) {
+    public int write(BitWriter out, double now) {
         int seq = sequence;
         int slot = seq % RING;
 
@@ -142,7 +154,7 @@ public final class Link {
         out.bits(remoteBits, 32);
         out.bits((nextIn - 1) & 0xFFFF, 16);
 
-        int budget = RELIABLE_BUDGET;
+        int budget = reliableBudget;
         int count = 0;
         double wait = Math.max(rtt * 1.25, 0.03);
 
@@ -157,7 +169,8 @@ public final class Link {
         }
 
         out.varint(count);
-        budget = RELIABLE_BUDGET;
+        budget = reliableBudget;
+        int written = 0;
 
         for (Outgoing entry : outgoing) {
             if (count == 0) {
@@ -170,11 +183,13 @@ public final class Link {
                 entry.lastSent = now;
                 budget -= entry.data.length + 4;
                 count--;
+                written++;
             }
         }
+        return written;
     }
 
-    void counted(int sentBytes, int receivedBytes, double now) {
+    public void counted(int sentBytes, int receivedBytes, double now) {
         bytesOut += sentBytes;
         bytesIn += receivedBytes;
         windowOut += sentBytes;
@@ -190,7 +205,7 @@ public final class Link {
         }
     }
 
-    boolean read(BitReader in, double now) {
+    public boolean read(BitReader in, double now) {
         int seq = in.bits(16);
         int ack = in.bits(16);
         int ackBits = in.bits(32);

@@ -46,6 +46,13 @@ public class Particles {
     public void init(Shader shader) {
         updateProgram = shader.feedback("particleUpdate", VARYINGS);
         drawProgram = shader.load("particle");
+        glUseProgram(drawProgram);
+        String[] units = { "uDepth", "uShadowMap", "uLights", "uClusters", "uLocalShadow", "uVolume", "uNoise" };
+
+        for (int i = 0; i < units.length; i++) {
+            glUniform1i(glGetUniformLocation(drawProgram, units[i]), i);
+        }
+        glUseProgram(0);
         ByteBuffer empty = BufferUtils.createByteBuffer(MAX * BYTES);
 
         for (int i = 0; i < 2; i++) {
@@ -147,7 +154,9 @@ public class Particles {
         glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, buffers[target]);
         glBindVertexArray(simulate[current]);
         glBeginTransformFeedback(GL_POINTS);
+        GlCheck.draw("Teilchen bewegen");
         glDrawArrays(GL_POINTS, 0, used);
+        GlCheck.after("Teilchen bewegen");
         glEndTransformFeedback();
         glBindVertexArray(0);
         glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, 0);
@@ -239,7 +248,9 @@ public class Particles {
         glDisable(GL_CULL_FACE);
 
         glBindVertexArray(render[current]);
+        GlCheck.draw("Teilchen");
         glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, used);
+        GlCheck.after("Teilchen");
         glBindVertexArray(0);
 
         glEnable(GL_CULL_FACE);

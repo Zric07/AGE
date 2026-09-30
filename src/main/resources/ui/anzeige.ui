@@ -1,0 +1,8 @@
+# Oberfläche anzeige
+oberflaeche 1920 1080
+rahmen leiste 32 32 420 64 farbe=#0E1014B3 rand=#2E3440
+text leben_text 16 8 200 24 in=leiste text=Leben schrift=16 farbe=#D8DCE4
+rahmen leben_rand 16 34 388 16 in=leiste anker=strecken,oben farbe=#2A1414 rand=#5A2A2A
+rahmen leben 16 34 300 16 in=leiste farbe=#D8504A
+text punkte 1528 32 360 48 anker=rechts,oben text="Punkte: 0" schrift=32 farbe=#FFFFFF ausrichtung=rechts
+text hinweis 560 960 800 40 anker=mitte,unten text="E: benutzen   ·   Tab: Menü" schrift=18 farbe=#D8DCE4 ausrichtung=mitte

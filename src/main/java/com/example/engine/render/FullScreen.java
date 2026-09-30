@@ -23,7 +23,9 @@ public class FullScreen {
         }
 
         glBindVertexArray(vao);
+        GlCheck.draw("Vollbild");
         glDrawArrays(GL_TRIANGLES, 0, 3);
+        GlCheck.after("Vollbild");
         glBindVertexArray(0);
     }
 

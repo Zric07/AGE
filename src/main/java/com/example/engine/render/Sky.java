@@ -94,6 +94,9 @@ public class Sky {
             glUniform2f(location("uCloudOffset"), -scene.wind.x * scene.clock, -scene.wind.z * scene.clock);
             setVertex("uLightTo", scene.sun.negate().normalize());
             setVertex("uLightColor", scene.sunColor);
+            glUniform1f(location("uOvercast"), scene.overcast);
+            setVertex("uCloudLight", scene.cloudLight);
+            glUniform1f(location("uFlash"), scene.lightning);
         }
 
         quad.draw();

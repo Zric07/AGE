@@ -20,6 +20,22 @@ public final class EditorCheck {
         return AssetBrowser.prefab(name).size();
     }
 
+    public static void terrain(WorldDocument doc, String shape, int size, float height, boolean water) {
+        TerrainDesk.write(doc, com.example.engine.terrain.Heightmap.Shape.named(shape), size, height, 5, water, true);
+    }
+
+    public static List<String> layers(WorldDocument doc) {
+        return TerrainDesk.layerNames(doc);
+    }
+
+    public static com.example.engine.ui.UiDocument.Element template(String type) {
+        return UiWorkspace.template(type, type);
+    }
+
+    public static String[] palette() {
+        return UiWorkspace.PALETTE.clone();
+    }
+
     public static int modelShots(String path) {
         return AssetBrowser.model(path).size();
     }

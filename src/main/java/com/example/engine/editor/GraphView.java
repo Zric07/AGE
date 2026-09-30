@@ -52,13 +52,54 @@ final class GraphView extends Widget {
     private String previous;
     private float blend = 1.0f;
     boolean linkKey;
+    private boolean fitPending = true;
+    private boolean autoFit = true;
+    private float fittedWidth;
+    private float fittedHeight;
 
     GraphView(Listener listener) {
         this.listener = listener;
     }
 
     void layer(AnimationGraph.Layer wanted) {
+        if (wanted != layer) {
+            fitPending = true;
+            autoFit = true;
+        }
         layer = wanted;
+    }
+
+    void fit() {
+        fitPending = true;
+        autoFit = true;
+    }
+
+    private void fitNow() {
+        fitPending = false;
+        fittedWidth = width;
+        fittedHeight = height;
+
+        if (layer == null || width < 50.0f || height < 50.0f) {
+            return;
+        }
+
+        float left = ANY_X;
+        float top = ANY_Y;
+        float right = ANY_X + NODE_W;
+        float bottom = ANY_Y + NODE_H;
+
+        for (AnimationGraph.State state : layer.states) {
+            left = Math.min(left, state.x);
+            top = Math.min(top, state.y - 20.0f);
+            right = Math.max(right, state.x + NODE_W);
+            bottom = Math.max(bottom, state.y + NODE_H);
+        }
+
+        float spanX = right - left + 60.0f;
+        float spanY = bottom - top + 60.0f;
+        zoom = Math.max(0.4f, Math.min(1.0f, Math.min(width / spanX, height / spanY)));
+        panX = (width - (right - left) * zoom) * 0.5f - left * zoom;
+        panY = (height - (bottom - top) * zoom) * 0.5f - top * zoom;
     }
 
     void select(Object item) {
@@ -76,6 +117,7 @@ final class GraphView extends Widget {
     }
 
     void zoomAt(float amount) {
+        autoFit = false;
         float old = zoom;
         zoom = Math.max(0.4f, Math.min(2.0f, zoom * amount));
         float localX = mouseX - x;
@@ -176,6 +218,7 @@ final class GraphView extends Widget {
         selected = null;
         listener.selected(null);
         panning = true;
+        autoFit = false;
         grabX = panX;
         grabY = panY;
         grabPanX = mouseX;
@@ -208,6 +251,9 @@ final class GraphView extends Widget {
 
     @Override
     public void draw(Text text, Theme theme) {
+        if (fitPending || autoFit && (Math.abs(width - fittedWidth) > 1.0f || Math.abs(height - fittedHeight) > 1.0f)) {
+            fitNow();
+        }
         text.rect(x, y, width, height, theme.field);
         text.clip(x, y, width, height);
         float step = 40.0f * zoom;

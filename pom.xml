@@ -17,7 +17,7 @@
         <exec.mainClass>com.example.game.Main</exec.mainClass>
         <spiel.name>AGEJ</spiel.name>
         <installer.typ>app-image</installer.typ>
-        <installer.module>java.base,java.desktop,java.logging,java.management,jdk.management,jdk.unsupported,jdk.zipfs</installer.module>
+        <installer.module>java.base,java.desktop,java.logging,java.management,jdk.management,jdk.unsupported,jdk.zipfs,jdk.crypto.ec</installer.module>
         <installer.optionen>-XX:+UseG1GC -XX:MaxGCPauseMillis=4 -XX:+ParallelRefProcEnabled -Xms512m -Xss2m -Dfile.encoding=UTF-8 -Dagej.quellen=aus -Dagej.installiert=true</installer.optionen>
     </properties>
 

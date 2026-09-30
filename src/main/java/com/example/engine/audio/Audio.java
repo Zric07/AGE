@@ -25,12 +25,14 @@ import com.example.engine.world.Hit;
 import com.example.engine.world.World;
 
 public class Audio {
+    private int silentBlocks;
     public static final int RATE = 44100;
     public static final int BLOCK = 512;
     public static final int MAX_VOICES = 256;
     public static final int MAX_AUDIBLE = 48;
     public static final float SPEED_OF_SOUND = 343.0f;
     public static final float TELEPORT = 150.0f;
+    private static final int TAIL_BLOCKS = RATE * 4 / BLOCK;
 
     private static final float SILENT = 0.0004f;
     private static final float HEAD_DELAY = 0.00066f * RATE;
@@ -495,6 +497,17 @@ public class Audio {
         Arrays.fill(reverbIn, 0, frames, 0.0f);
 
         admit();
+
+        if (count == 0 && musics.isEmpty()) {
+            if (++silentBlocks > TAIL_BLOCKS) {
+                audibleCount = 0;
+                virtualCount = 0;
+                return;
+            }
+        } else {
+            silentBlocks = 0;
+        }
+
         smooth(frames);
 
         Ear e = ear;
@@ -821,6 +834,7 @@ public class Audio {
         float fade = voice.fade;
         float fadeStep = voice.fadeStep;
         double at = voice.cursor;
+        double begun = at;
         double step = held ? 0.0 : voice.step;
         int write = voice.delayAt;
         boolean loop = voice.loop;
@@ -880,6 +894,10 @@ public class Audio {
         }
 
         voice.cursor = at;
+
+        if (voice.sound instanceof Stream stream) {
+            stream.consumed(begun, at);
+        }
         voice.left = voice.targetLeft;
         voice.right = voice.targetRight;
         voice.send = voice.targetSend;
@@ -893,6 +911,7 @@ public class Audio {
     }
 
     private void advance(Voice voice, int frames) {
+        double begun = voice.cursor;
         double at = voice.cursor + voice.step * frames;
         int length = voice.sound.samples.length;
 
@@ -914,6 +933,10 @@ public class Audio {
             }
         }
         voice.cursor = at;
+
+        if (voice.sound instanceof Stream stream) {
+            stream.consumed(begun, at);
+        }
     }
 
     private void sweep() {

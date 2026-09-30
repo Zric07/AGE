@@ -14,6 +14,7 @@ public abstract class Widget {
     public boolean enabled = true;
 
     public String caption = "";
+    public String tip = "";
     public String key;
     public Object[] keyValues = new Object[0];
 
@@ -35,6 +36,16 @@ public abstract class Widget {
     private float screenX;
     private float screenY;
     private int painted = -1;
+
+    public Pointer pointer() {
+        return Pointer.ARROW;
+    }
+
+    @SuppressWarnings("unchecked")
+    public <T extends Widget> T tip(String text) {
+        this.tip = text == null ? "" : text;
+        return (T) this;
+    }
 
     @SuppressWarnings("unchecked")
     public <T extends Widget> T at(float x, float y) {

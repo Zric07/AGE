@@ -1,0 +1,135 @@
+# AGEJ - Testgebiet
+# Kleine Landschaft zum Testen: Wiese, See, Mischwald, Felskuppe, Kiesweg.
+# Tag und Nacht, Wolken, Regen und Gewitter kommen vom Wetter (Zeile "weather").
+
+time      8.5
+daylength 24
+weather   heiter
+wind      2.5 0.0 1.0
+fog       0.0012
+view      900
+exposure  1.0
+autoexposure
+cascades  4
+
+player    12.0 0.0 70.0
+spawn     12.0 0.0 70.0
+spawn     14.0 0.0 68.0
+probe     -10.0 12.0 30.0
+probe     20.0 14.0 -20.0
+probebox  -128.0 0.0 -128.0   128.0 60.0 128.0
+
+material wiese  1 1 1   0.0 0.9
+texture gelaende/wiese
+material boden  0.55 0.56 0.52   0.0 0.92
+texture gelaende/waldboden
+material kies   0.66 0.62 0.55   0.0 0.85
+texture gelaende/kies
+material fels   1 1 1   0.0 0.85
+texture gelaende/fels
+
+terrain      testgebiet/hoehe.png 0.5 40
+terrainlayer wiese  3
+terrainlayer boden  2.5
+terrainlayer kies   1.4
+terrainlayer fels   5
+terrainpaint testgebiet/farben.png
+grass        0 130 0.45 60
+grasscolor   0.23 0.32 0.11
+grassalso    1 0.35
+
+water      7.4   -52 -1 1 39   2.5 0.12
+watercolor 0.10 0.17 0.15
+waterfoam  0.25
+
+material buchenrinde  0.78 0.76 0.72   0.0 0.8
+texture pflanzen/rinde_buche
+sway 0.0012
+material fichtenrinde 1 1 1   0.0 0.85
+texture pflanzen/rinde_fichte
+sway 0.0008
+material eichenrinde  1 1 1   0.0 0.85
+texture pflanzen/rinde
+sway 0.002
+material laub   1 1 1   0.0 0.75
+texture pflanzen/laub
+cutout 0.4
+sway 0.0012
+translucency 0.35
+material nadeln 1 1 1   0.0 0.8
+texture pflanzen/nadeln
+cutout 0.4
+sway 0.0008
+translucency 0.25
+material busch  0.9 1 0.85   0.0 0.75
+texture pflanzen/laub
+cutout 0.4
+sway 0.002
+translucency 0.35
+material stein  1 1 1   0.0 0.85
+texture gelaende/fels
+triplanar 1.5
+
+mesh buche1  tree 1 15
+mesh buche1l treeleaves 1 15
+mesh buche2  tree 2 13
+mesh buche2l treeleaves 2 13
+mesh buche3  tree 3 17
+mesh buche3l treeleaves 3 17
+mesh fichte1  spruce 1 19
+mesh fichte1n spruceneedles 1 19
+mesh fichte2  spruce 2 23
+mesh fichte2n spruceneedles 2 23
+mesh fichte3  spruce 3 16
+mesh fichte3n spruceneedles 3 16
+mesh busch1  bush 1 1.4
+mesh busch1h bushwood 1 1.4
+mesh busch2  bush 2 2.1
+mesh busch2h bushwood 2 2.1
+mesh stein1 boulder 1
+mesh stein2 boulder 2
+mesh stein3 boulder 3
+mesh stein4 boulder 4
+
+plant fichte1 fichtenrinde 55   -128 -128 128 20   1   0.8 1.15   4 32
+with  fichte1n nadeln
+solid 0.35 6
+plant fichte2 fichtenrinde 50   -128 -128 128 20   1   0.8 1.1   4 32
+with  fichte2n nadeln
+solid 0.4 6
+plant fichte3 fichtenrinde 50   -128 -128 128 20   1   0.8 1.2   4 32
+with  fichte3n nadeln
+solid 0.3 6
+plant buche1 buchenrinde 26   -128 -128 128 20   1   0.85 1.15   6 30
+with  buche1l laub
+solid 0.35 6
+plant buche2 buchenrinde 24   -128 -128 128 20   1   0.85 1.15   6 30
+with  buche2l laub
+solid 0.3 6
+plant buche3 buchenrinde 5   -110 -10 110 110   0   0.9 1.1   25 20
+with  buche3l laub
+solid 0.4 6
+plant buche1 buchenrinde 3   -110 -10 110 110   0   0.9 1.1   25 20
+with  buche1l laub
+solid 0.35 6
+
+plant busch1 busch 90   -128 -128 128 30   1   0.7 1.3   2.5 30
+with  busch1h eichenrinde
+plant busch2 busch 30   -128 -60 128 128   0   0.7 1.2   4 25
+with  busch2h eichenrinde
+plant busch1 busch 14   -60 -5 10 45   2   0.6 1.0   2 20
+with  busch1h eichenrinde
+
+plant stein1 stein 12   30 -40 100 30   3   0.8 2.6   4 90
+solid 0.8 1.2
+plant stein2 stein 10   30 -40 100 30   3   0.6 2.0   4 90
+solid 0.7 1.0
+plant stein3 stein 14   -128 -128 128 128   0   0.3 0.9   8 25
+plant stein4 stein 18   -128 -128 128 30   1   0.4 1.4   6 35
+plant stein3 stein 16   -60 -5 10 45   2   0.3 0.8   3 25
+
+acoustics 0.5 0.7 0.04
+ambience  /sounds/wind.wav 0.3
+sound     /sounds/voegel.wav    -20 18 -40   0.7 45
+sound     /sounds/voegel.wav     40 18 -55   0.6 45
+sound     /sounds/wasser.wav    -25  8  19   0.35 22

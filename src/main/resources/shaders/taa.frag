@@ -136,6 +136,8 @@ void main() {
     float speed = length(motion / uTexel);
     float fresh = mix(0.08, 0.25, clamp(speed / 16.0, 0.0, 1.0)) / (upscale * upscale);
     fresh = clamp(fresh * mix(0.35, 1.0, closest), 0.02, 0.25);
+    float reactive = clamp(1.0 - texelFetch(uCurrent, clamp(base, ivec2(0), textureSize(uCurrent, 0) - 1), 0).a, 0.0, 1.0);
+    fresh = mix(fresh, 0.85, smoothstep(0.01, 0.15, reactive));
     vec3 result = untame(fromYCoCg(mix(past, centre, fresh)));
 
     if (any(isnan(result)) || any(isinf(result))) {

@@ -12,7 +12,7 @@ public final class WorldSyntax {
             Map.entry("cloth", 2), Map.entry("prefab", 2));
 
     private static final Set<String> ATTACHED = Set.of("rotate", "scale", "collider", "item", "body", "play", "feet",
-            "look", "face", "adopt", "decalnormal", "graph");
+            "look", "face", "adopt", "decalnormal", "graph", "addon");
 
     private static final Set<String> MATERIAL = Set.of("texture", "tiling", "clearcoat", "skin", "hair", "sheen",
             "specular", "glass", "triplanar", "cutout", "sway", "translucency", "wet");

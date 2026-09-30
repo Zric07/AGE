@@ -1,16 +1,43 @@
 package com.example.engine.ui;
 
 public class TextField extends Widget {
+    @Override
+    public Pointer pointer() {
+        return Pointer.TEXT;
+    }
+
+    public interface Done {
+        void text(String value);
+    }
+
     public StringBuilder value = new StringBuilder();
     public String placeholder = "";
     public String placeholderKey;
     public int maxLength = 64;
     public boolean typing;
 
+    private Done done;
+    private boolean wasTyping;
+
     public TextField text(String start) {
         value.setLength(0);
         value.append(start);
         return this;
+    }
+
+    public TextField onDone(Done done) {
+        this.done = done;
+        return this;
+    }
+
+    @Override
+    public void update(Gui gui, float mouseX, float mouseY) {
+        super.update(gui, mouseX, mouseY);
+
+        if (wasTyping && !typing && done != null) {
+            done.text(text());
+        }
+        wasTyping = typing;
     }
 
     public String text() {
@@ -94,9 +121,9 @@ public class TextField extends Widget {
         float room = width - theme.padding * 2.0f;
 
         boolean empty = value.length() == 0;
-        String shown = empty ? placeholder : value.toString();
+        String shown = empty ? text.fit(placeholder, room, scale) : value.toString();
 
-        while (shown.length() > 1 && text.width(shown, scale) > room) {
+        while (!empty && shown.length() > 1 && text.width(shown, scale) > room) {
             shown = shown.substring(1);
         }
 

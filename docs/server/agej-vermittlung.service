@@ -1,0 +1,13 @@
+[Unit]
+Description=AGEJ Vermittlung (Serverliste, Spielersuche, NAT-Hilfe)
+After=network-online.target
+
+[Service]
+WorkingDirectory=/opt/agej
+ExecStart=/usr/bin/java -Xms128m -Xmx256m -Djava.awt.headless=true -Dagej.quellen=aus -cp agej.jar com.example.engine.online.MasterServer 7800 vermittlung
+Restart=always
+RestartSec=3
+User=agej
+
+[Install]
+WantedBy=multi-user.target

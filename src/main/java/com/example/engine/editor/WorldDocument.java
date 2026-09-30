@@ -415,6 +415,65 @@ public final class WorldDocument {
         }
     }
 
+    public boolean nameable(Entry entry) {
+        return entry.keyword.equals("object") || entry.keyword.equals("model");
+    }
+
+    public void rename(Entry entry, String name) {
+        String clean = name == null ? "" : name.trim().replaceAll("\\s+", "_");
+
+        if (clean.isEmpty() || !nameable(entry)) {
+            return;
+        }
+
+        int at = entry.keyword.equals("object") ? 6 : 5;
+        String[] word = words(lines.get(entry.line));
+
+        if (word.length < at) {
+            return;
+        }
+
+        StringBuilder text = new StringBuilder();
+
+        for (int i = 0; i < Math.max(word.length, at + 1); i++) {
+            if (i > 0) {
+                text.append(' ');
+            }
+            text.append(i == at ? clean : word[i]);
+        }
+        set(entry.line, text.toString());
+    }
+
+    public String attached(Entry entry, String keyword) {
+        int line = find(entry, keyword);
+
+        if (line < 0) {
+            return null;
+        }
+
+        String text = lines.get(line).trim();
+        return text.length() > keyword.length() ? text.substring(keyword.length()).trim() : "";
+    }
+
+    public void attach(Entry entry, String keyword, String value) {
+        int line = find(entry, keyword);
+        String text = keyword + " " + value;
+
+        if (line < 0) {
+            insert(entry.end, text);
+        } else {
+            set(line, text);
+        }
+    }
+
+    public void detach(Entry entry, String keyword) {
+        int line = find(entry, keyword);
+
+        if (line >= 0) {
+            delete(line);
+        }
+    }
+
     public int duplicate(Entry entry, float dx, float dz) {
         begin();
         int at = entry.end;

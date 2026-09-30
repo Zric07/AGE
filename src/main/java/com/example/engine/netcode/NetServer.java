@@ -157,6 +157,10 @@ public class NetServer {
         return null;
     }
 
+    public NetPlayer player(SocketAddress address) {
+        return byAddress.get(address);
+    }
+
     public void send(NetPlayer player, String message) {
         player.link.reliable(message.getBytes(StandardCharsets.UTF_8));
     }

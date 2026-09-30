@@ -114,6 +114,9 @@ uniform float uCaustics;
 uniform float uWaterLevel;
 uniform vec4  uWaterArea;
 uniform float uTime;
+uniform float uRainFall;
+uniform float uFlash;
+uniform float uOvercast;
 uniform int   uModel;
 uniform vec3  uModelColor;
 uniform float uModelAmount;
@@ -799,6 +802,31 @@ vec3 probeDirection(vec3 R) {
     return vWorldPos + R * reach - uProbePos;
 }
 
+vec2 rainRipples(vec2 p, float time) {
+    vec2 sum = vec2(0.0);
+
+    for (int layer = 0; layer < 2; layer++) {
+        vec2 q = p * (layer == 0 ? 2.3 : 3.7) + float(layer) * 17.31;
+        vec2 cell = floor(q);
+        vec2 local = fract(q);
+
+        for (int j = -1; j <= 1; j++) {
+            for (int i = -1; i <= 1; i++) {
+                vec2 c = cell + vec2(float(i), float(j));
+                vec2 h = fract(sin(vec2(dot(c, vec2(12.9898, 78.233)), dot(c, vec2(39.3468, 11.135)))) * 43758.5453);
+                float t = fract(time * (0.9 + h.y * 0.5) + h.x * 13.0);
+                vec2 d = local - vec2(float(i), float(j)) - h;
+                float r = length(d);
+                float x = r - t * 0.85;
+                float window = exp(-x * x * 180.0);
+                float wave = cos(x * 42.0) * window * (1.0 - t) * (1.0 - t);
+                sum += d / max(r, 0.0001) * wave;
+            }
+        }
+    }
+    return sum * 0.35;
+}
+
 void main() {
     vec3 N = length(vNormal) > 0.0001 ? normalize(vNormal) : vec3(0.0, 1.0, 0.0);
     N = gl_FrontFacing || uTranslucency > 0.0 ? N : -N;
@@ -847,10 +875,25 @@ void main() {
     float wet = clamp(uWetness + uRain * smoothstep(0.3, 0.9, geometric.y), 0.0, 1.0) * (1.0 - metallic);
 
     if (wet > 0.0) {
-        albedo *= mix(1.0, 0.45, wet);
-        surfaceRoughness = mix(surfaceRoughness, 0.06, wet);
+        albedo *= mix(1.0, 0.6, wet);
+        surfaceRoughness = mix(surfaceRoughness, 0.14, wet);
         N = normalize(mix(N, geometric, wet * 0.7));
     }
+
+#ifdef TERRAIN
+    if (uRain > 0.2) {
+        float low = valueNoise(vWorldPos.xz * 0.23) * 0.65 + valueNoise(vWorldPos.xz * 1.1) * 0.35;
+        float edge = 0.7 - uRain * 0.14;
+        float puddle = smoothstep(edge, edge + 0.04, low) * smoothstep(0.965, 0.995, geometric.y) * smoothstep(0.2, 0.7, uRain);
+
+        if (puddle > 0.0) {
+            vec2 ripple = uRainFall > 0.0 ? rainRipples(vWorldPos.xz, uTime) * uRainFall : vec2(0.0);
+            albedo *= mix(1.0, 0.35, puddle);
+            surfaceRoughness = mix(surfaceRoughness, 0.03, puddle);
+            N = normalize(mix(N, normalize(geometric + vec3(ripple.x, 0.0, ripple.y)), puddle));
+        }
+    }
+#endif
 
     vec3 V = normalize(uViewPos - vWorldPos);
     vec3 L = normalize(uLightDir);
@@ -880,8 +923,9 @@ void main() {
         Lsun = normalize(L * cos(swing) + (tangentDir / tangentLen) * sin(swing));
     }
 
-    float widened = clamp(roughness + uSunAngularRadius * 0.5, 0.0, 1.0);
-    float normalisation = (roughness / widened) * (roughness / widened);
+    float sunRoughness = mix(roughness, max(roughness, 0.6), uOvercast);
+    float widened = clamp(sunRoughness + uSunAngularRadius * 0.5, 0.0, 1.0);
+    float normalisation = (sunRoughness / widened) * (sunRoughness / widened);
     float contact = uUseSSAO == 1 && uCapture == 0 ? texture(uSSAO, gl_FragCoord.xy / uScreenSize).g : 1.0;
     float sun = sunShadow(geometric, L, dot(geometric, L)) * cloudShadow(L) * contact;
 
@@ -899,7 +943,7 @@ void main() {
         hairStrand = normalize(cross(N, T) * (vTangent.w < 0.0 ? -1.0 : 1.0));
     }
 
-    vec3 direct = shadeModel(N, V, Lsun, diffuse, F0, roughness, scatter * normalisation) * uLightColor * sun;
+    vec3 direct = shadeModel(N, V, Lsun, diffuse, F0, sunRoughness, scatter * normalisation) * uLightColor * sun;
     float submerged = underwater();
 
     if (submerged > 0.0) {
@@ -935,7 +979,8 @@ void main() {
     vec3 ambient = (vec3(1.0) - Fa) * diffuse * irradiance * occlusion * bounce
                  + reflection * glossWeight;
 
-    vec3 color = ambient + direct + uEmissive * surface.glow;
+    vec3 color = ambient + direct + uEmissive * surface.glow
+               + diffuse * vec3(0.75, 0.8, 1.0) * uFlash * (0.55 + 0.45 * max(N.y, 0.0)) * occlusion;
 
     if (uClearcoat > 0.0) {
         float ccRough = clamp(uClearcoatRoughness, 0.03, 1.0);

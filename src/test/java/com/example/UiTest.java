@@ -3,6 +3,8 @@ package com.example;
 import com.example.engine.ui.Button;
 import com.example.engine.ui.Checkbox;
 import com.example.engine.ui.Dropdown;
+import com.example.engine.ui.Menu;
+import com.example.engine.ui.ValueField;
 import com.example.engine.ui.FontAtlas;
 import com.example.engine.ui.Frame;
 import com.example.engine.ui.Gui;
@@ -11,6 +13,9 @@ import com.example.engine.ui.Menus;
 import com.example.engine.ui.Radio;
 import com.example.engine.ui.RadioGroup;
 import com.example.engine.ui.Slider;
+import com.example.engine.ui.Splitter;
+import com.example.engine.ui.Pointer;
+import com.example.engine.ui.Theme;
 import com.example.engine.ui.Text;
 import com.example.engine.ui.TextField;
 
@@ -25,6 +30,134 @@ public class UiTest {
         scrolling();
         layout();
         menus();
+        menueLeiste();
+        werteFeld();
+        hinweis();
+        trenner();
+        aussehen();
+    }
+
+    static void trenner() {
+        float[] seen = { -1.0f };
+        Gui gui = new Gui();
+        Frame grip = gui.add(new Frame("").bare());
+        grip.at(100, 50);
+        grip.size(10, 300);
+        Splitter splitter = grip.add(new Splitter(true).onMove((mx, my) -> seen[0] = mx));
+        splitter.at(0, 0);
+        splitter.size(10, 300);
+
+        gui.update(105, 120, false);
+        check("Trenner: zeigt Pfeile zum Ziehen", gui.pointer() == Pointer.ACROSS, gui.pointer() + "");
+        gui.update(105, 120, true);
+        gui.update(180, 125, true);
+        check("Trenner: meldet die Mausposition beim Ziehen", splitter.dragging() && seen[0] == 180.0f, seen[0] + "");
+        gui.update(180, 125, false);
+        check("Trenner: loslassen beendet das Ziehen", !splitter.dragging(), "");
+        gui.update(400, 400, false);
+        check("Zeiger: sonst normaler Pfeil", gui.pointer() == Pointer.ARROW, gui.pointer() + "");
+
+        Frame form = gui.add(new Frame("").bare());
+        form.at(0, 400);
+        form.size(300, 60);
+        TextField field = form.stack(new TextField());
+        gui.screen(1280, 720);
+        gui.update(field.x + 10, 400 + field.y + 5, false);
+        check("Zeiger: Textfeld zeigt Schreibstrich", gui.pointer() == Pointer.TEXT, gui.pointer() + "");
+    }
+
+    static void aussehen() {
+        Gui gui = new Gui();
+        Frame bar = gui.add(new Frame("").bare());
+        bar.inset(4.0f, 3.0f);
+        bar.at(0, 0);
+        bar.size(400, 44);
+        Button button = bar.stack(new Button("Datei"));
+        gui.screen(1080, 1080);
+        check("Rahmen: schmaler Rand laesst Knoepfe in die Leiste passen",
+              button.y >= 3.0f && button.y + button.height <= 44.0f, button.y + " + " + button.height);
+
+        Theme studio = new Theme().studio();
+        check("Aussehen: Studio ist dunkel und hat eine Auswahlfarbe", studio.frame[0] < 0.2f && studio.buttonOn != null
+              && studio.text[0] > 0.8f, "");
+        check("Aussehen: Standard bleibt wie bisher", new Theme().buttonOn == null, "");
+    }
+
+    static void menueLeiste() {
+        int[] ran = { 0 };
+        boolean[] allowed = { false };
+        Menu menu = new Menu("Datei").item("editor.menue.speichern", "Strg+S", () -> ran[0]++)
+                .separator().item("editor.menue.beenden", "", () -> ran[0] += 10, () -> allowed[0]);
+        menu.size(80, 30);
+
+        Gui gui = new Gui();
+        Frame f = gui.add(new Frame("").bare());
+        f.at(0, 0);
+        f.size(400, 40);
+        f.add(menu);
+        menu.at(0, 0);
+
+        gui.update(10, 10, true);
+        gui.update(10, 10, false);
+        check("Menue: Klick oeffnet", menu.open(), "");
+        gui.update(10, 30 + 15, true);
+        gui.update(10, 30 + 15, false);
+        check("Menue: Eintrag fuehrt aus und schliesst", ran[0] == 1 && !menu.open(), ran[0] + "");
+
+        gui.update(10, 10, true);
+        gui.update(10, 10, false);
+        gui.update(10, 30 + 30 + 9 + 15, true);
+        gui.update(10, 30 + 30 + 9 + 15, false);
+        check("Menue: gesperrter Eintrag tut nichts", ran[0] == 1, ran[0] + "");
+        allowed[0] = true;
+        gui.update(10, 10, true);
+        gui.update(10, 10, false);
+        gui.update(10, 30 + 30 + 9 + 15, true);
+        gui.update(10, 30 + 30 + 9 + 15, false);
+        check("Menue: freigegebener Eintrag laeuft", ran[0] == 11, ran[0] + "");
+    }
+
+    static void werteFeld() {
+        float[] got = { Float.NaN };
+        ValueField field = new ValueField(1.5f).onCommit(v -> got[0] = v);
+        Gui gui = new Gui();
+        Frame f = gui.add(new Frame("").bare());
+        f.at(0, 0);
+        f.size(200, 40);
+        f.add(field);
+        field.at(0, 0);
+        field.size(100, 30);
+
+        check("Zahlenfeld: zeigt Wert", field.text().equals("1.5"), field.text());
+        gui.update(10, 10, true);
+        gui.update(10, 10, false);
+        field.text("");
+        for (char c : "2,25x".toCharArray()) {
+            gui.type(c);
+        }
+        gui.activate();
+        gui.update(10, 10, false);
+        check("Zahlenfeld: Enter uebernimmt, Komma erlaubt, Buchstaben nicht", got[0] == 2.25f && field.text().equals("2.25"),
+                got[0] + " / " + field.text());
+
+        gui.update(10, 10, true);
+        gui.update(10, 10, false);
+        field.text("-");
+        gui.focus(null);
+        gui.update(10, 10, false);
+        check("Zahlenfeld: Unsinn stellt alten Wert her", got[0] == 2.25f && field.text().equals("2.25"), field.text());
+    }
+
+    static void hinweis() {
+        Gui gui = new Gui();
+        Frame f = gui.add(new Frame("").bare());
+        f.at(0, 0);
+        f.size(300, 60);
+        Button button = f.stack(new Button("Speichern"));
+        button.tip("Speichert alles");
+        gui.screen(1280, 720);
+        gui.update(button.x + 5, button.y + 5, false);
+        check("Hinweis: Knopf traegt seinen Hinweis", button.tip.equals("Speichert alles"), button.tip);
     }
 
     static void panel() {

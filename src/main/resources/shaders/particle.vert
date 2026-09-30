@@ -44,6 +44,8 @@ out float vDensity;
 const int SPARK = 1;
 const int FIRE = 2;
 const int SMOKE = 3;
+const int DUST = 4;
+const int LEAF = 5;
 const int MOST_LIGHTS = 16;
 const float PI = 3.14159265359;
 
@@ -207,6 +209,26 @@ void main() {
         vSunView = normalize((uView * vec4(uSunDir, 0.0)).xyz);
         color.rgb = aLook.rgb;
         color.a = 1.0;
+    } else if (kind == DUST) {
+        vDensity = smoothstep(0.0, 0.1, t) * (1.0 - t) * 0.7;
+        vec4 view = uView * vec4(centre, 1.0);
+        vec4 clip = uProj * view;
+        vec2 pixel = (clip.xy / max(clip.w, 0.0001) * 0.5 + 0.5) * uScreenSize;
+        vSun = uSunColor * sunShadow(centre);
+        vAmbient = ambientAt(centre) + localLight(centre, pixel, -view.z) * 0.25;
+        vSunView = normalize((uView * vec4(uSunDir, 0.0)).xyz);
+        color.rgb = aLook.rgb;
+        color.a = 1.0;
+    } else if (kind == LEAF) {
+        float flip = 0.35 + 0.65 * abs(sin(age * 3.1 + aExtra.y * 5.0));
+        offset = (right * turned.x + up * turned.y * 0.55) * size;
+        offset = right * dot(offset, right) * flip + up * dot(offset, up);
+        vec4 view = uView * vec4(centre, 1.0);
+        vec4 clip = uProj * view;
+        vec2 pixel = (clip.xy / max(clip.w, 0.0001) * 0.5 + 0.5) * uScreenSize;
+        vec3 light = uSunColor * sunShadow(centre) * 0.6 / PI + ambientAt(centre) + localLight(centre, pixel, -view.z) * 0.3;
+        color.rgb = aLook.rgb * light;
+        color.a = smoothstep(0.0, 0.04, t) * (1.0 - smoothstep(0.85, 1.0, t));
     } else {
         color.rgb = aLook.rgb * (1.0 - t);
     }

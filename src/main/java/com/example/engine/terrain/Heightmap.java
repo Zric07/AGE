@@ -128,6 +128,127 @@ public final class Heightmap {
         return -1.0f;
     }
 
+    public enum Shape {
+        MIXED, FLAT, HILLS, MOUNTAINS, ISLAND, VALLEY, EMPTY;
+
+        public static Shape named(String word) {
+            return switch (word.toLowerCase(java.util.Locale.ROOT)) {
+                case "gemischt", "mixed" -> MIXED;
+                case "flach", "flat", "ebene" -> FLAT;
+                case "huegel", "hills" -> HILLS;
+                case "berge", "mountains", "gebirge" -> MOUNTAINS;
+                case "insel", "island" -> ISLAND;
+                case "tal", "valley" -> VALLEY;
+                case "leer", "empty", "eben" -> EMPTY;
+                default -> null;
+            };
+        }
+
+        public String word() {
+            return switch (this) {
+                case MIXED -> "gemischt";
+                case FLAT -> "flach";
+                case HILLS -> "huegel";
+                case MOUNTAINS -> "berge";
+                case ISLAND -> "insel";
+                case VALLEY -> "tal";
+                case EMPTY -> "leer";
+            };
+        }
+
+        public float waterLevel() {
+            return switch (this) {
+                case ISLAND -> 0.22f;
+                case VALLEY -> 0.12f;
+                case FLAT, EMPTY -> 0.0f;
+                default -> 0.18f;
+            };
+        }
+    }
+
+    public static Heightmap generate(int size, float spacing, float height, long seed, Shape shape) {
+        if (shape == null || shape == Shape.MIXED) {
+            return generate(size, spacing, height, seed);
+        }
+
+        String key = size + "|" + spacing + "|" + height + "|" + seed + "|" + shape;
+        Heightmap map = new Heightmap(size, spacing);
+
+        if (shape == Shape.EMPTY) {
+            return map;
+        }
+
+        synchronized (MADE) {
+            float[] known = MADE.get(key);
+
+            if (known != null) {
+                System.arraycopy(known, 0, map.heights, 0, known.length);
+                return map;
+            }
+        }
+
+        Noise noise = new Noise(seed);
+        Noise warp = new Noise(seed + 101);
+        float extent = Math.max(map.extent(), 1.0f);
+
+        for (int j = 0; j < size; j++) {
+            for (int i = 0; i < size; i++) {
+                float u = (float) i / (size - 1) * 2.0f - 1.0f;
+                float v = (float) j / (size - 1) * 2.0f - 1.0f;
+                float x = u * 1.5f + warp.fractal(u * 1.2f, v * 1.2f, 3) * 0.25f;
+                float z = v * 1.5f + warp.fractal(u * 1.2f + 5.2f, v * 1.2f + 1.3f, 3) * 0.25f;
+                float detail = noise.fractal(x * 12.0f * extent / 256.0f + 40.0f, z * 12.0f * extent / 256.0f, 4);
+                float hills = noise.fractal(x, z, 5) * 0.5f + 0.5f;
+                float ridges = noise.ridged(x * 1.4f + 11.0f, z * 1.4f - 7.0f, 6);
+                float value;
+
+                switch (shape) {
+                    case FLAT -> value = 0.5f + (hills - 0.5f) * 0.08f + detail * 0.01f;
+                    case HILLS -> {
+                        float rolling = noise.fractal(x * 0.55f + 3.0f, z * 0.55f - 2.0f, 3) * 0.5f + 0.5f;
+                        value = (float) Math.pow(rolling, 1.6f) + hills * 0.03f + detail * 0.004f;
+                    }
+                    case MOUNTAINS -> value = ridges * ridges * 0.85f + hills * 0.25f + detail * 0.02f;
+                    case ISLAND -> {
+                        float r = (float) Math.sqrt(u * u + v * v) + noise.fractal(u * 2.0f + 3.0f, v * 2.0f, 3) * 0.2f;
+                        float land = 1.0f - smooth(0.35f, 0.9f, r);
+                        float peaks = ridges * ridges * smooth(0.4f, 0.8f, land);
+                        value = land * (0.35f + hills * 0.35f) + peaks * 0.6f + detail * 0.015f;
+                    }
+                    default -> {
+                        float axis = 0.22f * (float) Math.sin(v * 2.6f + seed % 7);
+                        float away = Math.abs(u - axis) + noise.fractal(u * 3.0f, v * 3.0f, 3) * 0.06f;
+                        float walls = (float) Math.pow(smooth(0.12f, 0.9f, away), 1.4f);
+                        value = walls * (0.75f + ridges * 0.5f) + hills * 0.08f + detail * 0.015f;
+                    }
+                }
+                map.heights[j * size + i] = value;
+            }
+        }
+
+        if (shape == Shape.FLAT) {
+            for (int k = 0; k < map.heights.length; k++) {
+                map.heights[k] *= height;
+            }
+        } else {
+            map.stretch(0.0f, height);
+
+            if (shape == Shape.HILLS) {
+                map.smooth(0.8f);
+                map.smooth(0.8f);
+            } else {
+                map.erode(size * size / (shape == Shape.MOUNTAINS ? 3 : 6), seed);
+                map.smooth(0.3f);
+            }
+            map.stretch(0.0f, height);
+        }
+
+        synchronized (MADE) {
+            MADE.put(key, map.heights.clone());
+        }
+        return map;
+    }
+
     public static Heightmap generate(int size, float spacing, float height, long seed) {
         String key = size + "|" + spacing + "|" + height + "|" + seed;
         Heightmap map = new Heightmap(size, spacing);

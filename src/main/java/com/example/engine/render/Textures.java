@@ -441,20 +441,43 @@ public class Textures {
 
     private static int upload(TextureData data) {
         int texture = glGenTextures();
+        GlError.check("vor Texturladen");
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, texture);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        int internal = TextureStreamer.internal(data.format, data.srgb);
+        boolean decode = data.format != TextureData.RAW && data.format != TextureData.BC7
+                && TextureStreamer.BROKEN.contains(internal);
 
         for (int level = 0; level < data.levels.length; level++) {
-            ByteBuffer buffer = BufferUtils.createByteBuffer(data.levels[level].length);
-            buffer.put(data.levels[level]).flip();
+            int w = data.levelWidth(level);
+            int h = data.levelHeight(level);
+            byte[] bytes = decode ? BlockCompress.decode(data.format, data.levels[level], w, h) : data.levels[level];
+            ByteBuffer buffer = BufferUtils.createByteBuffer(bytes.length);
+            buffer.put(bytes).flip();
 
-            if (data.format == TextureData.RAW) {
-                glTexImage2D(GL_TEXTURE_2D, level, data.srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8, data.levelWidth(level),
-                        data.levelHeight(level), 0, GL_RGBA, GL_UNSIGNED_BYTE, buffer);
-            } else {
-                glCompressedTexImage2D(GL_TEXTURE_2D, level, TextureStreamer.internal(data.format, data.srgb),
-                        data.levelWidth(level), data.levelHeight(level), 0, buffer);
+            if (data.format == TextureData.RAW || decode) {
+                glTexImage2D(GL_TEXTURE_2D, level, data.srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8, w, h, 0, GL_RGBA,
+                        GL_UNSIGNED_BYTE, buffer);
+                continue;
+            }
+
+            glCompressedTexImage2D(GL_TEXTURE_2D, level, internal, w, h, 0, buffer);
+            int code = glGetError();
+
+            if (code != GL_NO_ERROR && data.format != TextureData.BC7) {
+                if (TextureStreamer.BROKEN.add(internal)) {
+                    String note = "Komprimierte Textur 0x" + Integer.toHexString(internal) + " geht auf diesem Treiber nicht ("
+                            + GlError.name(code) + "), wird entpackt geladen";
+                    System.err.println(note);
+                    GpuGuard.log(note);
+                }
+                glBindTexture(GL_TEXTURE_2D, 0);
+                glDeleteTextures(texture);
+                glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+                return upload(data);
+            } else if (code != GL_NO_ERROR) {
+                GpuGuard.fault("Texturladen", GlError.name(code));
             }
         }
 

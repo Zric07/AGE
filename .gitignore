@@ -12,3 +12,11 @@ Thumbs.db
 absturz/
 editor-sicherung/
 welten/
+profil/
+steam_appid.txt
+server.key
+server.cfg
+vermittlung/
+steam_api64.dll
+libsteam_api.so
+libsteam_api.dylib

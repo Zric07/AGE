@@ -86,6 +86,12 @@ public final class AssetBaker {
             }
         }
 
+        for (String name : Resources.list("/ui")) {
+            if (name.endsWith(".ui")) {
+                checkLayout(name.substring(0, name.length() - 3));
+            }
+        }
+
         bakeTextures();
         bakeMeshes();
         writeManifest();
@@ -136,6 +142,15 @@ public final class AssetBaker {
                     textures.size() - before));
         } catch (RuntimeException failure) {
             problems.add("Welt " + name + ": " + failure.getMessage());
+        }
+    }
+
+    void checkLayout(String name) {
+        try {
+            com.example.engine.ui.UiDocument document = com.example.engine.ui.UiDocument.load(name);
+            notes.add(String.format("Oberfläche %-10s %4d Teile", name, document.elements.size()));
+        } catch (RuntimeException failure) {
+            problems.add("Oberfläche " + name + ": " + failure.getMessage());
         }
     }
 

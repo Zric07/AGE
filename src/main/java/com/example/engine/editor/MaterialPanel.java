@@ -56,7 +56,7 @@ final class MaterialPanel {
     }
 
     private final Editor editor;
-    private final EditorPanels panels;
+    private final Runnable keep;
     private final WorldDocument.Entry entry;
     private final String name;
     private final Slider red;
@@ -72,9 +72,9 @@ final class MaterialPanel {
     private String shownKey;
     private boolean filling;
 
-    MaterialPanel(Editor editor, WorldDocument.Entry entry, String name, Panel body, EditorPanels panels) {
+    MaterialPanel(Editor editor, WorldDocument.Entry entry, String name, Panel body, Runnable keep) {
         this.editor = editor;
-        this.panels = panels;
+        this.keep = keep;
         this.entry = entry;
         this.name = name;
 
@@ -156,7 +156,7 @@ final class MaterialPanel {
         }
 
         editor.material(entry, block);
-        panels.keep();
+        keep.run();
         picture = previewKey(block);
     }
 

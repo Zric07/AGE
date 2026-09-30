@@ -20,7 +20,7 @@ public final class FontAtlas {
             + "abcdefghijklmnopqrstuvwxyz{|}~"
             + "ÄÖÜäöüß°"
             + "ÀÁÂÃÅÆÇÈÉÊËÌÍÎÏÑÒÓÔÕØÙÚÛÝàáâãåæçèéêëìíîïñòóôõøùúûýÿŒœ"
-            + "¡¿«»€£¥©®±×÷–—‘’‚“”„…•·";
+            + "¡¿«»€£¥©®±×÷–—‘’‚“”„…•·²³▲▼►◄";
 
     private static final String[] FAMILIES = { "Arial", "Liberation Sans", "Helvetica" };
     private static final int PADDING = 2;
@@ -37,14 +37,16 @@ public final class FontAtlas {
 
     public static final int SMALL = 0;
     public static final int LARGE = 1;
+    public static final int TINY = 2;
+    private static final int FACES = 3;
 
-    private final float[][] advance = new float[2][CHARS.length()];
-    private final float[][] left = new float[2][CHARS.length()];
-    private final float[][] right = new float[2][CHARS.length()];
-    private final float[][] top = new float[2][CHARS.length()];
-    private final float[][] bottom = new float[2][CHARS.length()];
-    private final float[] lineHeight = new float[2];
-    private final int[] size = new int[2];
+    private final float[][] advance = new float[FACES][CHARS.length()];
+    private final float[][] left = new float[FACES][CHARS.length()];
+    private final float[][] right = new float[FACES][CHARS.length()];
+    private final float[][] top = new float[FACES][CHARS.length()];
+    private final float[][] bottom = new float[FACES][CHARS.length()];
+    private final float[] lineHeight = new float[FACES];
+    private final int[] size = new int[FACES];
 
     private int texture;
     private int atlasWidth;
@@ -133,28 +135,29 @@ public final class FontAtlas {
         return sum;
     }
 
-    public void create(int small, int large) {
-        upload(paint(small, large));
+    public void create(int small, int large, int tiny) {
+        upload(paint(small, large, tiny));
     }
 
-    public void measure(int small, int large) {
-        paint(small, large);
+    public void measure(int small, int large, int tiny) {
+        paint(small, large, tiny);
     }
 
-    private BufferedImage paint(int small, int large) {
+    private BufferedImage paint(int small, int large, int tiny) {
         size[SMALL] = small;
         size[LARGE] = large;
+        size[TINY] = tiny;
 
-        Font[] fonts = { pick(small), pick(large) };
+        Font[] fonts = { pick(small), pick(large), pick(tiny) };
         BufferedImage probe = new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
         Graphics2D measure = probe.createGraphics();
-        FontMetrics[] metrics = new FontMetrics[2];
-        int[][] x = new int[2][CHARS.length()];
-        int[][] y = new int[2][CHARS.length()];
+        FontMetrics[] metrics = new FontMetrics[FACES];
+        int[][] x = new int[FACES][CHARS.length()];
+        int[][] y = new int[FACES][CHARS.length()];
         int cursorX = 0;
         int cursorY = 0;
 
-        for (int face = 0; face < 2; face++) {
+        for (int face = 0; face < FACES; face++) {
             metrics[face] = measure.getFontMetrics(fonts[face]);
             lineHeight[face] = metrics[face].getHeight();
             int line = metrics[face].getHeight() + PADDING * 2;
@@ -195,7 +198,7 @@ public final class FontAtlas {
         paint.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON);
         paint.setColor(Color.WHITE);
 
-        for (int face = 0; face < 2; face++) {
+        for (int face = 0; face < FACES; face++) {
             paint.setFont(fonts[face]);
             int baseline = metrics[face].getAscent();
 

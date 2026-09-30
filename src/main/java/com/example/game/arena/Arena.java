@@ -1,6 +1,7 @@
 package com.example.game.arena;
 
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 import com.example.engine.Game;
@@ -10,12 +11,14 @@ import com.example.engine.mesh.Mesh;
 import com.example.engine.netcode.Command;
 import com.example.engine.netcode.EntityState;
 import com.example.engine.netcode.NetClient;
+import com.example.engine.online.Matchmaker;
 import com.example.engine.scene.Material;
 import com.example.engine.ui.Bar;
 import com.example.engine.ui.Button;
 import com.example.engine.ui.Frame;
 import com.example.engine.ui.Label;
 import com.example.engine.ui.Language;
+import com.example.engine.ui.Panel;
 import com.example.engine.ui.TextField;
 import com.example.engine.world.Mob;
 import com.example.engine.world.MobTasks;
@@ -43,6 +46,14 @@ public class Arena extends Game {
     private Label netInfo;
     private Label news;
     private Frame cross;
+    private Label talk;
+    private Label serverNote;
+    private Label searchNote;
+    private Panel serverRows;
+    private int shownServers = -1;
+    private long listedAt;
+    private int bestWave;
+    private int countedKills;
 
     public Arena() {
         super("AGEJ - Arena", 1280, 720);
@@ -71,6 +82,8 @@ public class Arena extends Game {
         title.gap(24.0f);
         button(title, "arena.spielen", this::newGame);
         title.gap(10.0f);
+        button(title, "arena.online.schnell", this::quickOnline);
+        button(title, "arena.online.liste", this::openServers);
         address = title.stack(new TextField().hint("arena.online.adresse").text("127.0.0.1"));
         address.prefHeight = 40.0f;
         button(title, "arena.online.eroeffnen", this::hostOnline);
@@ -79,6 +92,20 @@ public class Arena extends Game {
         title.gap(10.0f);
         button(title, "optionen.titel", this::openOptions);
         button(title, "arena.beenden", this::quit);
+
+        Frame list = menus.page("server").column(560.0f);
+        list.stack(new Label("").centred(true).size(1.6f)).key("arena.online.liste");
+        serverNote = list.stack(new Label("").centred(true).tint(gui.theme.textOff));
+        serverRows = list.stack(Panel.column());
+        list.gap(12.0f);
+        button(list, "arena.online.aktualisieren", this::refreshServers);
+        button(list, "arena.hauptmenue", this::toMenu);
+
+        Frame waiting = menus.page("suche").column(420.0f);
+        waiting.stack(new Label("").centred(true).size(1.6f)).key("arena.online.schnell");
+        searchNote = waiting.stack(new Label("").centred(true));
+        waiting.gap(16.0f);
+        button(waiting, "arena.online.abbrechen", this::toMenu);
 
         Frame pause = menus.page("pause").column(340.0f).colour(0.0f, 0.0f, 0.0f, 0.6f);
         pause.stack(new Label("").centred(true).size(1.6f)).key("arena.pause");
@@ -103,6 +130,7 @@ public class Arena extends Game {
         info = hud.stack(new Label(""));
         netInfo = hud.stack(new Label("").tint(gui.theme.textOff));
         news = hud.stack(new Label(""));
+        talk = hud.stack(new Label("").tint(gui.theme.textOff).wrap());
         menus.open("hud");
 
         cross = menus.overlay("kreuz");
@@ -120,31 +148,108 @@ public class Arena extends Game {
     }
 
     protected void hostOnline() {
-        goOnline(true);
+        Online made = prepareOnline();
+
+        if (!made.host()) {
+            failOnline(made, "arena.online.belegt");
+            return;
+        }
+        startOnline(made);
     }
 
     protected void joinOnline() {
-        goOnline(false);
+        Online made = prepareOnline();
+
+        if (!made.join(address.text())) {
+            failOnline(made, "arena.online.fehler");
+            return;
+        }
+        startOnline(made);
     }
 
-    private void goOnline(boolean hosting) {
-        leaveOnline();
-        clearOffline();
+    private void quickOnline() {
+        Online made = prepareOnline();
 
-        Online made = new Online(world, scene, camera, HUNTER, start);
-        boolean ok = hosting ? made.host("Spieler") : made.join(address.text(), "Spieler");
-
-        if (!ok) {
-            note.key(hosting ? "arena.online.belegt" : "arena.online.fehler");
+        if (!made.quick()) {
+            note.key = null;
+            note.caption = made.problem();
             made.close();
             return;
         }
 
         online = made;
         world.player(null);
+        menus.show("suche");
+    }
+
+    private void openServers() {
+        Online made = prepareOnline();
+
+        if (!made.browse()) {
+            note.key = null;
+            note.caption = made.problem();
+            made.close();
+            return;
+        }
+
+        online = made;
+        world.player(null);
+        shownServers = -1;
+        menus.show("server");
+    }
+
+    private void refreshServers() {
+        if (online != null) {
+            online.refresh();
+            shownServers = -1;
+        }
+    }
+
+    private Online prepareOnline() {
+        leaveOnline();
+        clearOffline();
+        return new Online(world, scene, camera, HUNTER, start, audio, platform.user());
+    }
+
+    private void failOnline(Online made, String key) {
+        note.key(key);
+        made.close();
+    }
+
+    private void startOnline(Online made) {
+        online = made;
+        world.player(null);
         note.key = null;
         note.caption = "";
         menus.close();
+        platform.achievements().unlock("ONLINE");
+    }
+
+    private void listServers() {
+        List<Matchmaker.Entry> entries = online.servers();
+        serverNote.caption = online.problem().equals("online") ? "" : online.problem();
+
+        if (entries.size() == shownServers && System.nanoTime() - listedAt < 1_000_000_000L) {
+            return;
+        }
+
+        shownServers = entries.size();
+        listedAt = System.nanoTime();
+        serverRows.clear();
+
+        if (entries.isEmpty()) {
+            serverRows.add(new Label("").centred(true).tint(gui.theme.textOff)).key("arena.online.leer");
+        }
+
+        for (Matchmaker.Entry entry : entries) {
+            String ping = entry.ping() < 0.0f ? "-" : String.valueOf(Math.round(entry.ping()));
+            Button row = serverRows.add(new Button(Language.text("arena.online.eintrag", entry.name, entry.players, entry.max, ping)));
+            row.prefHeight = 40.0f;
+            row.onPress(() -> {
+                online.join(entry);
+                menus.show("suche");
+            });
+        }
     }
 
     private void leaveOnline() {
@@ -155,6 +260,39 @@ public class Arena extends Game {
         }
         netInfo.caption = "";
         news.caption = "";
+        talk.caption = "";
+    }
+
+    private String voiceLine() {
+        if (online.voice() == null) {
+            return "";
+        }
+
+        StringBuilder names = new StringBuilder();
+
+        for (int id : online.voice().speaking()) {
+            EntityState someone = online.client().view(id);
+
+            if (names.length() > 0) {
+                names.append(", ");
+            }
+            names.append(someone == null ? "#" + id : Language.text("arena.online.spieler", id));
+        }
+
+        String own = online.voice().transmitting() ? Language.text("arena.online.sendet")
+                : online.voice().microphone().running() ? Language.text("arena.online.taste") : online.voice().microphone().problem();
+        return names.length() == 0 ? own : own + " | " + Language.text("arena.online.spricht", names);
+    }
+
+    private void progress(int reachedWave, int killed) {
+        if (reachedWave > bestWave) {
+            bestWave = reachedWave;
+            platform.achievements().stat("wellen", Math.max(platform.achievements().statInt("wellen"), reachedWave));
+        }
+        if (killed > countedKills) {
+            platform.achievements().add("gegner", killed - countedKills);
+            countedKills = killed;
+        }
     }
 
     private void toMenu() {
@@ -169,6 +307,23 @@ public class Arena extends Game {
     }
 
     private void updateOnline(float dt) {
+        if (online.phase() != Online.Phase.PLAYING && online.client() == null) {
+            online.update(dt, input(command));
+
+            if ("server".equals(menus.current())) {
+                listServers();
+            } else if ("suche".equals(menus.current())) {
+                Matchmaker m = online.matchmaker();
+                searchNote.caption = m == null ? online.problem()
+                        : Language.text("arena.online.warte", m.waited(), Math.max(1, m.queued()), online.problem());
+            }
+            return;
+        }
+        if (online.client() != null && ("suche".equals(menus.current()) || "server".equals(menus.current()))) {
+            menus.close();
+            platform.achievements().unlock("ONLINE");
+        }
+
         if (pressed("pause")) {
             if (!menus.isOpen()) {
                 menus.show("pause");
@@ -178,7 +333,12 @@ public class Arena extends Game {
         }
 
         turnCamera();
+
+        if (online.voice() != null) {
+            online.voice().push(controls.down("sprechen"));
+        }
         online.update(dt, input(command));
+        progress(online.wave(), online.kills());
 
         NetClient client = online.client();
         EntityState me = online.me();
@@ -211,6 +371,7 @@ public class Arena extends Game {
             }
         }
         news.caption = lines.toString();
+        talk.caption = voiceLine();
         cross.colour[0] = 0.92f;
         cross.colour[1] = 0.93f - online.flash() * 0.8f;
         cross.colour[2] = 0.95f - online.flash() * 0.8f;
@@ -268,12 +429,15 @@ public class Arena extends Game {
         player.body.position = new Vertex(start.x, start.y, start.z);
         player.health.full();
         wave = 0;
+        bestWave = 0;
+        countedKills = 0;
         nextWave();
         menus.close();
     }
 
     private void nextWave() {
         wave++;
+        progress(wave - 1, countedKills);
         info.key("arena.welle", wave);
 
         for (int i = 0; i < wave * 2; i++) {
@@ -319,6 +483,7 @@ public class Arena extends Game {
 
             if (!target.alive()) {
                 removeEnemy(target);
+                progress(bestWave, countedKills + 1);
             }
         }
     }

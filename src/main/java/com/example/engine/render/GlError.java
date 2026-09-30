@@ -1,14 +1,9 @@
 package com.example.engine.render;
 
-import java.util.HashSet;
-import java.util.Set;
-
 import static org.lwjgl.opengl.GL33.*;
 
 public class GlError {
-    private static final Set<String> reported = new HashSet<>();
     private static final boolean ALWAYS = Boolean.getBoolean("agej.debug");
-    private static final long WATCHED = 300;
     private static long frame;
 
     static void frame(long current) {
@@ -16,7 +11,7 @@ public class GlError {
     }
 
     static boolean watching() {
-        return ALWAYS || frame < WATCHED || frame % 240 == 0;
+        return ALWAYS || frame < GpuGuard.WATCHED_FRAMES || frame % 240 <= 1;
     }
 
     public static void check(String where) {
@@ -27,10 +22,14 @@ public class GlError {
         int code;
 
         while ((code = glGetError()) != GL_NO_ERROR) {
-            String message = where + ": " + name(code);
+            GpuGuard.fault(where, name(code));
+        }
+    }
 
-            if (reported.add(message)) {
-                System.err.println("OpenGL-Fehler in " + message);
+    static void drain() {
+        for (int i = 0; i < 64; i++) {
+            if (glGetError() == GL_NO_ERROR) {
+                return;
             }
         }
     }
@@ -41,7 +40,7 @@ public class GlError {
         }
     }
 
-    private static String name(int code) {
+    static String name(int code) {
         switch (code) {
             case GL_INVALID_ENUM: return "GL_INVALID_ENUM";
             case GL_INVALID_VALUE: return "GL_INVALID_VALUE";

@@ -27,6 +27,10 @@ public class Tests {
         section("Grafiktechnik: Streulicht, Hochskalieren, Werkstoffe, Tuch", TechTest::run);
         section("Werkzeuge: Editor, Helfer, Speicher, Messung, Absturz, Neuladen, Backen", ToolsTest::run);
         section("Werkzeuge 2: Gelaende, Bauteile, Material, Dateien, Zeitleiste", EditingTest::run);
+        section("Werkzeuge 3: Objekte formen, Erweiterungen, Oberflaechen", StudioTest::run);
+        section("Online: Verschluesselung, Vermittlung, Spielersuche, NAT, Router", OnlineTest::run);
+        section("Sprachchat: Codec, Erkennung, Jitterpuffer, Weiterleitung", VoiceTest::run);
+        section("Plattform: Erfolge, Cloud, Spielstaende, Workshop, Steam", PlatformTest::run);
         section("Datenbank", DatabaseTest::run);
         section("Ton", AudioTest::run);
         section("Die Nacht: Runde, Monster, Versuche, Karten", NightTest::run);

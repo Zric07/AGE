@@ -154,6 +154,7 @@ public final class Controls {
         define("licht", key(GLFW_KEY_F), button(Gamepad.Y));
         define("pause", key(GLFW_KEY_ESCAPE), button(Gamepad.START));
         define("leistung", key(GLFW_KEY_F3));
+        define("sprechen", key(GLFW_KEY_V), button(Gamepad.BACK));
         define("blick_links", axis(Gamepad.RIGHT_X, -1));
         define("blick_rechts", axis(Gamepad.RIGHT_X, 1));
         define("blick_hoch", axis(Gamepad.RIGHT_Y, -1));

@@ -7,6 +7,8 @@ public final class Frame extends Widget {
     private static final float TITLE_HEIGHT = 36.0f;
     private static final float MARGIN = 14.0f;
     private static final float TOP = 12.0f;
+    private float sideMargin = MARGIN;
+    private float topMargin = TOP;
 
     public boolean draggable = true;
     public boolean fullscreen;
@@ -34,6 +36,12 @@ public final class Frame extends Widget {
         this.height = 200.0f;
         body.frame = this;
         body.spacing = 9.0f;
+    }
+
+    public Frame inset(float side, float top) {
+        sideMargin = side;
+        topMargin = top;
+        return this;
     }
 
     public Frame bare() {
@@ -91,6 +99,10 @@ public final class Frame extends Widget {
         return child;
     }
 
+    public void clearLoose() {
+        loose.clear();
+    }
+
     public <T extends Widget> T stack(T child) {
         return body.add(child);
     }
@@ -106,22 +118,22 @@ public final class Frame extends Widget {
     }
 
     public void layout(Text text, Theme theme) {
-        float top = titleHeight() + TOP;
+        float top = titleHeight() + topMargin;
 
         body.scrollable = scrollable;
         body.measure(text, theme);
 
         if (fitWidth) {
-            width = body.measuredWidth + MARGIN * 2.0f;
+            width = body.measuredWidth + sideMargin * 2.0f;
         }
         if (fit) {
-            height = top + body.measuredHeight + TOP;
+            height = top + body.measuredHeight + topMargin;
         }
 
-        float inner = Math.max(column > 0.0f ? Math.min(column, width - MARGIN * 2.0f) : width - MARGIN * 2.0f, 0.0f);
-        float room = Math.max(height - top - TOP, 0.0f);
+        float inner = Math.max(column > 0.0f ? Math.min(column, width - sideMargin * 2.0f) : width - sideMargin * 2.0f, 0.0f);
+        float room = Math.max(height - top - topMargin, 0.0f);
         float tall = scrollable ? room : body.measuredHeight;
-        float left = column > 0.0f ? (width - inner) * columnAnchor : MARGIN;
+        float left = column > 0.0f ? (width - inner) * columnAnchor : sideMargin;
         float shift = column > 0.0f && !scrollable ? Math.max((room - tall) * 0.5f, 0.0f) : 0.0f;
 
         body.arrange(left, top + shift, inner, tall);
@@ -130,11 +142,15 @@ public final class Frame extends Widget {
 
         for (Widget child : loose) {
             child.measure(text, theme);
+
+            if (child instanceof Box box && box.fillsFrame) {
+                box.arrange(0.0f, 0.0f, width, height);
+            }
         }
     }
 
     public float contentHeight() {
-        return titleHeight() + TOP * 2.0f + body.contentHeight();
+        return titleHeight() + topMargin * 2.0f + body.contentHeight();
     }
 
     public float overflow() {

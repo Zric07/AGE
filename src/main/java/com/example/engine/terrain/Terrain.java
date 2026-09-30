@@ -53,6 +53,8 @@ public final class Terrain {
     public int version;
 
     public int grassLayer = -1;
+    public int grassAlso = -1;
+    public float grassAlsoShare;
     public float grassDensity = 0.0f;
     public float grassHeight = 0.45f;
     public Vertex grassColor = new Vertex(0.25f, 0.34f, 0.11f);

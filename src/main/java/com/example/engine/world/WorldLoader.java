@@ -82,6 +82,7 @@ public class WorldLoader {
         target.scene.lights().addAll(staging.lights());
         target.colliders().addAll(stagingWorld.colliders());
         target.emitters().addAll(stagingWorld.emitters());
+        target.addons().addAll(stagingWorld.addons());
         target.items().addAll(stagingWorld.items());
         target.spawns().addAll(stagingWorld.spawns());
         target.sounds().addAll(stagingWorld.sounds());
@@ -128,6 +129,7 @@ public class WorldLoader {
         staging.probes().clear();
         stagingWorld.colliders().clear();
         stagingWorld.emitters().clear();
+        stagingWorld.addons().clear();
         stagingWorld.items().clear();
         stagingWorld.spawns().clear();
         stagingWorld.sounds().clear();

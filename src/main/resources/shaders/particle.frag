@@ -22,6 +22,8 @@ out vec4 FragColor;
 const int SPARK = 1;
 const int FIRE = 2;
 const int SMOKE = 3;
+const int DUST = 4;
+const int LEAF = 5;
 const float PI = 3.14159265359;
 
 void main() {
@@ -45,12 +47,19 @@ void main() {
 
     float shape = 1.0 - radius * radius;
 
+    if (vKind == LEAF) {
+        float alpha = vColor.a * smoothstep(1.0, 0.8, radius) * near;
+        vec3 color = mix(uFogColor, vColor.rgb * (0.8 + 0.2 * vCorner.y), haze);
+        FragColor = vec4(color * alpha, alpha);
+        return;
+    }
+
     if (vKind == FIRE || vKind == SMOKE) {
         float n = texture(uNoise, vNoise).r * 0.6 + texture(uNoise, vNoise * 2.3 + 0.5).r * 0.4;
         shape = clamp(shape * (n * 2.4 - 0.7), 0.0, 1.0);
     }
 
-    if (vKind == SMOKE) {
+    if (vKind == SMOKE || vKind == DUST) {
         vec3 normal = vec3(vCorner, sqrt(max(1.0 - radius * radius, 0.0)));
         float alpha = 1.0 - exp(-vDensity * shape * normal.z * 4.0);
         float facing = dot(normal, vSunView);

@@ -11,12 +11,17 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 
+import com.example.engine.addon.AddonType;
+import com.example.engine.addon.Addons;
+import com.example.engine.addon.Place;
+import com.example.engine.addon.Values;
 import com.example.engine.assets.Resources;
 import com.example.engine.audio.ReverbZone;
 import com.example.engine.audio.SoundSpot;
 import com.example.engine.math.Vertex;
 import com.example.engine.mesh.Mesh;
 import com.example.engine.mesh.Plants;
+import com.example.engine.mesh.Trees;
 import com.example.engine.model.Actor;
 import com.example.engine.model.AnimationGraph;
 import com.example.engine.model.Model;
@@ -33,6 +38,7 @@ import com.example.engine.scene.Material;
 import com.example.engine.scene.Node;
 import com.example.engine.scene.ParticleKind;
 import com.example.engine.scene.Scene;
+import com.example.engine.sky.Weather;
 import com.example.engine.terrain.Heightmap;
 import com.example.engine.terrain.Planting;
 import com.example.engine.terrain.Terrain;
@@ -57,6 +63,8 @@ public class WorldFile {
     private NavConfig navigation;
     private int line;
     private Made made;
+    private WorldCache cache;
+    private String terrainKey = "";
     private int nesting;
 
     public WorldFile() {
@@ -93,6 +101,7 @@ public class WorldFile {
                 return false;
             }
             readAll(in);
+            makeAddons();
             return true;
         } catch (IOException failure) {
             throw new RuntimeException("Region nicht lesbar: " + path, failure);
@@ -101,6 +110,11 @@ public class WorldFile {
 
     public interface Made {
         void made(int line, Object thing);
+    }
+
+    public WorldFile cache(WorldCache wanted) {
+        this.cache = wanted;
+        return this;
     }
 
     public WorldFile made(Made listener) {
@@ -148,6 +162,11 @@ public class WorldFile {
         this.navigation = null;
         this.planted = new ArrayList<>();
         this.start = new Vertex(0.0f, 0.0f, 3.0f);
+        this.terrainKey = "";
+
+        if (cache != null) {
+            cache.begin();
+        }
 
         meshes.clear();
         materials.clear();
@@ -155,6 +174,7 @@ public class WorldFile {
         actors.clear();
         bodies.clear();
         joints.clear();
+        addons.clear();
         world.clear();
         world.scene.copySettings(new Scene());
         world.physics.gravity = new Physics().gravity;
@@ -163,6 +183,11 @@ public class WorldFile {
     private void finish() {
         paintTerrain();
         makeBodies();
+        makeAddons();
+
+        if (cache != null) {
+            cache.end();
+        }
 
         if (navigation != null) {
             world.bakeNav(navigation);
@@ -181,6 +206,7 @@ public class WorldFile {
         final String[] word;
         final int line;
         Node node;
+        Actor actor;
 
         Pending(String[] word, int line) {
             this.word = word;
@@ -189,6 +215,7 @@ public class WorldFile {
     }
 
     private final List<Pending> bodies = new ArrayList<>();
+    private final List<Pending> addons = new ArrayList<>();
     private final List<Pending> joints = new ArrayList<>();
 
     private void body(String[] word) {
@@ -200,6 +227,66 @@ public class WorldFile {
         Pending pending = new Pending(word, line);
         pending.node = object();
         bodies.add(pending);
+    }
+
+    private void addon(String[] word) {
+        need(word, 2);
+
+        if (Addons.find(word[1]) == null) {
+            List<String> names = new ArrayList<>();
+
+            for (AddonType type : Addons.all()) {
+                names.add(type.name);
+            }
+            throw fail("unbekannte Erweiterung '" + word[1] + "' (" + String.join(", ", names) + ")");
+        }
+
+        Pending pending = new Pending(word, line);
+
+        if (actor != null) {
+            pending.actor = actor;
+        } else {
+            pending.node = object();
+        }
+        addons.add(pending);
+    }
+
+    private void makeAddons() {
+        int saved = line;
+
+        for (Pending pending : addons) {
+            line = pending.line;
+            AddonType type = Addons.find(pending.word[1]);
+            List<Node> parts = pending.actor != null ? pending.actor.parts() : List.of(pending.node);
+            Vertex at = pending.actor != null ? pending.actor.position.copy() : pending.node.position.copy();
+            String name = pending.actor != null ? pending.actor.name() : pending.node.name;
+            Place place = new Place(world, parts, at, name == null ? "" : name, meshes::get, materials::get, this::shape);
+
+            try {
+                world.add(note(type.make(place, Values.parse(type, pending.word, 2))));
+            } catch (IllegalArgumentException failure) {
+                throw fail(failure.getMessage());
+            }
+        }
+
+        line = saved;
+        addons.clear();
+    }
+
+    private Mesh shape(String key, java.util.function.Supplier<Mesh> maker) {
+        Mesh known = cache != null ? cache.mesh("addon " + key) : null;
+
+        if (known != null) {
+            return known;
+        }
+
+        Mesh built = maker.get();
+        created.add(built);
+
+        if (cache != null) {
+            cache.mesh("addon " + key, built);
+        }
+        return built;
     }
 
     private void navmesh(String[] word) {
@@ -371,6 +458,7 @@ public class WorldFile {
             case "rotate": rotate(word); break;
             case "scale": scale(word); break;
             case "collider": collider(word); break;
+            case "addon": addon(word); break;
             case "zone": zone(word); break;
             case "light": light(word); break;
             case "spot": spot(word); break;
@@ -391,8 +479,10 @@ public class WorldFile {
             case "prefab": prefab(word); break;
             case "grass": grass(word); break;
             case "grasscolor": need(word, 4); ground().grassColor = vertex(word, 1); break;
+            case "grassalso": need(word, 3); ground().grassAlso = (int) number(word, 1); ground().grassAlsoShare = number(word, 2); break;
             case "water": water(word); break;
             case "watercolor": need(word, 4); lastWater().color = vertex(word, 1); break;
+            case "waterfoam": need(word, 2); lastWater().foam = number(word, 1); break;
             case "time": world.scene.time(number(word, 1)); break;
             case "daylength": world.scene.dayLength = number(word, 1) * 60.0f; break;
             case "clouds": world.scene.clouds = number(word, 1); break;
@@ -401,6 +491,7 @@ public class WorldFile {
             case "translucency": material().translucency(number(word, 1)); break;
             case "wet": material().wet(number(word, 1)); break;
             case "rain": world.scene.wetness = number(word, 1); break;
+            case "weather": weather(word); break;
             case "autoexposure": autoExposure(word); break;
             case "grade": grade(word); break;
             case "lut": need(word, 2); world.scene.lut = word[1].startsWith("/") ? word[1] : "/textures/" + word[1]; break;
@@ -498,6 +589,14 @@ public class WorldFile {
     private void mesh(String[] word) {
         need(word, 3);
 
+        String key = String.join(" ", java.util.Arrays.copyOfRange(word, 2, word.length));
+        Mesh known = cache != null ? cache.mesh(key) : null;
+
+        if (known != null) {
+            meshes.put(word[1], known);
+            return;
+        }
+
         Mesh built;
 
         switch (word[2]) {
@@ -509,11 +608,30 @@ public class WorldFile {
             case "trunk": built = Plants.trunk(word.length > 3 ? (long) number(word, 3) : 1L); break;
             case "crown": built = Plants.crown(word.length > 3 ? (long) number(word, 3) : 1L); break;
             case "rock": built = Plants.rock(word.length > 3 ? (long) number(word, 3) : 1L); break;
+            case "boulder": built = Plants.boulder(word.length > 3 ? (long) number(word, 3) : 1L); break;
+            case "tree": built = Trees.wood(Trees.Kind.BROADLEAF, seed(word), size(word)); break;
+            case "treeleaves": built = Trees.foliage(Trees.Kind.BROADLEAF, seed(word), size(word)); break;
+            case "spruce": built = Trees.wood(Trees.Kind.SPRUCE, seed(word), size(word)); break;
+            case "spruceneedles": built = Trees.foliage(Trees.Kind.SPRUCE, seed(word), size(word)); break;
+            case "bush": built = Trees.foliage(Trees.Kind.BUSH, seed(word), size(word)); break;
+            case "bushwood": built = Trees.wood(Trees.Kind.BUSH, seed(word), size(word)); break;
             default: throw fail("unbekannte Form '" + word[2] + "'");
         }
 
         meshes.put(word[1], built);
         created.add(built);
+
+        if (cache != null) {
+            cache.mesh(key, built);
+        }
+    }
+
+    private long seed(String[] word) {
+        return word.length > 3 ? (long) number(word, 3) : 1L;
+    }
+
+    private float size(String[] word) {
+        return word.length > 4 ? number(word, 4) : 0.0f;
     }
 
     private void object(String[] word) {
@@ -599,12 +717,25 @@ public class WorldFile {
         need(word, 4);
 
         Heightmap map;
+        String key = String.join(" ", word);
+        float[] known = cache != null ? cache.heights(key) : null;
+        terrainKey = key;
 
         try {
-            if (word[1].matches("[0-9]+")) {
+            if (known != null) {
+                int size = (int) Math.round(Math.sqrt(known.length));
+                terrainSeed = word[1].matches("[0-9]+") ? (long) number(word, 4) : line;
+                map = new Heightmap(size, number(word, 2));
+                System.arraycopy(known, 0, map.heights, 0, known.length);
+            } else if (word[1].matches("[0-9]+")) {
                 need(word, 5);
                 terrainSeed = (long) number(word, 4);
-                map = Heightmap.generate(count(word, 1), number(word, 2), number(word, 3), terrainSeed);
+                Heightmap.Shape shape = word.length > 5 ? Heightmap.Shape.named(word[5]) : Heightmap.Shape.MIXED;
+
+                if (shape == null) {
+                    throw fail("unbekannte Form '" + word[5] + "' (flach, huegel, berge, insel, tal, gemischt)");
+                }
+                map = Heightmap.generate(count(word, 1), number(word, 2), number(word, 3), terrainSeed, shape);
             } else {
                 String image = word[1].startsWith("/") ? word[1] : "/worlds/" + word[1];
                 terrainSeed = line;
@@ -623,7 +754,22 @@ public class WorldFile {
             throw fail(failure.getMessage());
         }
 
-        world.scene.terrain.light();
+        if (cache != null && known == null) {
+            cache.heights(key, map.heights);
+        }
+
+        byte[] shade = cache != null ? cache.shade(key) : null;
+
+        if (shade != null && shade.length == map.size * map.size) {
+            world.scene.terrain.shade = shade;
+            world.scene.terrain.changedAll();
+        } else {
+            world.scene.terrain.light();
+
+            if (cache != null) {
+                cache.shade(key, world.scene.terrain.shade);
+            }
+        }
         unpainted = true;
     }
 
@@ -638,7 +784,19 @@ public class WorldFile {
         Terrain terrain = world.scene.terrain;
 
         if (terrain != null && unpainted) {
-            terrain.paint(terrainSeed);
+            String key = terrainKey + "|" + terrainSeed;
+            byte[] known = cache != null ? cache.paint(key) : null;
+
+            if (known != null && known.length == terrain.map.size * terrain.map.size * 4) {
+                terrain.splat = known;
+                terrain.changedAll();
+            } else {
+                terrain.paint(terrainSeed);
+
+                if (cache != null) {
+                    cache.paint(key, terrain.splat);
+                }
+            }
             unpainted = false;
         }
         return terrain;
@@ -661,6 +819,7 @@ public class WorldFile {
 
         if (word.length > 4) layer.heights(number(word, 3), number(word, 4));
         if (word.length > 6) layer.slopes(number(word, 5), number(word, 6));
+        terrainKey = terrainKey + "|" + String.join(" ", word);
         unpainted = true;
     }
 
@@ -810,6 +969,29 @@ public class WorldFile {
         float damping = word.length > 8 ? number(word, 8) : 0.5f;
         float wet = word.length > 9 ? number(word, 9) : 0.3f;
         world.add(new ReverbZone(vertex(word, 1), vertex(word, 4), number(word, 7), damping, wet));
+    }
+
+    private void weather(String[] word) {
+        need(word, 2);
+        Weather.Kind kind = Weather.Kind.named(word[1]);
+
+        if (kind == null) {
+            throw fail("unbekanntes Wetter '" + word[1] + "' (klar, heiter, wolkig, bedeckt, regen, gewitter)");
+        }
+
+        Weather weather = new Weather(kind);
+
+        if (word.length > 2) weather.cycle = number(word, 2);
+        if (word.length > 3) weather.change = number(word, 3);
+
+        world.scene.weather = weather;
+        world.scene.clouds = kind.clouds;
+        world.scene.overcast = kind.overcast;
+        world.scene.rain = kind.rain;
+
+        if (kind.rain > 0.0f) {
+            world.scene.wetness = Math.max(world.scene.wetness, 0.9f);
+        }
     }
 
     private void autoExposure(String[] word) {

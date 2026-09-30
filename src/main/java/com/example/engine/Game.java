@@ -3,8 +3,10 @@ package com.example.engine;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -16,9 +18,11 @@ import com.example.engine.cinema.Sequence;
 import com.example.engine.math.Vertex;
 import com.example.engine.mesh.Mesh;
 import com.example.engine.netcode.Command;
+import com.example.engine.platform.Platform;
 import com.example.engine.render.Camera;
 import com.example.engine.render.Renderer;
 import com.example.engine.scene.Scene;
+import com.example.engine.sky.Weather;
 import com.example.engine.tools.CrashReport;
 import com.example.engine.tools.FrameStats;
 import com.example.engine.tools.HotReload;
@@ -28,8 +32,11 @@ import com.example.engine.ui.Frame;
 import com.example.engine.ui.Gamepad;
 import com.example.engine.ui.Gui;
 import com.example.engine.ui.Input;
+import com.example.engine.ui.Label;
+import com.example.engine.ui.Layout;
 import com.example.engine.ui.Language;
 import com.example.engine.ui.Menus;
+import com.example.engine.ui.Pointer;
 import com.example.engine.ui.Text;
 import com.example.engine.ui.Window;
 import com.example.engine.world.Emitter;
@@ -50,6 +57,7 @@ public abstract class Game {
     protected final Camera camera = new Camera(new Vertex(0.0f, 1.8f, 4.0f));
     protected final Renderer renderer = new Renderer();
     protected final Gui gui = new Gui();
+    private final List<Layout> layouts = new ArrayList<>();
     protected final Audio audio = new Audio();
     protected final Menus menus = new Menus(gui);
     protected final Settings settings = new Settings();
@@ -57,10 +65,22 @@ public abstract class Game {
     protected final Gamepad gamepad = new Gamepad();
     protected final FrameStats stats = new FrameStats();
 
+    protected Platform platform;
+    private Weather heardWeather;
+    private boolean menuShown;
+    private boolean cursorBeforeMenu;
+    protected boolean menusControlCursor = true;
+    protected float uiDensity = 1.0f;
+    protected int backgroundFps;
     protected Window window;
     protected Input input;
     protected Controls controls;
     protected Options options;
+
+    private Frame unlockFrame;
+    private Label unlockLabel;
+    private float unlockShown;
+    private final List<String> unlocks = new ArrayList<>();
 
     public boolean invertLook;
     public float padLook = 900.0f;
@@ -88,7 +108,16 @@ public abstract class Game {
         CrashReport.install(title);
         CrashReport.detail("Grafikkarte", () -> renderer.gpu().describe());
         CrashReport.detail("Einstellungen", this::settingsText);
+        CrashReport.detail("Grafikstufe", () -> com.example.engine.render.GpuGuard.step().text + "\n"
+                + String.join("\n", com.example.engine.render.GpuGuard.heard()));
         CrashReport.detail("Leistung", stats::report);
+
+        platform = Platform.start(dataFolder());
+
+        if (platform.restarting()) {
+            platform.close();
+            return;
+        }
 
         try {
             play();
@@ -105,11 +134,19 @@ public abstract class Game {
     private void play() {
         graphics.width = width;
         graphics.height = height;
-        window = new Window(width, height, title);
+
+        if (platform.steamDeck() && !Files.exists(settingsFile())) {
+            graphics.preset(GraphicsSettings.Quality.MEDIUM);
+            graphics.width = 1280;
+            graphics.height = 800;
+            graphics.mode = Window.Mode.FULLSCREEN;
+        }
+        window = new Window(graphics.width, graphics.height, title);
 
         try {
             input = new Input(window.handle());
             controls = new Controls(input, gamepad).standard();
+            com.example.engine.render.GpuGuard.folder(dataFolder());
             renderer.init(scene);
             gui.init(renderer.shader());
             gui.paintUnder(this::drawCutscene);
@@ -127,6 +164,7 @@ public abstract class Game {
             statsFrame.stack(new StatsView(stats, renderer));
             statsFrame.visible = false;
             watchFiles();
+            showUnlocks();
 
             bake();
             loop();
@@ -136,6 +174,7 @@ public abstract class Game {
                 reload.close();
             }
             settings.save(settingsFile());
+            platform.close();
             audio.stop();
             gui.destroy();
             renderer.destroy();
@@ -144,6 +183,42 @@ public abstract class Game {
     }
 
     protected abstract void start();
+
+    public Platform platform() {
+        return platform;
+    }
+
+    private void showUnlocks() {
+        unlockFrame = gui.add(new Frame("").bare().colour(0.08f, 0.09f, 0.11f, 0.92f).anchor(1.0f, 0.0f).fitContent());
+        unlockFrame.body.padding(12.0f);
+        unlockLabel = unlockFrame.stack(new Label(""));
+        unlockFrame.visible = false;
+
+        if (!platform.ownPopups()) {
+            platform.achievements().onUnlock(unlocks::add);
+        }
+    }
+
+    private void unlockTimer(float dt) {
+        if (unlockFrame == null) {
+            return;
+        }
+        if (unlockShown > 0.0f) {
+            unlockShown -= dt;
+
+            if (unlockShown <= 0.0f) {
+                unlockFrame.visible = false;
+            }
+            return;
+        }
+        if (!unlocks.isEmpty()) {
+            String id = unlocks.remove(0);
+            String name = Language.text("erfolg." + id);
+            unlockLabel.caption = Language.text("erfolg.freigeschaltet", name.startsWith("erfolg.") ? id : name);
+            unlockFrame.visible = true;
+            unlockShown = 3.5f;
+        }
+    }
 
     protected void update(float dt) {
     }
@@ -181,7 +256,7 @@ public abstract class Game {
         if (window != null) {
             graphics.apply(window);
         }
-        gui.userScale = graphics.uiScale;
+        gui.userScale = graphics.uiScale * uiDensity;
     }
 
     public void saveSettings() {
@@ -189,6 +264,33 @@ public abstract class Game {
     }
 
     protected void worldChanged(String name) {
+    }
+
+    protected Layout layout(String name) {
+        String clean = name.endsWith(".ui") ? name.substring(0, name.length() - 3) : name;
+
+        for (Layout known : layouts) {
+            if (known.name().equals(clean)) {
+                return known;
+            }
+        }
+
+        Layout made = Layout.load(clean).attach(gui);
+        layouts.add(made);
+        return made;
+    }
+
+    protected void layoutChanged(String name) {
+        for (Layout known : layouts) {
+            if (known.name().equals(name)) {
+                try {
+                    known.reload();
+                    System.out.println("Neu geladen: Oberfläche " + name);
+                } catch (IllegalArgumentException failure) {
+                    System.err.println(failure.getMessage());
+                }
+            }
+        }
     }
 
     private void watchFiles() {
@@ -209,6 +311,10 @@ public abstract class Game {
         reload.on("/textures/", file -> {
             int count = renderer.reloadTexture(file);
             System.out.println("Neu geladen: " + file + " (" + count + " Texturen)");
+        });
+        reload.on("/ui/", file -> {
+            String name = file.substring("/ui/".length());
+            layoutChanged(name.endsWith(".ui") ? name.substring(0, name.length() - 3) : name);
         });
         reload.on("/worlds/", file -> {
             String name = file.substring("/worlds/".length());
@@ -253,6 +359,13 @@ public abstract class Game {
 
         file.load(world, worldName);
         return file.playerStart();
+    }
+
+    protected void refreshScene() {
+        Mesh.prepare(scene.meshes());
+        renderer.shadowLevels(scene.cascades);
+        renderer.refreshPointShadows();
+        renderer.refresh(scene);
     }
 
     protected void bake() {
@@ -353,17 +466,35 @@ public abstract class Game {
 
     protected void simulate(float dt) {
         world.update(dt);
+        emit(dt);
+    }
 
+    protected void emit(float dt) {
         for (Emitter emitter : world.emitters()) {
             int count = emitter.due(dt);
             emitter.flicker(dt);
 
-            if (count > 0) {
+            if (count <= 0) {
+                continue;
+            }
+            if (emitter.points == null || emitter.points.length < 3) {
                 renderer.particles().spawn(emitter.kind, emitter.position, emitter.direction, emitter.spread,
                         emitter.color, emitter.size, emitter.life, count);
+                continue;
+            }
+
+            int spots = emitter.points.length / 3;
+
+            for (int i = 0; i < count; i++) {
+                int at = (int) (Math.random() * spots) * 3;
+                spot.set(emitter.points[at], emitter.points[at + 1], emitter.points[at + 2]);
+                renderer.particles().spawn(emitter.kind, spot, emitter.direction, emitter.spread, emitter.color,
+                        emitter.size, emitter.life, 1);
             }
         }
     }
+
+    private final Vertex spot = new Vertex();
 
     protected Cutscene cutscene(String name) {
         cutscene = new Cutscene(Sequence.load(name), scene, camera, audio);
@@ -462,12 +593,15 @@ public abstract class Game {
             }
 
             stats.begin("Spiel");
+            platform.update(frame);
+            unlockTimer(frame);
             update(frame);
             runCutscene(frame);
             followMenus();
             stats.begin("Ton");
             audio.listener(camera.position, camera.forward());
             audio.update(world, frame);
+            weatherSound();
             input.endFrame();
 
             stats.begin("Physik");
@@ -490,7 +624,9 @@ public abstract class Game {
             stats.begin("Grafik");
             renderer.draw(scene, camera, window.width(), window.height(), frame);
             stats.begin("Oberflaeche");
+            com.example.engine.render.GpuGuard.stage("Oberflaeche");
             gui.draw(window.width(), window.height());
+            com.example.engine.render.GpuGuard.stage("Spielablauf");
             stats.begin("Anzeige");
             window.swap();
             stats.begin("Warten");
@@ -499,10 +635,24 @@ public abstract class Game {
         }
     }
 
+    private void weatherSound() {
+        if (heardWeather != scene.weather) {
+            if (heardWeather != null) {
+                heardWeather.silence();
+            }
+            heardWeather = scene.weather;
+        }
+        if (heardWeather != null) {
+            heardWeather.sound(audio);
+        }
+    }
+
     private void limit(long began) {
         int most = graphics.fpsLimit;
 
-        if (most <= 0 || window.vsync() && most >= 60) {
+        if (backgroundFps > 0 && !window.focused()) {
+            most = most > 0 ? Math.min(most, backgroundFps) : backgroundFps;
+        } else if (most <= 0 || window.vsync() && most >= 60) {
             return;
         }
 
@@ -522,18 +672,35 @@ public abstract class Game {
     }
 
     private void followMenus() {
-        if (menus.used() && input.cursorFree() != menus.isOpen()) {
-            input.cursorFree(menus.isOpen());
+        if (!menus.used()) {
+            return;
         }
+
+        boolean open = menus.isOpen();
+
+        if (menusControlCursor) {
+            if (input.cursorFree() != open) {
+                input.cursorFree(open);
+            }
+        } else if (open != menuShown) {
+            if (open) {
+                cursorBeforeMenu = input.cursorFree();
+                input.cursorFree(true);
+            } else {
+                input.cursorFree(cursorBeforeMenu);
+            }
+        }
+        menuShown = open;
     }
 
     private void handleGui(float dt) {
         boolean cursor = input.cursorFree();
         float ratio = window.pixelRatio();
 
-        gui.userScale = graphics.uiScale;
+        gui.userScale = graphics.uiScale * uiDensity;
         gui.screen(window.width(), window.height());
         gui.update(input.mouseX() * ratio, input.mouseY() * ratio, cursor && input.mouseDown());
+        window.pointer(cursor ? gui.pointer() : Pointer.ARROW);
 
         if (!cursor) {
             gui.focus(null);

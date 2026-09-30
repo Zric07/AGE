@@ -1,0 +1,13 @@
+[Unit]
+Description=AGEJ Arena-Server
+After=network-online.target
+
+[Service]
+WorkingDirectory=/opt/agej
+ExecStart=/usr/bin/java -Xms256m -Xmx512m -Djava.awt.headless=true -Dagej.quellen=aus -cp agej.jar com.example.game.arena.ArenaServer
+Restart=always
+RestartSec=3
+User=agej
+
+[Install]
+WantedBy=multi-user.target

@@ -29,6 +29,8 @@ final class TextureStreamer {
 
     static final long MB = 1024L * 1024L;
     private static final int KEEP_FRAMES = 180;
+    static final java.util.Set<Integer> BROKEN = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private static boolean zeroBroken;
 
     static final class Slot {
         final String key;
@@ -50,6 +52,7 @@ final class TextureStreamer {
         long[] sizes = new long[0];
         long resident;
         long lastUsed;
+        boolean decoded;
 
         Slot(String key, int name, TextureData.Kind kind, Supplier<Bitmap> source, String[] resources) {
             this.key = key;
@@ -347,9 +350,15 @@ final class TextureStreamer {
         }
 
         long spent = 0;
+        GlError.check("vor Texturladen");
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, slot.name);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        int internal = internal(data.format, data.srgb);
+
+        if (data.format != TextureData.RAW && data.format != TextureData.BC7 && BROKEN.contains(internal)) {
+            slot.decoded = true;
+        }
 
         while (slot.base > slot.wanted && (spent == 0 || spent + data.levels[slot.base - 1].length <= allowance)) {
             int level = slot.base - 1;
@@ -361,8 +370,35 @@ final class TextureStreamer {
             if (data.format == TextureData.RAW) {
                 glTexImage2D(GL_TEXTURE_2D, level, data.srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8, w, h, 0, GL_RGBA,
                         GL_UNSIGNED_BYTE, buffer);
+            } else if (slot.decoded) {
+                glTexImage2D(GL_TEXTURE_2D, level, data.srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8, w, h, 0, GL_RGBA,
+                        GL_UNSIGNED_BYTE, staging(BlockCompress.decode(data.format, bytes, w, h)));
             } else {
-                glCompressedTexImage2D(GL_TEXTURE_2D, level, internal(data.format, data.srgb), w, h, 0, buffer);
+                glCompressedTexImage2D(GL_TEXTURE_2D, level, internal, w, h, 0, buffer);
+                int code = glGetError();
+
+                if (code != GL_NO_ERROR && data.format != TextureData.BC7) {
+                    if (BROKEN.add(internal)) {
+                        String note = "Komprimierte Textur 0x" + Integer.toHexString(internal) + " geht auf diesem Treiber nicht ("
+                                + GlError.name(code) + "), wird entpackt geladen";
+                        System.err.println(note);
+                        GpuGuard.log(note);
+                    }
+                    slot.decoded = true;
+                    glTexImage2D(GL_TEXTURE_2D, level, data.srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8, w, h, 0, GL_RGBA,
+                            GL_UNSIGNED_BYTE, staging(BlockCompress.decode(data.format, bytes, w, h)));
+
+                    for (int done = level + 1; done < slot.count; done++) {
+                        if (slot.sizes[done] > 0) {
+                            int dw = data.levelWidth(done);
+                            int dh = data.levelHeight(done);
+                            glTexImage2D(GL_TEXTURE_2D, done, data.srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8, dw, dh, 0, GL_RGBA,
+                                    GL_UNSIGNED_BYTE, staging(BlockCompress.decode(data.format, data.levels[done], dw, dh)));
+                        }
+                    }
+                } else if (code != GL_NO_ERROR) {
+                    GpuGuard.fault("Texturladen " + slot.key, GlError.name(code));
+                }
             }
 
             slot.sizes[level] = bytes.length;
@@ -438,11 +474,16 @@ final class TextureStreamer {
         slot.base = level + 1;
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, slot.base);
 
-        if (slot.format == TextureData.RAW) {
+        if (slot.format == TextureData.RAW || slot.decoded) {
             glTexImage2D(GL_TEXTURE_2D, level, slot.srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8, 0, 0, 0, GL_RGBA,
                     GL_UNSIGNED_BYTE, (ByteBuffer) null);
-        } else {
+        } else if (!zeroBroken) {
             glCompressedTexImage2D(GL_TEXTURE_2D, level, internal(slot.format, slot.srgb), 0, 0, 0, (ByteBuffer) null);
+
+            if (glGetError() != GL_NO_ERROR) {
+                zeroBroken = true;
+                GpuGuard.log("Leere komprimierte Stufen gehen auf diesem Treiber nicht, Texturen geben ihren Speicher nur ueber die Grundstufe frei");
+            }
         }
 
         resident -= slot.sizes[level];

@@ -196,7 +196,9 @@ final class WaterRenderer {
         glBindVertexArray(vao);
         glBindBuffer(GL_ARRAY_BUFFER, instanceBuffer);
         glVertexAttribPointer(1, 4, GL_FLOAT, false, 0, 0L);
+        GlCheck.draw("Wasser");
         glDrawElementsInstanced(GL_TRIANGLES, indexCount, GL_UNSIGNED_INT, 0L, count);
+        GlCheck.after("Wasser");
         glBindVertexArray(0);
     }
 

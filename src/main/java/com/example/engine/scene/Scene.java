@@ -10,6 +10,7 @@ import com.example.engine.jobs.Jobs;
 import com.example.engine.math.Vertex;
 import com.example.engine.mesh.Mesh;
 import com.example.engine.sky.Daylight;
+import com.example.engine.sky.Weather;
 import com.example.engine.terrain.Terrain;
 import com.example.engine.terrain.Water;
 
@@ -48,6 +49,10 @@ public class Scene {
     public float moonStrength = 0.15f;
     public float clouds = 0.35f;
     public float wetness;
+    public float rain;
+    public float overcast;
+    public float lightning;
+    public Weather weather;
     public boolean autoExposure;
     public float adaptBrighter = 3.0f;
     public float adaptDarker = 1.0f;
@@ -65,8 +70,10 @@ public class Scene {
     public Vertex sunOutside = new Vertex(3.2f, 3.2f, 3.2f);
     public Vertex sunLight = new Vertex(3.2f, 3.2f, 3.2f);
     public Vertex fogSun = new Vertex();
+    public Vertex cloudLight = new Vertex(0.5f, 0.5f, 0.5f);
     public float[] skyLight;
     private float daylightTime = Float.NaN;
+    private float daylightOvercast = Float.NaN;
     public float dof;
     public float focus;
 
@@ -98,7 +105,7 @@ public class Scene {
 
     public void clear() {
         for (Node node : nodes) {
-            if (node.mesh != null) {
+            if (node.mesh != null && !node.mesh.shared) {
                 node.mesh.destroy();
             }
         }
@@ -126,6 +133,10 @@ public class Scene {
 
     public void animate(float dt) {
         clock += dt;
+
+        if (weather != null) {
+            weather.update(this, dt);
+        }
 
         if (atmosphere) {
             if (dayLength > 0.0f) {
@@ -284,6 +295,10 @@ public class Scene {
         moonStrength = from.moonStrength;
         clouds = from.clouds;
         wetness = from.wetness;
+        rain = from.rain;
+        overcast = from.overcast;
+        lightning = from.lightning;
+        weather = from.weather;
         autoExposure = from.autoExposure;
         adaptBrighter = from.adaptBrighter;
         adaptDarker = from.adaptDarker;
@@ -299,6 +314,7 @@ public class Scene {
         sunOutside = from.sunOutside;
         sunLight = from.sunLight;
         fogSun = from.fogSun;
+        cloudLight = from.cloudLight;
         skyLight = from.skyLight;
         view = from.view;
         dof = from.dof;
@@ -312,9 +328,11 @@ public class Scene {
     }
 
     public void daylight() {
-        if (atmosphere && !(Math.abs(time - daylightTime) < 1.0f / 120.0f)) {
+        if (atmosphere && (!(Math.abs(time - daylightTime) < 1.0f / 120.0f)
+                || !(Math.abs(overcast - daylightOvercast) < 0.01f))) {
             Daylight.apply(this);
             daylightTime = time;
+            daylightOvercast = overcast;
         }
     }
 

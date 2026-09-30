@@ -6,5 +6,5 @@ uniform sampler2D uSource;
 out vec4 FragColor;
 
 void main() {
-    FragColor = vec4(texture(uSource, vUV).rgb, 1.0);
+    FragColor = vec4(texture(uSource, vUV).rgb, 0.0);
 }

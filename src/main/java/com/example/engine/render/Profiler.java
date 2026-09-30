@@ -26,6 +26,7 @@ public class Profiler {
     }
 
     public void begin(String name) {
+        GpuGuard.stage(name);
         Modern.group(name);
 
         if (!enabled) {

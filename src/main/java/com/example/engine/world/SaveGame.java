@@ -6,6 +6,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import com.example.engine.math.Vertex;
+import com.example.engine.platform.Platform;
+import com.example.engine.platform.Saves;
 
 public class SaveGame {
     public String world = "default";
@@ -53,6 +55,20 @@ public class SaveGame {
             System.err.println("Spielstand nicht gespeichert: " + failure.getMessage());
             return false;
         }
+    }
+
+    public boolean save(String slot) {
+        return Saves.write(Platform.current(), slot, write().getBytes(StandardCharsets.UTF_8));
+    }
+
+    public boolean load(String slot) {
+        byte[] data = Saves.read(Platform.current(), slot);
+
+        if (data == null) {
+            return false;
+        }
+        read(new String(data, StandardCharsets.UTF_8));
+        return true;
     }
 
     public boolean load(Path file) {

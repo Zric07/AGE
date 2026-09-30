@@ -211,6 +211,8 @@ public final class GrassRenderer {
         glUniform1f(glGetUniformLocation(program, "uReach"), terrain.grassReach);
         glUniform1f(glGetUniformLocation(program, "uBladeHeight"), terrain.grassHeight);
         glUniform1i(glGetUniformLocation(program, "uGrassLayer"), terrain.grassLayer);
+        glUniform1i(glGetUniformLocation(program, "uGrassAlso"), terrain.grassAlso);
+        glUniform1f(glGetUniformLocation(program, "uGrassAlsoShare"), terrain.grassAlsoShare);
         glUniform1f(glGetUniformLocation(program, "uCellSize"), CELL);
         glUniform1i(glGetUniformLocation(program, "uPerCell"), perCell(terrain));
 
@@ -233,7 +235,9 @@ public final class GrassRenderer {
             for (Cell c : visible) {
                 if (c.simple == simple) {
                     glUniform2i(cell, c.x, c.z);
+                    GlCheck.draw("Gras");
                     glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, simple ? 3 : 7, c.draw);
+                    GlCheck.after("Gras");
                 }
             }
         }

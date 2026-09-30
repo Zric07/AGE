@@ -31,6 +31,7 @@ public class Mesh {
     private static final AtomicInteger NEXT = new AtomicInteger();
 
     public final int id = NEXT.incrementAndGet();
+    public boolean shared;
     public final float[] verts;
     public final int[] indices;
 
@@ -315,13 +316,17 @@ public class Mesh {
 
     public void drawAt(int level, int instances, int buffer, long offset) {
         bindInstances(buffer, offset);
+        com.example.engine.render.GlCheck.draw("Objekt");
         glDrawElementsInstanced(GL_TRIANGLES, levelCount[level], GL_UNSIGNED_INT,
                 (long) levelStart[level] * Integer.BYTES, instances);
+        com.example.engine.render.GlCheck.after("Objekt");
     }
 
     public void drawIndirect(int buffer, long offset, long command) {
         bindInstances(buffer, offset);
+        com.example.engine.render.GlCheck.draw("Objekt indirekt");
         Modern.drawElementsIndirect(command);
+        com.example.engine.render.GlCheck.after("Objekt indirekt");
     }
 
     private void bindInstances(int buffer, long offset) {
@@ -455,6 +460,10 @@ public class Mesh {
 
     public void reshape() {
         smoothNormals();
+        refresh();
+    }
+
+    public void refresh() {
         tangents();
         center = null;
         radius = -1.0f;

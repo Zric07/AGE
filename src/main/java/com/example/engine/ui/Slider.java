@@ -3,6 +3,11 @@ package com.example.engine.ui;
 import java.util.Locale;
 
 public final class Slider extends Widget {
+    @Override
+    public Pointer pointer() {
+        return Pointer.ACROSS;
+    }
+
     public interface Change {
         void changed(float value);
     }
@@ -65,6 +70,18 @@ public final class Slider extends Widget {
             }
         }
         return this;
+    }
+
+    public Slider show(float wanted) {
+        Change quiet = change;
+        change = null;
+        value(wanted);
+        change = quiet;
+        return this;
+    }
+
+    public boolean dragging() {
+        return dragging;
     }
 
     public float fraction() {

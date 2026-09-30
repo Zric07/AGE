@@ -1,0 +1,12 @@
+# Oberfläche hauptmenue
+oberflaeche 1920 1080
+rahmen hintergrund 0 0 1920 1080 anker=strecken,strecken farbe=#0A0C1099
+rahmen menue 700 250 520 580 anker=mitte,mitte farbe=#14171EE6 rand=#2E3440 randbreite=1
+text titel 40 36 440 64 in=menue anker=strecken,oben text="Mein Spiel" schrift=48 farbe=#FFFFFF ausrichtung=mitte
+text untertitel 40 104 440 32 in=menue anker=strecken,oben text="Ein Abenteuer mit AGEJ" schrift=20 farbe=#8A909C ausrichtung=mitte
+knopf spielen 100 176 320 56 in=menue anker=mitte,oben text=Spielen schrift=22 farbe=#2B5C9E textfarbe=#FFFFFF
+knopf einstellungen 100 248 320 56 in=menue anker=mitte,oben text=Einstellungen schrift=22 farbe=#262A33 textfarbe=#D8DCE4 rand=#3A4050
+knopf beenden 100 320 320 56 in=menue anker=mitte,oben text=Beenden schrift=22 farbe=#262A33 textfarbe=#D8DCE4 rand=#3A4050
+regler lautstaerke 100 412 320 52 in=menue anker=mitte,oben text=Lautstärke min=0 max=1 wert=0.8
+haken vollbild 100 480 320 36 in=menue anker=mitte,oben text=Vollbild
+text version 1560 1030 340 30 anker=rechts,unten text="Version 1.0" schrift=16 farbe=#8A909C ausrichtung=rechts

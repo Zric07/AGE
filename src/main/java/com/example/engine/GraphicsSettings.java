@@ -92,6 +92,7 @@ public final class GraphicsSettings {
         renderer.viewDistance(viewDistance);
         renderer.detail(detail);
         renderer.grassDensity(grass);
+        renderer.rainAmount(0.35f + 0.65f * Math.min(grass, 1.0f));
         renderer.textureBudget(textureBudget);
         renderer.lightBudget(lightBudget);
         renderer.contactShadows(contactShadows);

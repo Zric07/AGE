@@ -22,6 +22,9 @@ import com.example.engine.scene.Light;
 import com.example.engine.scene.Material;
 import com.example.engine.scene.Node;
 import com.example.engine.scene.Scene;
+import com.example.engine.math.Matrix;
+import com.example.engine.mesh.Mesh;
+import com.example.engine.terrain.MeshBrush;
 import com.example.engine.terrain.Terrain;
 import com.example.engine.terrain.TerrainBrush;
 import com.example.engine.ui.Input;
@@ -30,6 +33,8 @@ import com.example.engine.ui.Text;
 import com.example.engine.world.Emitter;
 import com.example.engine.world.Player;
 import com.example.engine.world.Prefab;
+import com.example.engine.world.World;
+import com.example.engine.world.WorldCache;
 import com.example.engine.world.WorldFile;
 import com.example.engine.world.WorldSyntax;
 
@@ -37,6 +42,8 @@ public class Editor extends Game {
     public enum Tool { NONE, MOVE, TURN, SIZE }
 
     public enum Mode { SELECT, TERRAIN }
+
+    public enum Workspace { WORLD, TERRAIN, ANIMATION, TIMELINE, UI }
 
     private static final float[][] AXIS_COLORS = {
             { 0.95f, 0.32f, 0.30f, 1.0f }, { 0.40f, 0.85f, 0.35f, 1.0f }, { 0.35f, 0.55f, 1.0f, 1.0f } };
@@ -91,18 +98,55 @@ public class Editor extends Game {
         }
     }
 
-    private final String worldName;
+    private record CarveChange(MeshBrush.Stroke stroke) implements WorldDocument.Undoable {
+        @Override
+        public void undo() {
+            stroke.undo();
+        }
+
+        @Override
+        public void redo() {
+            stroke.redo();
+        }
+    }
+
+    private String worldName;
     private final Map<Integer, List<Object>> made = new HashMap<>();
+    private final Map<String, MeshBrush> carved = new HashMap<>();
+    private MeshBrush carving;
+    private Node carvingNode;
+    private Matrix carvingInverse;
+    private float carvingScale = 1.0f;
+    private WorldDocument.Entry hoverEntry;
+    private Node hoverNode;
+    private Vertex brushNormal;
+    private boolean onlySelected;
     private final Lens lens = new Lens();
     private final float[] screen = new float[3];
     private final float[] other = new float[3];
     private final List<Integer> chosen = new ArrayList<>();
     private final List<Target> targets = new ArrayList<>();
     private final TerrainBrush brush = new TerrainBrush();
+    private final WorldCache cache = new WorldCache();
+    private TerrainDesk terrainDesk;
+    private boolean smoothPreview = true;
+    private boolean baked;
     private final Thumbnails thumbnails = new Thumbnails();
 
     private WorldDocument doc;
-    private EditorPanels panels;
+    private EditorShell shell;
+    private AnimationWorkspace animation;
+    private UiWorkspace ui;
+    private Workspace workspace = Workspace.WORLD;
+    private Workspace startWorkspace = Workspace.WORLD;
+    private String startGraph = "held";
+    private Tool activeTool = Tool.MOVE;
+    private boolean flying;
+    private boolean escapeUsed;
+    private boolean helpAtStart = true;
+    private Vertex worldCamera;
+    private float worldYaw;
+    private float worldPitch;
     private Mode mode = Mode.SELECT;
     private Tool tool = Tool.NONE;
     private int axis = -1;
@@ -134,8 +178,21 @@ public class Editor extends Game {
     private int toolLines;
 
     public Editor(String worldName) {
-        super("AGEJ Welteneditor - " + worldName, 1600, 900);
-        this.worldName = worldName.endsWith(".world") ? worldName.substring(0, worldName.length() - 6) : worldName;
+        super("AGEJ Editor", 1600, 900);
+        this.worldName = clean(worldName);
+        menusControlCursor = false;
+        uiDensity = 0.7f;
+        backgroundFps = 20;
+    }
+
+    public Editor(String worldName, String graphName) {
+        this(worldName);
+        startWorkspace = Workspace.ANIMATION;
+        startGraph = graphName.endsWith(".anim") ? graphName.substring(0, graphName.length() - 5) : graphName;
+    }
+
+    private static String clean(String name) {
+        return name.endsWith(".world") ? name.substring(0, name.length() - 6) : name;
     }
 
     public WorldDocument document() {
@@ -199,8 +256,205 @@ public class Editor extends Game {
         return playing;
     }
 
+    public Workspace workspace() {
+        return workspace;
+    }
+
+    public boolean flying() {
+        return flying;
+    }
+
+    public Tool activeTool() {
+        return activeTool;
+    }
+
+    public void activeTool(Tool wanted) {
+        cancelTool();
+        activeTool = wanted == Tool.NONE ? Tool.MOVE : wanted;
+    }
+
+    public boolean canUndo() {
+        return workspace == Workspace.ANIMATION ? animation.canUndo() : workspace == Workspace.UI ? ui.canUndo() : doc.canUndo();
+    }
+
+    public boolean canRedo() {
+        return workspace == Workspace.ANIMATION ? animation.canRedo() : workspace == Workspace.UI ? ui.canRedo() : doc.canRedo();
+    }
+
+    public boolean helpAtStart() {
+        return helpAtStart;
+    }
+
+    public void helpAtStart(boolean on) {
+        helpAtStart = on;
+        Path marker = helpMarker();
+
+        try {
+            if (on) {
+                Files.deleteIfExists(marker);
+            } else {
+                Files.createDirectories(marker.toAbsolutePath().getParent());
+                Files.writeString(marker, "aus\n", StandardCharsets.UTF_8);
+            }
+        } catch (IOException ignored) {
+            message = "";
+        }
+    }
+
+    private Path helpMarker() {
+        return dataFolder().resolve("profil").resolve("editor-hilfe-aus");
+    }
+
+    AnimationWorkspace animation() {
+        return animation;
+    }
+
+    boolean down(int key) {
+        return key(key);
+    }
+
+    boolean tapped(int key) {
+        return pressed(key);
+    }
+
+    UiWorkspace ui() {
+        return ui;
+    }
+
+    Input input() {
+        return input;
+    }
+
+    TerrainDesk terrainDesk() {
+        if (terrainDesk == null) {
+            terrainDesk = new TerrainDesk(this);
+        }
+        return terrainDesk;
+    }
+
+    boolean smoothPreview() {
+        return smoothPreview;
+    }
+
+    void smoothPreview(boolean on) {
+        smoothPreview = on;
+        applyGraphics();
+    }
+
+    @Override
+    public void applyGraphics() {
+        super.applyGraphics();
+
+        if (smoothPreview) {
+            renderer.frameBudget(1000.0f / 60.0f);
+            renderer.globalIllumination(false);
+            renderer.volumetrics(false);
+            renderer.motionBlur(false);
+        }
+    }
+
+    World worldNow() {
+        return world;
+    }
+
+    boolean builtNow() {
+        return builtVersion == doc.version();
+    }
+
+    void markBuilt() {
+        builtVersion = doc.version();
+    }
+
+    void recordStroke(TerrainBrush.Stroke stroke) {
+        if (stroke != null) {
+            doc.external(new StrokeChange(stroke));
+        }
+    }
+
+    void say(String text) {
+        message = text;
+    }
+
+    void overview(float extent, float height) {
+        cancelTool();
+        flying(false);
+        camera.position(0.0f, height + extent * 0.2f, extent * 0.45f);
+        camera.look(-90.0f, -30.0f);
+    }
+
+    float pointerX() {
+        return mouseX();
+    }
+
+    float pointerY() {
+        return mouseY();
+    }
+
+    void ask(String titleKey, String placeholderKey, java.util.function.Consumer<String> action) {
+        flying(false);
+        shell.ask(titleKey, placeholderKey, action);
+    }
+
+    public void showHelp() {
+        flying(false);
+        shell.help(true);
+    }
+
     public boolean unsaved() {
-        return doc.changed() || brush.edited();
+        return doc.changed() || brush.edited() || !unsavedCarves().isEmpty();
+    }
+
+    public boolean uiUnsaved() {
+        return ui != null && ui.unsaved();
+    }
+
+    public boolean onlySelected() {
+        return onlySelected;
+    }
+
+    public void onlySelected(boolean on) {
+        onlySelected = on;
+    }
+
+    public String brushTarget() {
+        WorldDocument.Entry entry = sculpting && carving != null ? null : hoverEntry;
+
+        if (carving != null && carvingNode != null) {
+            return Language.text("editor.formen.ziel.objekt", carvingNode.name.isEmpty() ? "?" : carvingNode.name);
+        }
+        if (entry != null) {
+            return Language.text("editor.formen.ziel.objekt", doc.name(entry));
+        }
+        if (brushAt != null) {
+            return Language.text("editor.formen.ziel.gelaende");
+        }
+        return Language.text("editor.formen.ziel.nichts");
+    }
+
+    public MeshBrush carvedUnder() {
+        if (hoverEntry == null) {
+            return null;
+        }
+        String mesh = meshNameOf(hoverEntry);
+        MeshBrush known = mesh == null ? null : carved.get(mesh);
+        return known != null && hoverNode != null && known.mesh() == hoverNode.mesh ? known : null;
+    }
+
+    private List<String> unsavedCarves() {
+        List<String> names = new ArrayList<>();
+
+        if (doc == null) {
+            return names;
+        }
+
+        List<String> used = doc.meshes();
+
+        for (Map.Entry<String, MeshBrush> one : carved.entrySet()) {
+            if (one.getValue().edited() && used.contains(one.getKey())) {
+                names.add(one.getKey());
+            }
+        }
+        return names;
     }
 
     public String message() {
@@ -237,12 +491,30 @@ public class Editor extends Game {
         doc = WorldDocument.parse(readWorld());
         thumbnails.init(renderer.shader());
         gui.text().images(thumbnails.texture());
-        panels = new EditorPanels(this, gui);
+        gui.theme.studio();
+        shell = new EditorShell(this, gui);
+        animation = new AnimationWorkspace(this);
+        ui = new UiWorkspace(this);
+        settings.register("editor.links", () -> shell.leftWidth, v -> shell.leftWidth = v);
+        settings.register("editor.rechts", () -> shell.rightWidth, v -> shell.rightWidth = v);
+        settings.register("editor.unten", () -> shell.lowerHeight, v -> shell.lowerHeight = v);
+        settings.register("editor.figur.links", () -> shell.figureLeft, v -> shell.figureLeft = v);
+        settings.register("editor.figur.rechts", () -> shell.figureRight, v -> shell.figureRight = v);
+        settings.register("editor.graph", () -> shell.graphHeight, v -> shell.graphHeight = v);
+        settings.register("editor.fluessig", () -> smoothPreview ? 1.0f : 0.0f, v -> smoothPreview = v > 0.5f);
+        helpAtStart = !Files.exists(helpMarker());
+        shell.finish();
         gui.paintUnder(this::paint);
         rebuild();
         camera.position(start.x, start.y + 3.0f, start.z + 6.0f);
         camera.look(-90.0f, -20.0f);
         input.cursorFree(true);
+
+        if (startWorkspace == Workspace.ANIMATION) {
+            workspace(Workspace.ANIMATION);
+        } else if (helpAtStart) {
+            shell.help(true);
+        }
     }
 
     @Override
@@ -259,17 +531,60 @@ public class Editor extends Game {
                 return;
             }
             lookAround(player);
-            panels.refresh(dt);
+            shell.refresh(dt);
             return;
         }
 
+        boolean typing = gui.typing() != null;
+
+        if (!typing && pressed(Key.TAB) && !shell.dialogOpen() && workspace != Workspace.UI) {
+            flying(!flying);
+        }
+        boolean dialog = shell.dialogOpen();
+        escapeUsed = false;
+
+        if (shell.asking() && pressed(Key.ENTER)) {
+            shell.confirm();
+            dialog = true;
+        }
+
+        if (flying && pressed(Key.ESCAPE)) {
+            flying(false);
+            escapeUsed = true;
+        } else if (!typing && dialog && pressed(Key.ESCAPE)) {
+            shell.cancelDialog();
+            escapeUsed = true;
+        }
+        if (!typing && pressed(Key.F1)) {
+            shell.help(!shell.helpShown());
+        }
+
         lens.update(camera, gui.screenWidth(), gui.screenHeight());
+
+        if (shell.resizing()) {
+            shell.refresh(dt);
+            return;
+        }
+
+        if (workspace == Workspace.ANIMATION) {
+            animation.update(dt, flying);
+            animationShortcuts(!typing);
+            shell.refresh(dt);
+            return;
+        }
+
+        if (workspace == Workspace.UI) {
+            ui.update(dt);
+            ui.shortcuts(!typing && !dialog);
+            shell.refresh(dt);
+            return;
+        }
 
         if (preview == null) {
             fly(dt);
         }
 
-        shortcuts(gui.typing() == null && !looking);
+        shortcuts(!typing && !looking && !dialog);
 
         if (mode == Mode.TERRAIN) {
             sculpt(dt);
@@ -289,7 +604,7 @@ public class Editor extends Game {
             rebuildIn = 0.15f;
         }
 
-        panels.refresh(dt);
+        shell.refresh(dt);
     }
 
     @Override
@@ -297,6 +612,8 @@ public class Editor extends Game {
         if (playing) {
             walk(player);
             simulate(dt);
+        } else if (workspace != Workspace.ANIMATION) {
+            emit(dt);
         }
     }
 
@@ -307,8 +624,15 @@ public class Editor extends Game {
             write(backup);
             System.out.println("Ungespeicherte Aenderungen gesichert: " + backup.toAbsolutePath());
         }
-        panels.close();
+        if (animation != null && animation.unsaved()) {
+            animation.save();
+        }
+        if (ui != null && ui.unsaved()) {
+            ui.backup();
+        }
+        shell.close();
         thumbnails.destroy();
+        cache.clear();
     }
 
     @Override
@@ -372,25 +696,41 @@ public class Editor extends Game {
         cancelTool();
         endStroke();
         mode = wanted;
-
-        if (wanted == Mode.TERRAIN && brush.terrain() == null) {
-            message = Language.text("editor.gelaende.fehlt");
-        }
+        hoverEntry = null;
+        hoverNode = null;
     }
 
     public void save() {
         Path target = target();
+        message = Language.text("editor.nichts.zu.speichern");
 
-        if (!saveTerrain(target)) {
-            return;
+        if (unsaved() || !Files.exists(target)) {
+            if (!saveTerrain(target) || !saveCarves(target)) {
+                return;
+            }
+            if (write(target)) {
+                doc.saved();
+                message = Language.text("editor.gespeichert", target.getFileName());
+            }
         }
-        if (write(target)) {
-            doc.saved();
-            message = Language.text("editor.gespeichert", target.getFileName());
+        if (ui.unsaved() && ui.save()) {
+            message = Language.text("editor.ui.gespeichert", ui.name() + ".ui");
+        }
+        if (animation.unsaved() && animation.save()) {
+            String graph = Language.text("editor.anim.gespeichert", animation.name());
+            message = message.equals(Language.text("editor.nichts.zu.speichern")) ? graph : message + "  " + graph;
         }
     }
 
     public void undo() {
+        if (workspace == Workspace.ANIMATION) {
+            animation.undo();
+            return;
+        }
+        if (workspace == Workspace.UI) {
+            ui.undo();
+            return;
+        }
         cancelTool();
         endStroke();
 
@@ -401,6 +741,14 @@ public class Editor extends Game {
     }
 
     public void redo() {
+        if (workspace == Workspace.ANIMATION) {
+            animation.redo();
+            return;
+        }
+        if (workspace == Workspace.UI) {
+            ui.redo();
+            return;
+        }
         cancelTool();
         endStroke();
 
@@ -415,6 +763,15 @@ public class Editor extends Game {
     }
 
     public void remove() {
+        if (workspace == Workspace.ANIMATION) {
+            animation.remove();
+            return;
+        }
+        if (workspace == Workspace.UI) {
+            ui.removeSelected();
+            return;
+        }
+
         List<WorldDocument.Entry> all = selected();
 
         if (all.isEmpty()) {
@@ -433,6 +790,11 @@ public class Editor extends Game {
     }
 
     public void duplicate() {
+        if (workspace == Workspace.UI) {
+            ui.duplicateSelected();
+            return;
+        }
+
         List<Integer> ordinals = new ArrayList<>(chosen);
 
         if (ordinals.isEmpty()) {
@@ -502,6 +864,10 @@ public class Editor extends Game {
             case "licht":
                 line = doc.append("light " + x + " " + WorldDocument.format(at.y + 2.0f) + " " + z + " 1.0 0.85 0.6 8.0");
                 break;
+            case "figur":
+                line = doc.append("model /models/mensch.glb " + x + " " + y + " " + z + " figur" + doc.entries().size(),
+                        "play Stehen");
+                break;
             default:
                 line = doc.append("spawn " + x + " " + y + " " + z);
                 break;
@@ -536,7 +902,8 @@ public class Editor extends Game {
     }
 
     public void openSequence(String name) {
-        panels.openSequence(name);
+        workspace(Workspace.TIMELINE);
+        shell.openSequence(name);
     }
 
     public boolean texture(String folder) {
@@ -666,8 +1033,8 @@ public class Editor extends Game {
         }
 
         playing = on;
+        flying = false;
         rebuild();
-        panels.show(!on);
 
         if (on) {
             player = world.player(new Player(start.x, start.y, start.z));
@@ -684,6 +1051,400 @@ public class Editor extends Game {
     protected void settle() {
     }
 
+    public void flying(boolean on) {
+        if (on == flying || playing) {
+            return;
+        }
+
+        cancelTool();
+        endStroke();
+        pressing = false;
+        boxing = false;
+        flying = on;
+        looking = false;
+        gui.focus(null);
+        input.cursorFree(!on);
+    }
+
+    public void workspace(Workspace wanted) {
+        if (playing) {
+            return;
+        }
+
+        cancelTool();
+        endStroke();
+
+        if (workspace == Workspace.ANIMATION && wanted != Workspace.ANIMATION) {
+            animation.leave();
+            rebuild();
+
+            if (worldCamera != null) {
+                camera.position = worldCamera;
+                camera.look(worldYaw, worldPitch);
+            }
+        }
+
+        Workspace before = workspace;
+
+        if ((before == Workspace.ANIMATION) != (wanted == Workspace.ANIMATION)) {
+            flying(false);
+        }
+        workspace = wanted;
+        mode(wanted == Workspace.TERRAIN ? Mode.TERRAIN : Mode.SELECT);
+        ui.visible(wanted == Workspace.UI);
+
+        if (wanted == Workspace.UI) {
+            flying(false);
+        }
+
+        if (wanted == Workspace.ANIMATION && before != Workspace.ANIMATION) {
+            worldCamera = camera.position.copy();
+            worldYaw = camera.yaw();
+            worldPitch = camera.pitch();
+            WorldDocument.Entry entry = selection();
+
+            if (entry != null && entry.keyword.equals("model")) {
+                openFigure(entry);
+            } else {
+                animation.enter(animation.name().isEmpty() ? startGraph : animation.name(), null, null);
+            }
+        }
+    }
+
+    public void editAnimation(WorldDocument.Entry entry) {
+        if (entry == null || !entry.keyword.equals("model")) {
+            workspace(Workspace.ANIMATION);
+            return;
+        }
+        if (workspace == Workspace.ANIMATION) {
+            openFigure(entry);
+            return;
+        }
+        select(entry);
+        workspace(Workspace.ANIMATION);
+    }
+
+    private void openFigure(WorldDocument.Entry entry) {
+        if (doc.version() != builtVersion) {
+            rebuild();
+        }
+
+        WorldDocument.Entry now = doc.entryAt(entry.line);
+        String graph = doc.attached(now, "graph");
+
+        if (graph == null || graph.isBlank()) {
+            String[] word = WorldSyntax.words(doc.line(now.line));
+            graph = word.length > 1 && word[1].contains("mensch") ? "held" : stem(word.length > 1 ? word[1] : "figur");
+        }
+        animation.enter(graph, actorOf(now), now);
+    }
+
+    Actor actorOf(WorldDocument.Entry entry) {
+        if (entry == null) {
+            return null;
+        }
+
+        for (Object thing : made.getOrDefault(entry.line, List.of())) {
+            if (thing instanceof Actor actor) {
+                return actor;
+            }
+        }
+        return null;
+    }
+
+    Vertex stage() {
+        return placeAhead();
+    }
+
+    public void rename(WorldDocument.Entry entry, String name) {
+        if (entry == null || name == null || name.isBlank() || name.trim().equals(doc.name(entry))) {
+            return;
+        }
+
+        int version = doc.version();
+        WorldDocument.Entry now = doc.entryAt(entry.line);
+        boolean live = builtVersion == version && now != null
+                && (now.keyword.equals("object") || now.keyword.equals("model"));
+        doc.begin();
+        doc.rename(now, name);
+        doc.commit();
+
+        if (live) {
+            for (Object thing : made.getOrDefault(now.line, List.of())) {
+                if (thing instanceof Node node) {
+                    node.name = name.trim();
+                }
+            }
+            builtVersion = doc.version();
+        }
+    }
+
+    public void transform(WorldDocument.Entry entry, Vertex position, Vertex rotation, Vertex size) {
+        if (entry == null) {
+            return;
+        }
+
+        cancelTool();
+        WorldDocument.Entry now = doc.entryAt(entry.line);
+        boolean live = builtVersion == doc.version() && now != null && !now.keyword.equals("prefab")
+                && doc.position(now) != null && !hasAddons(now);
+        Target before = live ? new Target(ordinalOf(now), doc, now, made.getOrDefault(now.line, List.of())) : null;
+        doc.begin();
+
+        if (position != null) {
+            doc.move(now, position.x, position.y, position.z);
+        }
+        if (rotation != null) {
+            doc.rotate(doc.entryAt(entry.line), rotation.x, rotation.y, rotation.z);
+        }
+        if (size != null) {
+            doc.scale(doc.entryAt(entry.line), Math.max(size.x, 0.001f), Math.max(size.y, 0.001f), Math.max(size.z, 0.001f));
+        }
+        doc.commit();
+
+        if (before != null) {
+            applyLive(before, position, now.turns() ? rotation : null, now.turns() ? size : null);
+            builtVersion = doc.version();
+        }
+    }
+
+    private void applyLive(Target one, Vertex position, Vertex rotation, Vertex size) {
+        Vertex delta = position != null ? position.subtract(one.position) : new Vertex();
+
+        for (int i = 0; i < one.things.size(); i++) {
+            Object thing = one.things.get(i);
+
+            if (position != null && i < one.starts.size()) {
+                place(thing, one.starts.get(i).add(delta));
+            }
+            if (thing instanceof Node node) {
+                if (rotation != null) {
+                    node.rotation(rotation.x, rotation.y, rotation.z);
+                }
+                if (size != null) {
+                    node.scale(Math.max(size.x, 0.001f), Math.max(size.y, 0.001f), Math.max(size.z, 0.001f));
+                }
+            } else if (thing instanceof Actor actor) {
+                if (rotation != null) {
+                    actor.rotation(rotation.x, rotation.y, rotation.z);
+                }
+                if (size != null) {
+                    actor.scale(Math.max(size.x, 0.001f), Math.max(size.y, 0.001f), Math.max(size.z, 0.001f));
+                }
+            }
+        }
+    }
+
+    EditorShell shell() {
+        return shell;
+    }
+
+    List<Integer> addonLines(WorldDocument.Entry entry) {
+        List<Integer> lines = new ArrayList<>();
+        WorldDocument.Entry now = entry == null ? null : doc.entryAt(entry.line);
+
+        if (now == null) {
+            return lines;
+        }
+        for (int i = now.line + 1; i < now.end; i++) {
+            if (WorldSyntax.keyword(doc.line(i)).equals("addon")) {
+                lines.add(i);
+            }
+        }
+        return lines;
+    }
+
+    boolean hasAddons(WorldDocument.Entry entry) {
+        return !addonLines(entry).isEmpty();
+    }
+
+    public void addAddon(WorldDocument.Entry entry, String type) {
+        WorldDocument.Entry now = entry == null ? null : doc.entryAt(entry.line);
+
+        if (now == null || !(now.keyword.equals("object") || now.keyword.equals("model"))) {
+            return;
+        }
+
+        cancelTool();
+        doc.begin();
+        doc.insert(now.end, "addon " + type);
+        doc.commit();
+        message = Language.text("editor.addon.dazu", com.example.engine.addon.Addons.find(type) == null ? type
+                : com.example.engine.addon.Addons.find(type).title());
+    }
+
+    public void setAddon(WorldDocument.Entry entry, int index, String text, String merge) {
+        List<Integer> lines = addonLines(entry);
+
+        if (index < 0 || index >= lines.size() || doc.line(lines.get(index)).trim().equals(text)) {
+            return;
+        }
+
+        doc.begin();
+
+        if (merge != null) {
+            doc.merging(merge);
+        }
+        doc.set(lines.get(index), text);
+        doc.commit();
+    }
+
+    public void removeAddon(WorldDocument.Entry entry, int index) {
+        List<Integer> lines = addonLines(entry);
+
+        if (index < 0 || index >= lines.size()) {
+            return;
+        }
+
+        doc.begin();
+        doc.delete(lines.get(index));
+        doc.commit();
+    }
+
+    public void moveAddon(WorldDocument.Entry entry, int index, int direction) {
+        List<Integer> lines = addonLines(entry);
+        int other = index + direction;
+
+        if (index < 0 || other < 0 || index >= lines.size() || other >= lines.size()) {
+            return;
+        }
+
+        String a = doc.line(lines.get(index));
+        String b = doc.line(lines.get(other));
+        doc.begin();
+        doc.set(lines.get(index), b);
+        doc.set(lines.get(other), a);
+        doc.commit();
+    }
+
+    public void attachGraph(WorldDocument.Entry entry, String graph) {
+        if (entry == null) {
+            return;
+        }
+
+        WorldDocument.Entry now = doc.entryAt(entry.line);
+
+        if (now == null || !now.keyword.equals("model")) {
+            return;
+        }
+
+        doc.begin();
+
+        if (graph == null) {
+            doc.detach(now, "graph");
+        } else {
+            doc.attach(now, "graph", graph);
+        }
+        doc.commit();
+        message = graph == null ? Language.text("editor.figur.ohne.gesetzt") : Language.text("editor.figur.verbunden", graph);
+    }
+
+    public void newWorld(String name) {
+        String clean = name.trim().replaceAll("[^A-Za-z0-9_\\-]", "_");
+
+        if (clean.isEmpty()) {
+            return;
+        }
+        load(clean, null);
+    }
+
+    public void openWorld(String name) {
+        load(clean(name), readWorld(clean(name)));
+    }
+
+    private void load(String name, String text) {
+        workspace(Workspace.WORLD);
+
+        if (doc.changed()) {
+            Path backup = dataFolder().resolve("editor-sicherung").resolve(worldName + ".world");
+            write(backup);
+            message = Language.text("editor.gesichert", backup.getFileName());
+        }
+
+        worldName = name;
+        doc = WorldDocument.parse(text != null ? text : readWorld(name));
+        chosen.clear();
+        builtVersion = -1;
+        carved.clear();
+        cache.clear();
+        baked = false;
+        rebuild();
+        camera.position(start.x, start.y + 3.0f, start.z + 6.0f);
+        camera.look(-90.0f, -20.0f);
+        message = Language.text(text == null ? "editor.neu.fertig" : "editor.oeffnen.fertig", name);
+    }
+
+    String statusText() {
+        if (workspace == Workspace.UI) {
+            StringBuilder line = new StringBuilder(Language.text("editor.ui.status", ui.name())).append(ui.unsaved() ? " *" : "");
+            com.example.engine.ui.UiDocument.Element element = ui.selection();
+
+            if (element != null) {
+                line.append("   |   ").append(element.name).append("  (").append(com.example.engine.ui.UiDocument.format(element.x))
+                        .append(", ").append(com.example.engine.ui.UiDocument.format(element.y)).append("   ")
+                        .append(com.example.engine.ui.UiDocument.format(element.w)).append(" × ")
+                        .append(com.example.engine.ui.UiDocument.format(element.h)).append(')');
+            }
+            if (!message.isEmpty()) {
+                line.append("   |   ").append(message);
+            }
+            return line.toString();
+        }
+
+        List<WorldDocument.Entry> all = selected();
+        WorldDocument.Entry entry = selection();
+        StringBuilder text = new StringBuilder();
+
+        text.append(worldName).append(unsaved() ? " *" : "");
+
+        if (mode == Mode.TERRAIN) {
+            text.append("   |   ").append(Language.text("editor.gelaende"));
+        } else if (all.size() > 1) {
+            text.append("   |   ").append(Language.text("editor.mehrere", all.size()));
+        } else if (entry != null) {
+            Vertex at = doc.position(entry);
+            text.append("   |   ").append(Outline.kind(entry.keyword)).append(' ').append(doc.name(entry));
+
+            if (at != null) {
+                text.append(String.format(java.util.Locale.ROOT, "  (%.2f  %.2f  %.2f)", at.x, at.y, at.z));
+            }
+        }
+        if (tool != Tool.NONE) {
+            text.append("   |   ").append(Language.text("editor.werkzeug." + tool.name().toLowerCase(java.util.Locale.ROOT)));
+
+            if (axis >= 0) {
+                text.append(' ').append("XYZ".charAt(axis));
+            }
+        }
+        if (error != null) {
+            text.append("   |   ").append(error);
+        } else if (!message.isEmpty()) {
+            text.append("   |   ").append(message);
+        }
+        return text.toString();
+    }
+
+    private void animationShortcuts(boolean allowed) {
+        boolean control = key(Key.CONTROL) || key(Key.RIGHT_CONTROL);
+        boolean s = pressed(Key.S);
+        boolean z = pressed(Key.Z);
+        boolean y = pressed(Key.Y);
+        boolean delete = pressed(Key.DELETE);
+
+        if (!allowed || shell.dialogOpen()) {
+            return;
+        }
+        if (control) {
+            if (s) save();
+            if (z) undo();
+            if (y) redo();
+            return;
+        }
+        if (delete) {
+            remove();
+        }
+    }
+
     void rebuildNow() {
         rebuild();
     }
@@ -692,7 +1453,7 @@ public class Editor extends Game {
         made.clear();
 
         try {
-            WorldFile file = new WorldFile().made(this::remember);
+            WorldFile file = new WorldFile().cache(cache).made(this::remember);
             file.loadText(world, doc.text());
             start = file.playerStart();
             error = null;
@@ -702,8 +1463,14 @@ public class Editor extends Game {
 
         brush.adopt(world.scene.terrain);
         builtVersion = doc.version();
-        bake();
-        panels.rebuilt();
+
+        if (baked) {
+            refreshScene();
+        } else {
+            bake();
+            baked = true;
+        }
+        shell.rebuilt();
     }
 
     private void remember(int line, Object thing) {
@@ -784,16 +1551,16 @@ public class Editor extends Game {
     }
 
     private void fly(float dt) {
-        boolean wanted = input.mouseDown(Input.MOUSE_RIGHT) && tool == Tool.NONE && (looking || !gui.overUi());
+        boolean wanted = !flying && input.mouseDown(Input.MOUSE_RIGHT) && tool == Tool.NONE && (looking || !gui.overUi());
 
         if (wanted != looking) {
             looking = wanted;
             input.cursorFree(!wanted);
         }
-        if (!looking) {
+        if (!looking && !flying) {
             if (input.scroll() != 0.0f && !gui.overUi()) {
                 if (mode == Mode.TERRAIN && adding()) {
-                    brush.radius = Math.max(0.5f, Math.min(80.0f, brush.radius * (input.scroll() > 0.0f ? 1.15f : 0.87f)));
+                    brush.radius = Math.max(0.05f, Math.min(80.0f, brush.radius * (input.scroll() > 0.0f ? 1.15f : 0.87f)));
                 } else {
                     camera.position = camera.position.add(camera.forward().mul(input.scroll() * speed * 0.15f));
                 }
@@ -837,7 +1604,7 @@ public class Editor extends Game {
         boolean a = pressed(Key.A);
         boolean t = pressed(Key.T);
         boolean enter = pressed(Key.ENTER);
-        boolean escape = pressed(Key.ESCAPE);
+        boolean escape = pressed(Key.ESCAPE) && !escapeUsed;
         boolean delete = pressed(Key.DELETE);
 
         if (!allowed || looking) {
@@ -854,11 +1621,11 @@ public class Editor extends Game {
         }
 
         if (t) {
-            mode(mode == Mode.TERRAIN ? Mode.SELECT : Mode.TERRAIN);
+            workspace(workspace == Workspace.TERRAIN ? Workspace.WORLD : Workspace.TERRAIN);
             return;
         }
         if (mode == Mode.TERRAIN) {
-            if (escape) mode(Mode.SELECT);
+            if (escape) workspace(Workspace.WORLD);
             return;
         }
 
@@ -887,15 +1654,23 @@ public class Editor extends Game {
     private void click() {
         boolean down = input.mouseDown(Input.MOUSE_LEFT);
 
+        if (flying) {
+            if (down && input.lastButton() == Input.MOUSE_LEFT) {
+                choose(pick(gui.screenWidth() * 0.5f, gui.screenHeight() * 0.5f), adding());
+            }
+            return;
+        }
+
         if (!pressing) {
             if (!down || looking || gui.overUi() || input.lastButton() != Input.MOUSE_LEFT) {
                 return;
             }
 
+            gui.focus(null);
             int handle = handleUnderMouse();
 
             if (handle >= 0) {
-                beginTool(Tool.MOVE, handle);
+                beginTool(activeTool, handle);
                 dragging = true;
                 return;
             }
@@ -904,7 +1679,7 @@ public class Editor extends Game {
             boxing = false;
             pressX = mouseX();
             pressY = mouseY();
-            pressed = pick();
+            pressed = pick(pressX, pressY);
             return;
         }
 
@@ -916,7 +1691,7 @@ public class Editor extends Game {
                     pressing = false;
                     toolMouseX = pressX;
                     toolMouseY = pressY;
-                    beginTool(Tool.MOVE, -1);
+                    beginTool(activeTool, activeTool == Tool.TURN ? 1 : -1);
                     toolMouseX = pressX;
                     toolMouseY = pressY;
                     dragging = true;
@@ -961,24 +1736,32 @@ public class Editor extends Game {
 
     private void sculpt(float dt) {
         brushAt = null;
-        Terrain terrain = brush.terrain();
+        brushNormal = null;
 
-        if (terrain == null || looking || gui.overUi() && !sculpting) {
+        if (looking || gui.overUi() && !sculpting) {
             endStroke();
+            hoverEntry = null;
+            hoverNode = null;
             return;
         }
 
         Vertex ray = lens.ray(mouseX(), mouseY());
-        float t = terrain.map.raycast(lens.eye, ray, 2000.0f);
-
-        if (t >= 0.0f) {
-            brushAt = lens.eye.add(ray.mul(t));
-        }
-
         boolean down = input.mouseDown(Input.MOUSE_LEFT);
 
+        if (!sculpting) {
+            aim(ray);
+        } else if (carving != null) {
+            aimCarving(ray);
+        } else {
+            aimTerrain(ray);
+        }
+
         if (down && !sculpting && brushAt != null && input.lastButton() == Input.MOUSE_LEFT) {
-            sculpting = brush.begin(brushAt.x, brushAt.z);
+            if (hoverEntry == null) {
+                sculpting = brush.begin(brushAt.x, brushAt.z);
+            } else {
+                startCarving(hoverEntry);
+            }
         }
         if (!down) {
             endStroke();
@@ -992,9 +1775,238 @@ public class Editor extends Game {
             } else if (adding() && brush.mode == TerrainBrush.Mode.LOWER) {
                 brush.mode = TerrainBrush.Mode.RAISE;
             }
-            brush.apply(brushAt.x, brushAt.z, Math.min(dt, 0.05f));
+
+            if (carving != null) {
+                carving.apply(MeshBrush.point(carvingInverse, brushAt), brush.radius / carvingScale, brush,
+                        Math.min(dt, 0.05f));
+                carvingNode.reshaped();
+            } else {
+                brush.apply(brushAt.x, brushAt.z, Math.min(dt, 0.05f));
+            }
             brush.mode = chosenMode;
         }
+    }
+
+    private void aimTerrain(Vertex ray) {
+        Terrain terrain = brush.terrain();
+
+        if (terrain == null) {
+            return;
+        }
+
+        float t = terrain.map.raycast(lens.eye, ray, 2000.0f);
+
+        if (t >= 0.0f) {
+            brushAt = lens.eye.add(ray.mul(t));
+        }
+    }
+
+    private void aim(Vertex ray) {
+        float best = -1.0f;
+        hoverEntry = null;
+        hoverNode = null;
+        Terrain terrain = brush.terrain();
+
+        if (terrain != null && !onlySelected) {
+            best = terrain.map.raycast(lens.eye, ray, 2000.0f);
+        }
+
+        Vertex found = new Vertex();
+
+        for (WorldDocument.Entry entry : doc.entries()) {
+            if (!entry.keyword.equals("object") || onlySelected && !isSelected(entry)) {
+                continue;
+            }
+
+            for (Object thing : made.getOrDefault(entry.line, List.of())) {
+                if (!(thing instanceof Node node) || node.mesh == null) {
+                    continue;
+                }
+
+                float box = Lens.hitBox(lens.eye, ray, node.box());
+
+                if (box < 0.0f || best >= 0.0f && box > best) {
+                    continue;
+                }
+
+                Matrix inverse = Matrix.inverse(node.model());
+                Vertex origin = MeshBrush.point(inverse, lens.eye);
+                Vertex direction = MeshBrush.direction(inverse, ray);
+                String mesh = meshNameOf(entry);
+                MeshBrush known = mesh == null ? null : carved.get(mesh);
+                Vertex normal = new Vertex(0.0f, 1.0f, 0.0f);
+                float t;
+
+                if (known != null && known.mesh() == node.mesh) {
+                    t = known.hit(origin, direction);
+                    normal.set(known.lastNormal());
+                } else {
+                    t = MeshBrush.raycast(node.mesh, origin, direction, normal);
+                }
+
+                if (t >= 0.0f && (best < 0.0f || t < best)) {
+                    best = t;
+                    hoverEntry = entry;
+                    hoverNode = node;
+                    found = MeshBrush.direction(node.normalMatrix(), normal).normalize();
+                }
+            }
+        }
+
+        if (best >= 0.0f) {
+            brushAt = lens.eye.add(ray.mul(best));
+            brushNormal = hoverEntry != null ? found : null;
+        }
+    }
+
+    private void aimCarving(Vertex ray) {
+        Vertex origin = MeshBrush.point(carvingInverse, lens.eye);
+        Vertex direction = MeshBrush.direction(carvingInverse, ray);
+        float t = carving.hit(origin, direction);
+
+        if (t >= 0.0f) {
+            brushAt = lens.eye.add(ray.mul(t));
+            brushNormal = MeshBrush.direction(carvingNode.normalMatrix(), carving.lastNormal()).normalize();
+        }
+    }
+
+    private String meshNameOf(WorldDocument.Entry entry) {
+        String[] word = WorldSyntax.words(doc.line(entry.line));
+        return entry.keyword.equals("object") && word.length > 1 ? word[1] : null;
+    }
+
+    private Node nodeOf(WorldDocument.Entry entry) {
+        if (entry == null) {
+            return null;
+        }
+        for (Object thing : made.getOrDefault(entry.line, List.of())) {
+            if (thing instanceof Node node) {
+                return node;
+            }
+        }
+        return null;
+    }
+
+    private void startCarving(WorldDocument.Entry entry) {
+        MeshBrush target = carve(entry);
+
+        if (target == null) {
+            return;
+        }
+
+        WorldDocument.Entry now = hoverEntry;
+        Node node = nodeOf(now);
+
+        if (node == null || node.mesh != target.mesh()) {
+            return;
+        }
+
+        carving = target;
+        carvingNode = node;
+        carvingInverse = Matrix.inverse(node.model());
+        carvingScale = Math.max((Math.abs(node.size.x) + Math.abs(node.size.y) + Math.abs(node.size.z)) / 3.0f, 0.001f);
+        sculpting = carving.begin(MeshBrush.point(carvingInverse, brushAt), brush.radius / carvingScale, brush);
+    }
+
+    public void refineSelection() {
+        WorldDocument.Entry entry = selection();
+
+        if (entry == null || !entry.keyword.equals("object")) {
+            message = Language.text("editor.formen.feiner.ohne");
+            return;
+        }
+
+        MeshBrush known = carve(entry);
+        WorldDocument.Entry now = hoverEntry;
+
+        if (known == null || now == null) {
+            return;
+        }
+        if (known.triangleCount() * 4L > MeshBrush.MOST_TRIANGLES) {
+            message = Language.text("editor.formen.feiner.genug", known.triangleCount());
+            return;
+        }
+
+        String mesh = meshNameOf(now);
+        String[] word = WorldSyntax.words(definitionOf(mesh));
+        Mesh finer = MeshBrush.refine(known.mesh(), known.triangleCount() * 4);
+        MeshBrush fresh = new MeshBrush(finer);
+        fresh.changed();
+        cache.pin("obj " + word[3], finer);
+        carved.put(mesh, fresh);
+        rebuild();
+        select(doc.entryAt(now.line));
+        message = Language.text("editor.formen.feiner.fertig", fresh.triangleCount());
+    }
+
+    MeshBrush carve(WorldDocument.Entry entry) {
+        String mesh = meshNameOf(entry);
+        Node node = nodeOf(entry);
+
+        if (mesh == null || node == null || node.mesh == null) {
+            return null;
+        }
+
+        MeshBrush known = carved.get(mesh);
+
+        if (known != null && known.mesh() == node.mesh) {
+            hoverEntry = entry;
+            hoverNode = node;
+            return known;
+        }
+
+        String definition = definitionOf(mesh);
+        String own = "/worlds/" + worldName + "_";
+        String[] word = definition == null ? new String[0] : WorldSyntax.words(definition);
+
+        if (word.length > 3 && word[2].equals("obj") && word[3].startsWith(own)) {
+            MeshBrush adopted = new MeshBrush(node.mesh);
+            cache.pin("obj " + word[3], node.mesh);
+            carved.put(mesh, adopted);
+            hoverEntry = entry;
+            hoverNode = node;
+            return adopted;
+        }
+
+        String base = doc.name(entry).replaceAll("[^A-Za-z0-9_\\-]", "_");
+        String name = (base.isEmpty() ? mesh : base) + "_form";
+        List<String> taken = doc.meshes();
+
+        for (int i = 2; taken.contains(name); i++) {
+            name = (base.isEmpty() ? mesh : base) + "_form" + i;
+        }
+
+        String path = own + name + ".obj";
+        Mesh refined = MeshBrush.refine(node.mesh);
+        MeshBrush fresh = new MeshBrush(refined);
+        fresh.changed();
+        cache.pin("obj " + path, refined);
+        carved.put(name, fresh);
+
+        String[] line = WorldSyntax.words(doc.line(entry.line));
+        line[1] = name;
+        doc.begin();
+        doc.set(entry.line, String.join(" ", line));
+        doc.insert(entry.line, "mesh " + name + " obj " + path);
+        doc.commit();
+        rebuild();
+
+        WorldDocument.Entry moved = doc.entryAt(entry.line + 1);
+        hoverEntry = moved;
+        hoverNode = nodeOf(moved);
+        message = Language.text("editor.formen.umgewandelt", doc.name(moved), fresh.triangleCount());
+        return fresh;
+    }
+
+    private String definitionOf(String mesh) {
+        for (int i = 0; i < doc.size(); i++) {
+            String[] word = WorldSyntax.words(doc.line(i));
+
+            if (word.length > 2 && word[0].equals("mesh") && word[1].equals(mesh)) {
+                return doc.line(i);
+            }
+        }
+        return null;
     }
 
     private void endStroke() {
@@ -1003,11 +2015,45 @@ public class Editor extends Game {
         }
 
         sculpting = false;
+
+        if (carving != null) {
+            MeshBrush.Stroke done = carving.end();
+            carving = null;
+            carvingNode = null;
+
+            if (done != null) {
+                doc.external(new CarveChange(done));
+            }
+            return;
+        }
+
         TerrainBrush.Stroke stroke = brush.end();
 
         if (stroke != null) {
             doc.external(new StrokeChange(stroke));
         }
+    }
+
+    private boolean saveCarves(Path worldFile) {
+        Path folder = worldFile.toAbsolutePath().getParent();
+
+        for (String name : unsavedCarves()) {
+            String[] word = WorldSyntax.words(definitionOf(name));
+
+            if (word.length < 4 || !word[2].equals("obj")) {
+                continue;
+            }
+
+            try {
+                String file = word[3].substring(word[3].lastIndexOf('/') + 1);
+                carved.get(name).writeObj(folder.resolve(file));
+                carved.get(name).saved();
+            } catch (IOException failure) {
+                error = Language.text("editor.nicht.gespeichert", failure.getMessage());
+                return false;
+            }
+        }
+        return true;
     }
 
     private boolean saveTerrain(Path worldFile) {
@@ -1059,6 +2105,7 @@ public class Editor extends Game {
             }
             doc.commit();
             brush.saved();
+            cache.forgetTerrain();
             return true;
         } catch (IOException failure) {
             error = Language.text("editor.nicht.gespeichert", failure.getMessage());
@@ -1225,8 +2272,14 @@ public class Editor extends Game {
             return;
         }
 
-        float before = Math.max(distance(toolMouseX, toolMouseY, screen[0], screen[1]), 4.0f);
-        float factor = distance(mouseX(), mouseY(), screen[0], screen[1]) / before;
+        float factor;
+
+        if (dragging) {
+            factor = (float) Math.max(0.02, Math.pow(2.0, (toolMouseY - mouseY() + mouseX() - toolMouseX) / 150.0));
+        } else {
+            float before = Math.max(distance(toolMouseX, toolMouseY, screen[0], screen[1]), 4.0f);
+            factor = distance(mouseX(), mouseY(), screen[0], screen[1]) / before;
+        }
 
         if (snapping()) {
             factor = Math.max(SIZE_STEP, Math.round(factor / SIZE_STEP) * SIZE_STEP);
@@ -1280,6 +2333,7 @@ public class Editor extends Game {
 
         for (Target one : targets) {
             rebuildNeeded |= one.keyword.equals("prefab") && tool != Tool.MOVE;
+            rebuildNeeded |= hasAddons(entryOf(one));
         }
 
         doc.commit();
@@ -1318,8 +2372,8 @@ public class Editor extends Game {
         builtVersion = doc.version();
     }
 
-    private WorldDocument.Entry pick() {
-        Vertex ray = lens.ray(mouseX(), mouseY());
+    private WorldDocument.Entry pick(float screenX, float screenY) {
+        Vertex ray = lens.ray(screenX, screenY);
         WorldDocument.Entry best = null;
         float nearest = Float.MAX_VALUE;
 
@@ -1369,6 +2423,10 @@ public class Editor extends Game {
 
         float length = lens.scaleAt(at);
 
+        if (distance(mouseX(), mouseY(), screen[0], screen[1]) < 14.0f) {
+            return -1;
+        }
+
         for (int a = 0; a < 3; a++) {
             Vertex tip = at.add(axisVector(a).mul(length));
 
@@ -1385,11 +2443,18 @@ public class Editor extends Game {
             preview.draw(text, gui.screenWidth(), gui.screenHeight(), gui.theme.scale);
             return;
         }
-        if (playing || doc == null) {
+        if (playing || doc == null || workspace == Workspace.ANIMATION || workspace == Workspace.UI) {
             return;
         }
 
         lens.update(camera, gui.screenWidth(), gui.screenHeight());
+
+        if (flying) {
+            float cx = gui.screenWidth() * 0.5f;
+            float cy = gui.screenHeight() * 0.5f;
+            text.rect(cx - 9.0f, cy - 1.0f, 18.0f, 2.0f, MARK);
+            text.rect(cx - 1.0f, cy - 9.0f, 2.0f, 18.0f, MARK);
+        }
 
         if (mode == Mode.TERRAIN) {
             ring(text);
@@ -1436,12 +2501,40 @@ public class Editor extends Game {
     private void ring(Text text) {
         Terrain terrain = brush.terrain();
 
-        if (terrain == null || brushAt == null) {
+        if (brushAt == null) {
+            return;
+        }
+        if (brushNormal != null) {
+            disc(text, brush.radius, BRUSH, 2.0f);
+            disc(text, brush.radius * Math.max(1.0f - brush.hardness, 0.05f), BRUSH_INNER, 1.2f);
+            return;
+        }
+        if (terrain == null) {
             return;
         }
 
         circle(text, terrain, brush.radius, BRUSH, 2.0f);
         circle(text, terrain, brush.radius * Math.max(1.0f - brush.hardness, 0.05f), BRUSH_INNER, 1.2f);
+    }
+
+    private void disc(Text text, float radius, float[] color, float thickness) {
+        Vertex n = brushNormal;
+        Vertex other = Math.abs(n.y) < 0.9f ? new Vertex(0.0f, 1.0f, 0.0f) : new Vertex(1.0f, 0.0f, 0.0f);
+        Vertex u = n.cross(other).normalize();
+        Vertex v = n.cross(u).normalize();
+        Vertex lift = n.mul(Math.max(radius * 0.02f, 0.005f));
+        Vertex previous = null;
+
+        for (int i = 0; i <= 48; i++) {
+            double a = Math.PI * 2.0 * i / 48;
+            Vertex point = brushAt.add(lift).add(u.mul((float) Math.cos(a) * radius)).add(v.mul((float) Math.sin(a) * radius));
+
+            if (previous != null) {
+                segment(text, previous, point, color, thickness);
+            }
+            previous = point;
+        }
+        segment(text, brushAt, brushAt.add(n.mul(radius * 0.35f)), color, thickness);
     }
 
     private void circle(Text text, Terrain terrain, float radius, float[] color, float thickness) {
@@ -1647,7 +2740,11 @@ public class Editor extends Game {
     }
 
     private String readWorld() {
-        String path = "/worlds/" + worldName + ".world";
+        return readWorld(worldName);
+    }
+
+    private String readWorld(String name) {
+        String path = "/worlds/" + name + ".world";
 
         try (InputStream in = Resources.open(path)) {
             if (in != null) {

@@ -21,6 +21,8 @@ const int GLOW = 0;
 const int SPARK = 1;
 const int FIRE = 2;
 const int SMOKE = 3;
+const int DUST = 4;
+const int LEAF = 5;
 
 vec3 swirl(vec3 p, float t, float seed) {
     return vec3(sin(p.y * 1.7 + t * 1.3 + seed) + sin(p.z * 2.3 - t * 0.9),
@@ -100,6 +102,12 @@ void main() {
     } else if (kind == SMOKE) {
         drag = 0.9;
         force = vec3(0.0, 0.9 * (1.0 - t), 0.0) + swirl(p * 0.8, uTime * 0.6, seed) * 0.7 + uWind * 0.25;
+    } else if (kind == DUST) {
+        drag = 1.4;
+        force = vec3(0.0, -0.05, 0.0) + swirl(p * 0.6, uTime * 0.4, seed) * 0.25 + uWind * 0.3;
+    } else if (kind == LEAF) {
+        drag = 1.6;
+        force = vec3(0.0, -1.2, 0.0) + swirl(p * 1.3, uTime * 1.5, seed) * 1.2 + uWind * 0.5;
     }
 
     v += force * uDelta;
@@ -107,7 +115,7 @@ void main() {
     vec3 before = p;
     p += v * uDelta;
 
-    if (kind == SPARK && uCollide == 1) {
+    if ((kind == SPARK || kind == LEAF) && uCollide == 1) {
         bounce(p, v, before);
     }
 
